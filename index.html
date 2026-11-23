@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Термен — слушает и играет</title>
+    <meta
+      name="description"
+      content="Браузерный инструмент: свист задаёт высоту, нащёкивание — ритм, движение рук ведёт звук."
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+        --foreground: #e8e6e3;
+        --muted-foreground: #9a958e;
+        --background: #14130f;
+        --border: #2c2a24;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        background: var(--background);
+        color: var(--foreground);
+        font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
+      }
+      main {
+        max-width: 42rem;
+        padding: 2rem;
+        text-align: center;
+      }
+      h1 {
+        font-size: 1.6rem;
+        letter-spacing: 0.02em;
+        margin: 0 0 0.5rem;
+      }
+      p {
+        color: var(--muted-foreground);
+        margin: 0.4rem 0;
+      }
+      .status {
+        display: inline-block;
+        margin-top: 1.5rem;
+        padding: 0.25rem 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        font-size: 0.85rem;
+        color: var(--muted-foreground);
+      }
+      code {
+        color: var(--foreground);
+        background: #1e1c17;
+        padding: 0.1rem 0.35rem;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Термен</h1>
+      <p>Свист задаёт высоту. Нащёкивание — ритм. Движение рук ведёт звук.</p>
+      <p>Приложение ещё не собрано: идёт этап <code>M0</code> — каркас и домен.</p>
+      <p class="status">проектирование · постановка в <code>docs/POSTANOVKA.md</code></p>
+    </main>
+  </body>
+</html>
