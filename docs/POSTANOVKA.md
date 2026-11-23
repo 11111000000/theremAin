@@ -200,21 +200,12 @@ export type OnsetEvent = {
   readonly confidence: number;   // 0..1
 };
 
-// domain/motion/types.ts
-export type MotionAxes = {
-  readonly tsMs: number;
-  readonly vertical: number;    // -1..1, выше/ниже нейтрали
-  readonly horizontal: number;  // -1..1
-  readonly depth: number;       // 0..1, ближе/дальше (камерный адаптер)
-  readonly tilt: number;        // -1..1
-  readonly shake: number;       // 0..1, энергия встряхивания
-  readonly pinch: number;       // 0..1 (камерный адаптер)
-  readonly present: boolean;    // адаптер видит руку/устройство
-};
+// Оси больше не описаны отдельным типом: любой источник отдаёт каналы
+// (domain/bus/types.ts → AxisEvent), а привязка превращает канал в параметр.
 
 // domain/control/types.ts
-export type ContinuousParam =
-  | 'pitch' | 'volume' | 'cutoff' | 'room' | 'pan' | 'timbre' | 'tempo';
+/** Непрерывный параметр — это id из банка параметров (INPUT-BUS, §4). */
+export type ContinuousParam = ParamId;
 
 export type DiscreteGesture =
   | 'pinch'        // удар/перкуссия

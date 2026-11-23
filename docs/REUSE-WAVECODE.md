@@ -35,7 +35,7 @@
 | Фильтр 1 € | только в плане (`design.md` §2.1) — кода нет | ~50 строк + юнит-тесты на синтетическом шуме |
 | Живые параметры аудио | `setLiveParam` в коде отсутствует | слой `domain/control/liveParams.ts` + `setTargetAtTime` в аудио-графе |
 | Детекция ритмического попадания | нет (в wavecode ритм — сетка, вводимая мышью) | `domain/timing/`: дельта, вердикт, отчёт, оценка темпа |
-| Адаптер движения устройства | нет | `DeviceOrientation`/`DeviceMotion` → `MotionAxes` |
+| Адаптер движения устройства | нет | `DeviceOrientation`/`DeviceMotion` → каналы `motion.tilt`, `motion.yaw`, `motion.shake` |
 | Камерный адаптер рук | спроектирован (`hand-gesture-control-design.md`), кода нет | MediaPipe — только если будет выбран этот путь (см. открытый вопрос №1) |
 | Собственный секвенсор с lookahead | в wavecode сетку играет Strudel | ~150 строк: планировщик 25 мс / горизонт 120 мс |
 
