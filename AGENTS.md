@@ -1,4 +1,4 @@
-# AGENTS.md — термен
+# AGENTS.md — theremAin
 
 ## Что это
 
