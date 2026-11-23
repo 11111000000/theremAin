@@ -6,12 +6,13 @@ import tseslint from 'typescript-eslint';
  *
  * Направление импортов:
  *   domain        ← никто (чистые функции, ноль зависимостей от слоёв)
- *   application   ← domain, infrastructure
+ *   application   ← domain, infrastructure (реестр адаптеров)
  *   infrastructure← domain
- *   presentation  ← domain, application, infrastructure
+ *   presentation  ← domain, application, infrastructure (реестр, не адаптеры)
  *
- * Обратных рёбер нет: infrastructure не знает про application (иначе цикл),
- * domain не знает ни про кого.
+ * Отдельное правило: **конкретный адаптер импортируется только реестром**
+ * (`src/application/registry.ts`). Всё остальное — включая UI редактора
+ * привязок — видит адаптеров только через реестр, по описаниям каналов.
  */
 const crossLayer = (patterns) => [
   'error',
@@ -65,12 +66,21 @@ export default [
   },
 
   {
-    // application: оркестрация режимов. Без DOM.
+    // application: оркестрация режимов. Без DOM, адаптеры — только через реестр.
     files: ['src/application/**/*.ts'],
+    ignores: ['src/application/registry.ts'],
     rules: {
-      'no-restricted-imports': crossLayer(['~/presentation']),
+      'no-restricted-imports': crossLayer([
+        '~/presentation',
+        '~/infrastructure/adapters',
+      ]),
       'no-console': 'error',
     },
+  },
+  {
+    // Реестр — единственное место, которому положено знать про адаптеры.
+    files: ['src/application/registry.ts'],
+    rules: { 'no-console': 'error' },
   },
   {
     files: ['src/application/**/*.test.ts'],
@@ -78,10 +88,34 @@ export default [
   },
 
   {
-    // infrastructure: браузерные API живут только здесь.
+    // infrastructure: браузерные API. Конкретные адаптеры — изолированы.
     files: ['src/infrastructure/**/*.ts'],
+    ignores: ['src/infrastructure/adapters/**'],
     rules: {
-      'no-restricted-imports': crossLayer(['~/application', '~/presentation']),
+      'no-restricted-imports': crossLayer([
+        '~/application',
+        '~/presentation',
+        '~/infrastructure/adapters',
+      ]),
+    },
+  },
+  {
+    // Адаптер — самодостаточная единица: только домен и утилиты.
+    files: ['src/infrastructure/adapters/**'],
+    rules: {
+      'no-restricted-imports': crossLayer([
+        '~/application',
+        '~/presentation',
+        '~/infrastructure/audio',
+      ]),
+    },
+  },
+
+  {
+    // presentation: DOM. Редактор привязок видит адаптеров через реестр.
+    files: ['src/presentation/**/*.ts'],
+    rules: {
+      'no-restricted-imports': crossLayer(['~/infrastructure/adapters']),
     },
   },
 ];
