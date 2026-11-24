@@ -172,6 +172,78 @@ describe('feedPitchFrame — сегментация нот', () => {
   });
 });
 
+describe('feedPitchFrame — высота для вибрато', () => {
+  /** MIDI из частоты. */
+  const midiOf = (hz: number): number => 69 + 12 * Math.log2(hz / 440);
+
+  /**
+   * Тон с вибрато: синус ±35 центов на 5 Гц.
+   *
+   * Сглаживание (медиана + 1 €) — low-pass, и модуляцию он гасит. Поэтому
+   * глубина вибрато меряется по СЫРОЙ высоте: иначе приложение услышало бы
+   * ровный тон там, где человек поёт с вибрато.
+   */
+  const modulated = (): readonly PitchFrame[] => {
+    const frames: PitchFrame[] = [];
+    for (let index = 0; index < 50; index += 1) {
+      const atMs = index * 20;
+      const cents = 35 * Math.sin((2 * Math.PI * 5 * atMs) / 1000);
+      frames.push(pitched(440 * 2 ** (cents / 1200), atMs));
+    }
+    return frames;
+  };
+
+  it('вибрато меряется по сырой высоте: значение совпадает с кадром', () => {
+    let state = initialPitchTrackerState();
+    let checked = 0;
+    for (const frame of modulated()) {
+      const update = feedPitchFrame(frame, state);
+      state = update.state;
+      if (update.vibratoMidi === null || frame.hz === null) continue;
+      expect(update.vibratoMidi).toBeCloseTo(midiOf(frame.hz), 6);
+      checked += 1;
+    }
+
+    expect(checked).toBe(50);
+  });
+
+  it('сглаженная высота модуляцию гасит, а вибрато — нет', () => {
+    let state = initialPitchTrackerState();
+    const vibrato: number[] = [];
+    const smoothed: number[] = [];
+    for (const frame of modulated()) {
+      const update = feedPitchFrame(frame, state);
+      state = update.state;
+      if (update.vibratoMidi === null || update.smoothedMidi === null) continue;
+      vibrato.push(update.vibratoMidi);
+      smoothed.push(update.smoothedMidi);
+    }
+
+    const spread = (values: readonly number[]): number => Math.max(...values) - Math.min(...values);
+    const vibratoSpread = spread(vibrato) * 100;
+    const smoothedSpread = spread(smoothed) * 100;
+
+    // Модуляция ±35 центов видна вся: размах около 67 центов.
+    expect(vibratoSpread).toBeGreaterThan(60);
+    // Сглаженная высота — почти ровный тон.
+    expect(smoothedSpread).toBeLessThan(vibratoSpread * 0.8);
+  });
+
+  it('выброс детектора (прыжок на семь полутонов) не становится вибрато', () => {
+    let state = initialPitchTrackerState();
+    for (let atMs = 0; atMs <= 200; atMs += 20) {
+      state = feedPitchFrame(pitched(440, atMs), state).state;
+    }
+
+    // Прыжок на семь полутонов (798 центов) — типичная ошибка детектора.
+    const update = feedPitchFrame(pitched(698, 220), state);
+
+    expect(update.vibratoMidi).not.toBeNull();
+    expect(update.vibratoMidi).toBeCloseTo(69, 6);
+    expect(update.vibratoMidi).not.toBeCloseTo(midiOf(698), 1);
+  });
+});
+
 describe('closePitchNote', () => {
   it('закрывает открытую ноту и отдаёт её следующим кадром', () => {
     let state = initialPitchTrackerState();

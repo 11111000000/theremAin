@@ -49,18 +49,30 @@ const run = (
 const FLOOR_RMS = 0.02;
 /** Удар: −6.02 дБ. */
 const PEAK_RMS = 0.5;
-/** Кадры анализатора в браузере — 50 Гц. */
+/** Шаг кадров анализатора в тестах: 50 Гц. */
 const FRAME_MS = 20;
 
 /**
  * Поток кадров: фон, поверх — удары-пики с экспоненциальным затуханием.
  * Ровно тот поток, на котором прежний детектор терял удары и давал ложные
  * срабатывания.
+ *
+ * `frameMs` — шаг кадров: в браузере анализатор спрашивает кадры по
+ * `requestAnimationFrame`, и частота кадров там плавает (обычно 60 Гц, на
+ * 120-Гц экране — 120, в фоновой вкладке — реже). Детектор не должен зависеть
+ * от того, как часто приходят кадры.
  */
-const stream = (ioiMs: number, decayMs: number, hits: number): LevelFrame[] => {
+const stream = (
+  ioiMs: number,
+  decayMs: number,
+  hits: number,
+  frameMs: number = FRAME_MS,
+): LevelFrame[] => {
   const frames: LevelFrame[] = [];
   const lastHitMs = 100 + (hits - 1) * ioiMs;
-  for (let t = 0; t <= lastHitMs + decayMs + 200; t += FRAME_MS) {
+  const frameCount = Math.ceil((lastHitMs + decayMs + 200) / frameMs);
+  for (let index = 0; index <= frameCount; index += 1) {
+    const t = index * frameMs;
     let rms = FLOOR_RMS;
     for (let i = 0; i < hits; i += 1) {
       const hitAtMs = 100 + i * ioiMs;
@@ -105,6 +117,103 @@ describe('feedOnsetFrame — темп и затухание', () => {
     const { onsets } = run(stream(500, 300, 8));
 
     expect(onsets).toHaveLength(8);
+  });
+});
+
+describe('feedOnsetFrame — частота кадров анализатора', () => {
+  // 60 Гц — обычный rAF, 30 Гц — вдвое реже (старый ноутбук, фоновая
+  // вкладка, тяжёлая отрисовка). Детектор не должен зависеть от того, как
+  // часто приходят кадры: иначе шестнадцатые на быстром темпе просто
+  // исчезают.
+  const RATES = [
+    { frameMs: 1000 / 60, label: '60 Гц' },
+    { frameMs: 1000 / 30, label: '30 Гц' },
+  ] as const;
+
+  for (const { frameMs, label } of RATES) {
+    for (const ioiMs of [125, 150, 187.5, 250]) {
+      it(`${label}, интервал ${ioiMs} мс: 8 ударов из 8, лишних нет`, () => {
+        const { onsets } = run(stream(ioiMs, 120, 8, frameMs));
+
+        expect(onsets).toHaveLength(8);
+
+        const hits = hitTimes(ioiMs, 8);
+        onsets.forEach((onset, index) => {
+          const hitMs = hits[index] ?? 0;
+          // Удар пойман в первом кадре после него: не раньше удара и не
+          // позже следующего кадра анализатора.
+          expect(onset.atMs).toBeGreaterThanOrEqual(hitMs);
+          expect(onset.atMs).toBeLessThanOrEqual(hitMs + frameMs + 0.5);
+        });
+      });
+    }
+  }
+});
+
+describe('feedOnsetFrame — фон комнаты не ползёт за игрой', () => {
+  /**
+   * Плотная игра: сначала тишина (фон комнаты измеряется), потом удары один за
+   * другим, причём хвост удара ещё громче порога — тихих кадров между ударами
+   * не остаётся вовсе.
+   */
+  const densePlay = (options: {
+    readonly floorDb: number;
+    readonly hitDb: number;
+    readonly ioiMs: number;
+    readonly decayMs: number;
+    readonly frameMs: number;
+    readonly quietMs: number;
+  }): LevelFrame[] => {
+    const { floorDb, hitDb, ioiMs, decayMs, frameMs, quietMs } = options;
+    const hits = 16;
+    const lastHitMs = quietMs + (hits - 1) * ioiMs;
+    const frameCount = Math.ceil((lastHitMs + 400) / frameMs);
+    const frames: LevelFrame[] = [];
+    for (let index = 0; index <= frameCount; index += 1) {
+      const t = index * frameMs;
+      let db = floorDb;
+      for (let i = 0; i < hits; i += 1) {
+        const hitAtMs = quietMs + i * ioiMs;
+        if (t < hitAtMs) continue;
+        const dt = t - hitAtMs;
+        db = dt === 0
+          ? hitDb
+          : floorDb + (hitDb - floorDb) * Math.exp((-3 * dt) / decayMs);
+        if (dt === 0) break;
+      }
+      frames.push(levelDb(db, t));
+    }
+    return frames;
+  };
+
+  const DENSE = {
+    floorDb: -40,
+    hitDb: -13,
+    ioiMs: 125,
+    decayMs: 300,
+    frameMs: FRAME_MS,
+    quietMs: 1000,
+  } as const;
+  it('оценка фона остаётся на уровне комнаты, а не поднимается к ударам', () => {
+    const { state } = run(densePlay(DENSE));
+
+    expect(state.noiseFloorDb).not.toBeNull();
+    // Настоящий фон −40 дБ; удары бьют по −13 дБ. Порог не должен уехать к
+    // уровню собственной игры: тогда тихие удары перестают находиться.
+    expect(state.noiseFloorDb ?? 0).toBeLessThanOrEqual(-36);
+  });
+
+  it('оценка не обнуляется и не становится NaN, когда тихих кадров нет', () => {
+    const { state } = run(densePlay(DENSE));
+
+    expect(state.noiseFloorDb).not.toBeNull();
+    expect(Number.isFinite(state.noiseFloorDb)).toBe(true);
+  });
+
+  it('удары в плотной игре находятся все', () => {
+    const { onsets } = run(densePlay(DENSE));
+
+    expect(onsets).toHaveLength(16);
   });
 });
 
