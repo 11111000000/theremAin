@@ -28,6 +28,8 @@
 
 import { PitchDetector } from 'pitchy';
 
+import { DEFAULT_CLARITY_GATE } from '~/domain/audio/tune';
+
 /** Запрос: перенастроить детектор. */
 export type PitchConfigureRequest = {
   readonly type: 'configure';
@@ -90,8 +92,14 @@ export type PitchCoreDeps = {
 /** Размер кадра по умолчанию (стандартное окно анализатора). */
 export const DEFAULT_FFT_SIZE = 2048;
 
-/** Порог clarity по умолчанию: ниже — кадр отбраковывается. */
-export const DEFAULT_CLARITY_THRESHOLD = 0.9;
+/**
+ * Порог clarity по умолчанию: ниже — кадр отбраковывается.
+ *
+ * Значение берётся из общего источника истины (`domain/audio/tune`): тот же
+ * порог должен быть и в трекере, и в воркере, иначе кадры будут
+ * отбрасываться на разных границах.
+ */
+export const DEFAULT_CLARITY_THRESHOLD = DEFAULT_CLARITY_GATE;
 
 /**
  * Минимальный размер кадра: MPM ищет максимумы NSDF, и на окне меньше

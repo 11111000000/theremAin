@@ -23,11 +23,11 @@
  */
 
 import type { LevelFrame, PitchFrame } from '~/domain/audio/types';
+import { DEFAULT_CLARITY_GATE } from '~/domain/audio/tune';
 
 import {
-  createMicAudioContext,
   ensureAudioContextRunning,
-  takeMicAudioContext,
+  ensureMicAudioContext,
 } from './micAudioContext';
 import type { PitchRequest, PitchResponse } from './pitchCore';
 
@@ -35,17 +35,28 @@ import type { PitchRequest, PitchResponse } from './pitchCore';
 export const DEFAULT_FFT_SIZE = 2048;
 
 /**
- * Порог clarity по умолчанию.
- *
- * Тот же порог, что и в ядре (`pitchCore.ts`), но продублирован: главный
- * поток не должен тянуть в свой бандл `pitchy` — он живёт только в воркере.
- */
-export const DEFAULT_CLARITY_THRESHOLD = 0.9;
-
-/**
  * Граница «верха» спектра: выше 4 кГц — шум и дыхание, а не свист.
  */
 const HIGH_FREQ_THRESHOLD_HZ = 4000;
+
+/**
+ * Абсолютный порог шума спектра, дБ.
+ *
+ * Анализатор отдаёт уровни в дБ, и «пол» FFT (округление, шум квантования)
+ * лежит около −100 дБ. Если считать этот пол амплитудой, он распределён
+ * равномерно по всему диапазону и тянет центроид к середине Найквиста: удар
+ * читается как snare, а не как kick.
+ */
+const SPECTRUM_FLOOR_DB = -90;
+
+/**
+ * Динамический диапазон спектра, дБ.
+ *
+ * Тише пика на столько — шум, а не сигнал. Порог относительный, потому что
+ * абсолютный «пол тишины» зависит от громкости: при шёпоте тот же −90 дБ —
+ * это уже сигнал, и жёсткий порог съел бы его целиком.
+ */
+const SPECTRUM_DYNAMIC_RANGE_DB = 60;
 
 /**
  * Сколько кадр высоты может ждать своего часа.
@@ -118,25 +129,55 @@ export const computeRms = (buffer: Float32Array): number => {
 };
 
 /**
+ * Порог, ниже которого бины считаются нулевой амплитудой.
+ *
+ * Считается от пика: «пол» FFT не имеет абсолютного уровня, он всегда на
+ * 60+ дБ ниже сигнала, поэтому и отсекается относительно пика.
+ */
+const spectrumThresholdDb = (frequencyDataDb: Float32Array): number => {
+  let peakDb = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < frequencyDataDb.length; i += 1) {
+    const db = frequencyDataDb[i] ?? Number.NEGATIVE_INFINITY;
+    if (db > peakDb) peakDb = db;
+  }
+  if (!Number.isFinite(peakDb)) return SPECTRUM_FLOOR_DB;
+  return Math.max(SPECTRUM_FLOOR_DB, peakDb - SPECTRUM_DYNAMIC_RANGE_DB);
+};
+
+/**
+ * Линейная амплитуда бина из его уровня в дБ.
+ *
+ * `10^(дБ/20)` — обратное преобразование к децибелам по амплитуде. Без
+ * него «дБ» пришлось бы считать линейной величиной: −45 дБ выглядели бы
+ * почти так же громко, как −5 дБ, и верхний регистр тянул бы наравне с
+ * нижним (а в дБ-шкале разница 40 дБ — это разница в 100 раз по энергии).
+ */
+const dbToAmplitude = (db: number): number => 10 ** (db / 20);
+
+/**
  * Спектральный центроид в Гц: «центр тяжести» спектра.
  *
  * По нему удар сортируется на kick/snare/hat: у барабана низ тяжёлый, у
  * тарелки — верхний регистр. Считается по амплитудам (не по энергиям):
  * центроид — это средняя взвешенная частота, а не средний квадрат.
+ *
+ * На входе — уровни бинов в дБ (`getFloatFrequencyData`); амплитуды
+ * считаются из них, а бины ниже порога шума отбрасываются.
  */
 export const computeCentroidHz = (
-  frequencyData: Uint8Array,
+  frequencyDataDb: Float32Array,
   sampleRate: number,
   fftSize: number,
 ): number => {
   if (sampleRate <= 0 || fftSize <= 0) return 0;
   const binWidthHz = sampleRate / fftSize;
+  const thresholdDb = spectrumThresholdDb(frequencyDataDb);
   let weighted = 0;
   let total = 0;
-  for (let i = 0; i < frequencyData.length; i += 1) {
-    const byte = frequencyData[i] ?? 0;
-    if (byte === 0) continue;
-    const magnitude = byte / 255;
+  for (let i = 0; i < frequencyDataDb.length; i += 1) {
+    const db = frequencyDataDb[i] ?? Number.NEGATIVE_INFINITY;
+    if (db <= thresholdDb) continue;
+    const magnitude = dbToAmplitude(db);
     weighted += i * binWidthHz * magnitude;
     total += magnitude;
   }
@@ -148,23 +189,23 @@ export const computeCentroidHz = (
  * Доля энергии спектра выше ~4 кГц (0…1).
  *
  * Свист даёт мало верхних частот, вдох и шорох — много. Это и есть признак
- * «дыхания». Энергия считается как квадрат амплитуды: байты из
- * `getByteFrequencyData` пришли в дБ, а для доли энергии нужна линейная
- * величина.
+ * «дыхания». Энергия считается как квадрат амплитуды: доля энергии —
+ * величина квадратичная, и в дБ-шкале она не сходится.
  */
 export const computeHighFreqRatio = (
-  frequencyData: Uint8Array,
+  frequencyDataDb: Float32Array,
   sampleRate: number,
   fftSize: number,
 ): number => {
   if (sampleRate <= 0 || fftSize <= 0) return 0;
   const binWidthHz = sampleRate / fftSize;
+  const thresholdDb = spectrumThresholdDb(frequencyDataDb);
   let high = 0;
   let total = 0;
-  for (let i = 0; i < frequencyData.length; i += 1) {
-    const byte = frequencyData[i] ?? 0;
-    if (byte === 0) continue;
-    const magnitude = byte / 255;
+  for (let i = 0; i < frequencyDataDb.length; i += 1) {
+    const db = frequencyDataDb[i] ?? Number.NEGATIVE_INFINITY;
+    if (db <= thresholdDb) continue;
+    const magnitude = dbToAmplitude(db);
     const energy = magnitude * magnitude;
     total += energy;
     if (i * binWidthHz >= HIGH_FREQ_THRESHOLD_HZ) high += energy;
@@ -184,13 +225,15 @@ export const startMicCapture = async (
   options: MicCaptureOptions,
 ): Promise<MicCaptureHandle> => {
   const fftSize = options.fftSize ?? DEFAULT_FFT_SIZE;
-  const clarityThreshold = options.clarityThreshold ?? DEFAULT_CLARITY_THRESHOLD;
+  const clarityThreshold = options.clarityThreshold ?? DEFAULT_CLARITY_GATE;
 
   // Контекст забираем ДО первого await: к этому моменту он уже создан и
   // запущен внутри действия пользователя (см. `micAudioContext`). Создать
   // его здесь, после `await getUserMedia`, на iOS уже бесполезно — жест к
   // тому моменту мёртв, и контекст останется suspended навсегда.
-  const ctx = takeMicAudioContext() ?? createMicAudioContext();
+  // `ensureMicAudioContext` берёт запасной, если он есть, и создаёт свой —
+  // иначе «запас» и «тот, кто забрал» разъедутся по разным веткам кода.
+  const ctx = ensureMicAudioContext();
   if (ctx === null) {
     throw new Error('браузер не дал создать аудио-контекст — микрофон недоступен');
   }
@@ -290,7 +333,11 @@ export const startMicCapture = async (
     worker.postMessage(configure);
 
     const timeBuffer = new Float32Array(fftSize);
-    const frequencyBuffer = new Uint8Array(analyser.frequencyBinCount);
+    // Спектр берём в дБ (`getFloatFrequencyData`), а не в байтах: байты
+    // `getByteFrequencyData` — это нормализованная позиция в шкале
+    // [minDecibels…maxDecibels], то есть 70 дБ, растянутые в 0…1. В таком
+    // виде −45 дБ и −5 дБ отличаются вдвое, хотя по энергии — в сто раз.
+    const frequencyBuffer = new Float32Array(analyser.frequencyBinCount);
 
     /** Высота, если воркер ответил недавно; иначе — её нет. */
     const currentPitch = (): PitchFrame | null => {
@@ -304,7 +351,7 @@ export const startMicCapture = async (
       analyser.getFloatTimeDomainData(timeBuffer);
       const timestampMs = ctx.currentTime * 1000;
       const rms = computeRms(timeBuffer);
-      analyser.getByteFrequencyData(frequencyBuffer);
+      analyser.getFloatFrequencyData(frequencyBuffer);
 
       const level: LevelFrame = {
         rms,
