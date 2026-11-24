@@ -266,3 +266,53 @@ describe('micAdapter — вибрато', () => {
     expect(last.value).toBe(0);
   });
 });
+
+describe('micAdapter — быстрая высота', () => {
+  beforeEach(() => {
+    captureMock.onSample = null;
+    captureMock.stop.mockClear();
+    captureMock.discard.mockClear();
+  });
+
+  it('канал объявлен отдельной осью рядом с обычной высотой', () => {
+    const adapter = createMicAdapter();
+    const channels = adapter.capabilities.map((c) => c.channel);
+
+    expect(channels).toContain('mic.pitchFast');
+    expect(channels.indexOf('mic.pitchFast')).toBe(channels.indexOf('mic.pitch') + 1);
+
+    const fast = adapter.capabilities.find((c) => c.channel === 'mic.pitchFast');
+    expect(fast?.kind).toBe('axis');
+    expect(fast?.range).toEqual({ min: 0, max: 1 });
+    expect(fast?.label).toBe('Высота звука (быстро)');
+  });
+
+  it('высота приходит событием по каналу mic.pitchFast', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    captureMock.onSample?.({ pitch: pitchFrame(440, 120), level: levelFrame(120) });
+
+    const fast = eventsOf(events, 'mic.pitchFast');
+    expect(fast).toHaveLength(1);
+    const event = fast[0];
+    if (event === undefined || event.kind !== 'axis') throw new Error('ожидалась ось высоты');
+    expect(event.source).toBe('mic');
+    expect(event.tsMs).toBe(120);
+    // Уверенность детектора — та же, что у обычной высоты.
+    expect(event.confidence).toBe(0.95);
+    // Значение — та же шкала, что у сглаженной высоты.
+    expect(event.value).toBeCloseTo(pitchToUnit(69, DEFAULT_PITCH_TUNE), 6);
+  });
+
+  it('без сигнала быстрой высоты нет: молчание — это «не знаю», а не ноль', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    captureMock.onSample?.({ pitch: { ...pitchFrame(440, 0), hz: null }, level: levelFrame(0) });
+
+    expect(eventsOf(events, 'mic.pitchFast')).toHaveLength(0);
+  });
+});

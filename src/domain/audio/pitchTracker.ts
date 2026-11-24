@@ -18,7 +18,7 @@ import type { PitchFrame, TrackedNote } from '~/domain/audio/types';
 import { DEFAULT_CLARITY_GATE } from '~/domain/audio/tune';
 import { medianWindow as medianOfWindow } from '~/domain/util/median';
 import { filterOneEuro, initialOneEuroState } from '~/domain/util/oneEuro';
-import type { OneEuroState } from '~/domain/util/oneEuro';
+import type { OneEuroConfig, OneEuroState } from '~/domain/util/oneEuro';
 
 /** Пороги трекера высоты. */
 export type PitchTrackerTune = {
@@ -36,6 +36,15 @@ export type PitchTrackerTune = {
   readonly noteMergeWindowMs: number;
   /** размер окна медианы по MIDI. */
   readonly medianWindow: number;
+  /**
+   * Частота среза фильтра 1 € в «быстром» пути, Гц.
+   *
+   * Основной путь гладят дважды: медиана по 5 кадрам и фильтр 1 € со срезом
+   * 1.2 Гц. Вместе это больше 100 мс групповой задержки, а FR-01 требует
+   * отклик быстрее 60 мс (p95). Быстрый путь сбрасывает медиану, поэтому
+   * фильтр приходится делать жёстче: 5 Гц вместо 1.2.
+   */
+  readonly fastMinCutoffHz: number;
 };
 
 /**
@@ -51,6 +60,7 @@ export const DEFAULT_PITCH_TUNE: PitchTrackerTune = {
   noteVarianceCents: 80,
   noteMergeWindowMs: 100,
   medianWindow: 5,
+  fastMinCutoffHz: 5,
 };
 
 /** Накопленная нота: пока сигнал есть, она растёт. */
@@ -82,6 +92,14 @@ export type PitchTrackerState = {
   /** Состояние фильтра 1 € поверх медианы. */
   readonly euro: OneEuroState;
   /**
+   * Состояние фильтра 1 € быстрого пути.
+   *
+   * Отдельное состояние: быстрый путь живёт параллельно основному и не
+   * должен сбрасывать его (и наоборот) — иначе один из путей тянул бы за
+   * собой другой.
+   */
+  readonly fastEuro: OneEuroState;
+  /**
    * Порог минимальной длительности ноты из последней применённой настройки.
    * `closePitchNote` вызывается без настройки, поэтому порог обязан жить в
    * состоянии — иначе при нестандартной настройке принудительное закрытие
@@ -95,6 +113,7 @@ export const initialPitchTrackerState = (): PitchTrackerState => ({
   ready: [],
   midiHistory: [],
   euro: initialOneEuroState(),
+  fastEuro: initialOneEuroState(),
   minNoteMs: DEFAULT_PITCH_TUNE.minNoteMs,
 });
 
@@ -116,6 +135,19 @@ export type PitchUpdate = {
    * «вибрато» в сотни центов).
    */
   readonly vibratoMidi: number | null;
+  /**
+   * Быстрая оценка высоты; null, если сигнала нет.
+   *
+   * Для FR-01: «свист устойчивого тона задаёт высоту термен-голоса с
+   * задержкой < 60 мс (p95)». Сглаженная высота для этого не годится —
+   * медиана по 5 кадрам плюс фильтр 1 € со срезом 1.2 Гц дают больше 100 мс
+   * групповой задержки. Здесь медианы нет, а фильтр жёстче, поэтому оценка
+   * догоняет свист за десятки миллисекунд.
+   *
+   * Источник сигнала — тот же, что у вибрато (сырая высота детектора без
+   * выбросов), но без медианы по истории.
+   */
+  readonly fastMidi: number | null;
 };
 
 /**
@@ -143,6 +175,22 @@ type Smoothing = {
   readonly history: readonly number[];
   readonly euro: OneEuroState;
 };
+
+/**
+ * Настройки фильтра 1 € быстрого пути.
+ *
+ * Те же, что у основного пути (docs/POSTANOVKA.md §8.1), кроме частоты среза:
+ * она задаётся настройкой трекера, потому что именно с ней связана задержка
+ * отклика (FR-01).
+ */
+const FAST_ONE_EURO_BETA = 0.03;
+const FAST_ONE_EURO_D_CUTOFF = 1.0;
+
+const fastOneEuroConfig = (tune: PitchTrackerTune): OneEuroConfig => ({
+  minCutoff: tune.fastMinCutoffHz,
+  beta: FAST_ONE_EURO_BETA,
+  dCutoff: FAST_ONE_EURO_D_CUTOFF,
+});
 
 const smoothMidi = (
   rawMidi: number,
@@ -234,28 +282,32 @@ const closeNote = (
  * Сборка ответа: готовая нота уходит из очереди (одна нота — один вызов),
  * всё состояние возвращается наружу.
  */
-const buildUpdate = (
-  tune: PitchTrackerTune,
-  open: OpenPitchNote | null,
-  ready: readonly TrackedNote[],
-  smoothing: Smoothing,
-  smoothedMidi: number | null,
-  vibratoMidi: number | null,
-): PitchUpdate => {
-  const head = ready.length > 0 ? ready[0] : undefined;
+const buildUpdate = (parts: {
+  readonly tune: PitchTrackerTune;
+  readonly open: OpenPitchNote | null;
+  readonly ready: readonly TrackedNote[];
+  readonly smoothing: Smoothing;
+  readonly fastEuro: OneEuroState;
+  readonly smoothedMidi: number | null;
+  readonly vibratoMidi: number | null;
+  readonly fastMidi: number | null;
+}): PitchUpdate => {
+  const head = parts.ready.length > 0 ? parts.ready[0] : undefined;
   const note = head ?? null;
-  const rest = ready.length > 1 ? ready.slice(1) : [];
+  const rest = parts.ready.length > 1 ? parts.ready.slice(1) : [];
   return {
     state: {
-      open,
+      open: parts.open,
       ready: rest,
-      midiHistory: smoothing.history,
-      euro: smoothing.euro,
-      minNoteMs: tune.minNoteMs,
+      midiHistory: parts.smoothing.history,
+      euro: parts.smoothing.euro,
+      fastEuro: parts.fastEuro,
+      minNoteMs: parts.tune.minNoteMs,
     },
     note,
-    smoothedMidi,
-    vibratoMidi,
+    smoothedMidi: parts.smoothedMidi,
+    vibratoMidi: parts.vibratoMidi,
+    fastMidi: parts.fastMidi,
   };
 };
 
@@ -284,7 +336,16 @@ export const feedPitchFrame = (
   if (!frameAccepted(frame, tune)) {
     // Сигнала нет: нота «теряется», ждём решения о склейке.
     const lost = open === null ? null : { ...open, lost: true };
-    return buildUpdate(tune, lost, state.ready, smoothing, null, null);
+    return buildUpdate({
+      tune,
+      open: lost,
+      ready: state.ready,
+      smoothing,
+      fastEuro: state.fastEuro,
+      smoothedMidi: null,
+      vibratoMidi: null,
+      fastMidi: null,
+    });
   }
 
   const rawMidi = hzToMidiFloat(frame.hz);
@@ -297,6 +358,13 @@ export const feedPitchFrame = (
   const vibratoMidi = Math.abs(rawMidi - smoothed.median) * 100 <= OUTLIER_CENTS
     ? rawMidi
     : smoothed.median;
+
+  // Быстрый путь (FR-01): та же исправленная сырая высота, но без медианы по
+  // истории — медиана по 5 кадрам сама по себе съедает десятки миллисекунд.
+  // Фильтр настроен жёстче основного (5 Гц вместо 1.2), поэтому отклик
+  // укладывается в 60 мс, о которых просит FR-01.
+  const fastOf = (midi: number, state: OneEuroState): { readonly value: number; readonly state: OneEuroState } =>
+    filterOneEuro(midi, nowMs, state, fastOneEuroConfig(tune));
 
   let queue = state.ready;
 
@@ -312,7 +380,17 @@ export const feedPitchFrame = (
       // Центы копим по СЫРОЙ высоте: сглаженная гасит модуляцию, и вибрато
       // ноты получилось бы вчетверо меньше настоящего (§8.5).
       const continued = accumulate(open, vibratoMidi, nowMs);
-      return buildUpdate(tune, continued, queue, smoothed.next, smoothed.value, vibratoMidi);
+      const fast = fastOf(vibratoMidi, state.fastEuro);
+      return buildUpdate({
+        tune,
+        open: continued,
+        ready: queue,
+        smoothing: smoothed.next,
+        fastEuro: fast.state,
+        smoothedMidi: smoothed.value,
+        vibratoMidi,
+        fastMidi: fast.value,
+      });
     }
 
     // Провал длиннее окна склейки (или высота уехала): прежняя нота закрыта.
@@ -332,7 +410,19 @@ export const feedPitchFrame = (
   // Первый кадр ноты тоже копим по сырой высоте: иначе нота считалась бы
   // «смесью» сырой и сглаженной высоты, а разброс центов (вибрато) врал бы.
   const started = startNote(freshVibrato, nowMs);
-  return buildUpdate(tune, started, queue, freshSmoothed.next, freshSmoothed.value, freshVibrato);
+  // Быстрый фильтр тоже начинается заново: новая нота не должна наследовать
+  // высоту прошлой, иначе быстрый путь отставал бы от сглаженного.
+  const fast = fastOf(freshVibrato, initialOneEuroState());
+  return buildUpdate({
+    tune,
+    open: started,
+    ready: queue,
+    smoothing: freshSmoothed.next,
+    fastEuro: fast.state,
+    smoothedMidi: freshSmoothed.value,
+    vibratoMidi: freshVibrato,
+    fastMidi: fast.value,
+  });
 };
 
 /**

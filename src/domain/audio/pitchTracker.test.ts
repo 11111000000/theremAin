@@ -294,3 +294,87 @@ describe('closePitchNote', () => {
     expect(closePitchNote(state, 1000)).toBe(state);
   });
 });
+
+describe('feedPitchFrame — быстрый путь высоты', () => {
+  /** Кадр детекции: частота → MIDI. */
+  const midiOf = (hz: number): number => 69 + 12 * Math.log2(hz / 440);
+
+  /** Шаг опроса кадров, мс: 60 Гц — как кадры браузера. */
+  const FRAME_MS = 1000 / 60;
+
+  it('высота есть, когда есть сигнал', () => {
+    const update = feedPitchFrame(pitched(440, 0), initialPitchTrackerState());
+
+    expect(update.fastMidi).not.toBeNull();
+    expect(update.fastMidi).toBeCloseTo(69, 6);
+  });
+
+  it('без сигнала быстрой высоты нет', () => {
+    const update = feedPitchFrame(silenced(0), initialPitchTrackerState());
+
+    expect(update.fastMidi).toBeNull();
+  });
+
+  it('выброс детектора не попадает в быстрый путь', () => {
+    let state = initialPitchTrackerState();
+    for (let i = 0; i < 20; i += 1) {
+      state = feedPitchFrame(pitched(440, i * FRAME_MS), state).state;
+    }
+
+    // Прыжок на семь полутонов — типичная ошибка детектора.
+    const update = feedPitchFrame(pitched(698, 20 * FRAME_MS), state);
+
+    expect(update.fastMidi).toBeCloseTo(69, 6);
+    expect(update.fastMidi).not.toBeCloseTo(midiOf(698), 1);
+  });
+
+  it('реагирует быстрее сглаженного: догоняет высоту раньше', () => {
+    let state = initialPitchTrackerState();
+    for (let i = 0; i < 30; i += 1) {
+      state = feedPitchFrame(pitched(440, i * FRAME_MS), state).state;
+    }
+
+    // Высота поехала на 60 цент (внутри допуска ноты — нота остаётся жить).
+    const target = 69 + 0.6;
+    const hz = 440 * 2 ** (0.6 / 12);
+    let fastError = Number.POSITIVE_INFINITY;
+    let smoothError = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 6; i += 1) {
+      const update = feedPitchFrame(pitched(hz, (30 + i) * FRAME_MS), state);
+      state = update.state;
+      const at = 30 + i;
+      if (at === 30) {
+        fastError = Math.abs((update.fastMidi ?? Number.NaN) - target);
+        smoothError = Math.abs((update.smoothedMidi ?? Number.NaN) - target);
+      }
+    }
+
+    expect(fastError).toBeLessThan(smoothError);
+  });
+
+  it('набирает ошибку медленнее сглаженного: отклик ближе к FR-01', () => {
+    let state = initialPitchTrackerState();
+    for (let i = 0; i < 30; i += 1) {
+      state = feedPitchFrame(pitched(440, i * FRAME_MS), state).state;
+    }
+
+    const target = 69 + 0.6;
+    const hz = 440 * 2 ** (0.6 / 12);
+    const errors = { fast: [] as number[], smooth: [] as number[] };
+    for (let i = 0; i < 6; i += 1) {
+      const update = feedPitchFrame(pitched(hz, (30 + i) * FRAME_MS), state);
+      state = update.state;
+      errors.fast.push(Math.abs((update.fastMidi ?? Number.NaN) - target));
+      errors.smooth.push(Math.abs((update.smoothedMidi ?? Number.NaN) - target));
+    }
+
+    // Через два кадра быстрый путь уже ближе, чем сглаженный.
+    const fastAt2 = errors.fast[2] ?? Number.NaN;
+    const smoothAt2 = errors.smooth[2] ?? Number.NaN;
+    expect(fastAt2).toBeLessThan(smoothAt2);
+    // И за оставшиеся кадры он не отстаёт.
+    const fastAt5 = errors.fast[5] ?? Number.NaN;
+    const smoothAt5 = errors.smooth[5] ?? Number.NaN;
+    expect(fastAt5).toBeLessThan(smoothAt5);
+  });
+});
