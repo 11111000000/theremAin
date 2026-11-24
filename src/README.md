@@ -10,7 +10,10 @@
 | `domain/bus` | контракт источников: `InputAdapter`, `InputEvent`, `Capability` | знания о конкретных источниках |
 | `domain/binding` | привязки, трансформы, разрешение конфликтов | Web API |
 | `domain/params` | банк параметров: `ParamSpec`, `ParamBank` | знания о том, кто ими крутит |
-| `domain/audio` | детекторы, сегментация, сетка, оценка попадания | Web API, DOM, `Date.now()`, `console` |
+| `domain/audio` | детекторы, сегментация нот, признаки, MIDI↔Гц | Web API, DOM, `Date.now()`, `console` |
+| `domain/grid` | сетка и квантование удара | то же |
+| `domain/timing` | темп, оценка попадания, отчёт | то же |
+| `domain/util` | общие чистые помощники: фильтр 1 €, медиана | то же |
 | `infrastructure/adapters` | микрофон, камера, датчики, касание, клавиатура, геймпад, MIDI — каждый отдельным файлом | бизнес-правила, знание о параметрах |
 | `infrastructure/audio` | Web Audio-граф, планировщик, воркер детекции высоты | бизнес-правила |
 | `application` | режимы, оркестрация, реестр адаптеров и привязок | DOM, Web Audio-объекты |
@@ -26,13 +29,14 @@
 
 **Правило адаптеров:** адаптер **не знает** ни про реестр, ни про другие
 адаптеры — он только объявляет свои каналы и отдаёт оси/триггеры. Наоборот:
-реестр (`src/application/registry.ts`, появится в M1) сам импортирует
+реестр (`src/application/registry.ts`, появился в M1) сам импортирует
 адаптеры и описывает их каналы, и UI редактора привязок видит адаптеров
 только через реестр, а не по реализации.
 
 ## План файлов
 
 ```
+main.ts                        точка входа: реестр → сессия → движок → HUD    ← уже есть
 domain/
 ├── bus/types.ts                InputAdapter, InputEvent, Capability  ← уже есть
 ├── binding/types.ts            Binding, Transform, defaultTransform ← уже есть
@@ -52,13 +56,12 @@ domain/
 ├── timing/types.ts             TimingVerdict, TapScore, TimingReport ← уже есть
 ├── timing/grade.ts             дельта, вердикт, отчёт                 ← уже есть
 ├── timing/tempo.ts             темп по межударным интервалам          ← уже есть
-└── control/types.ts            ControlEvent, ContinuousParam, LiveParam (M1)
-util/
-├── oneEuro.ts                  фильтр 1 € (~50 строк, без зависимости) ← уже есть
-├── median.ts                                                        ← уже есть
-└── clock.ts                    аудио-часы сценария (AudioContext.currentTime) (M1)
+└── util/
+    ├── oneEuro.ts              фильтр 1 € (~50 строк, без зависимости) ← уже есть
+    └── median.ts                                                     ← уже есть
 infrastructure/
-├── adapters/micAdapter.ts        микрофон → pitch, level, удары, вибрато, дыхание  ← уже есть
+├── adapters/micAdapter.ts        микрофон → pitch, pitchFast, level, centroid,
+│                                 breath, vibrato, vibratoRate, удары, нота ← уже есть
 ├── adapters/cameraAdapter.ts      MediaPipe: руки, лицо, тело (лениво, этап M4)
 ├── adapters/motionAdapter.ts      наклон, поворот, встряхивание
 ├── adapters/pointerAdapter.ts     касание, мышь, давление
@@ -69,30 +72,32 @@ infrastructure/
 ├── audio/micAudioContext.ts    контекст микрофона: prime/discard (iOS)          ← уже есть
 ├── audio/pitchCore.ts          сторона воркера: pitchy MPM, порог clarity        ← уже есть
 ├── audio/pitchWorker.ts        pitchy MPM в воркере (перенос из wavecode)       ← уже есть
-├── audio/synthVoice.ts         термен-голос: periodic wave → фильтры → gain
+├── audio/synthVoice.ts         термен-голос: periodic wave → фильтры → gain    ← уже есть
+├── audio/masterBus.ts          gain → реверб/задержка → pan → mid/side → analyser ← уже есть
+├── audio/reverb.ts             синтезированный импульс + ConvolverNode           ← уже есть
+├── audio/ramp.ts               общие рампы параметров (без щелчков)            ← уже есть
+├── audio/engine.ts             звуковой контекст + порт SoundPort для приложения ← уже есть
+├── audio/testing/              mock Web Audio-графа для тестов                   ← уже есть
 ├── audio/percussion.ts         kick/snare/hat по типу онсета
-├── audio/masterBus.ts          gain → reverb → analyser(self) → destination
-├── audio/reverb.ts             синтезированный импульс + ConvolverNode
-├── audio/ramp.ts               общие рампы параметров (без щелчков)
-├── audio/engine.ts             звуковой контекст + порт SoundPort для приложения
-├── audio/testing/              mock Web Audio-графа для тестов
 └── audio/scheduler.ts          lookahead-планировщик (25 мс / 120 мс)
 application/
-├── session.ts                  режимы и оркестрация: события → привязки → звук
-├── registry.ts                 реестр адаптеров: id, название, каналы
+├── session.ts                  сессия и оркестрация: события → привязки → звук  ← уже есть
+├── registry.ts                 реестр адаптеров: id, название, каналы + привязки по умолчанию ← уже есть
 ├── profiles.ts                 профили: сохранение, экспорт, импорт
 ├── freeMode.ts loopMode.ts conductorMode.ts parrotMode.ts duetMode.ts
 └── calibration.ts
 presentation/
-├── store.ts                    микро-реактивность (~40 строк, без фреймворка)
-├── hud.ts                      нота, темп, попадания, положение осей
+├── store.ts                    микро-реактивность (~40 строк, без фреймворка)   ← уже есть
+├── hud.ts                      индикатор: нота, уровень, кнопка, журнал         ← уже есть
 ├── overlay.ts                  сетка с подсветкой долей и промахов
 ├── bindings.ts                 редактор привязок: источник → параметр
 └── onboarding.ts               первый запуск
 ```
 
-«← уже есть» — файл написан и покрыт тестами. Остальное — план: этапы M1…M7
-по `docs/POSTANOVKA.md` §14.
+«← уже есть» — файл написан и покрыт тестами. Отдельного файла теста нет у
+`audio/ramp.ts` (её проверяют тесты голоса и шины) и у `audio/testing/`
+(это общий mock графа для тестов инфраструктуры). Остальное — план: этапы
+M1…M7 по `docs/POSTANOVKA.md` §14.
 
 ## Правило времени
 
