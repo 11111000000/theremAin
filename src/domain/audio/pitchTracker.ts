@@ -105,7 +105,27 @@ export type PitchUpdate = {
   readonly note: TrackedNote | null;
   /** Отфильтрованная высота в MIDI; null, если сигнала нет. */
   readonly smoothedMidi: number | null;
+  /**
+   * Высота для измерения вибрато; null, если сигнала нет.
+   *
+   * Это СЫРАЯ высота детектора: медиана и фильтр 1 € гасят ровно ту
+   * модуляцию, которую мы и хотим измерить (на 5 Гц фильтр 1 € срезает
+   * глубину вчетверо, медиана по 5 — наполовину при 30 Гц). Единственная
+   * защита — выбросы детектора: кадр, ушедший от медианы больше чем на
+   * октаву, заменяется медианой (ошибка на октаву иначе превратилась бы в
+   * «вибрато» в сотни центов).
+   */
+  readonly vibratoMidi: number | null;
 };
+
+/**
+ * Порог расхождения сырой высоты и медианы, за которым кадр считается
+ * выбросом детектора, цент.
+ *
+ * 600 цент — это больше любой правдоподобной модуляции и меньше типичной
+ * ошибки детектора (прыжок на октаву — 1200 цент).
+ */
+const OUTLIER_CENTS = 600;
 
 /** Точность округления центов: десятые доли. */
 const CENTS_TENTHS = 10;
@@ -128,14 +148,14 @@ const smoothMidi = (
   rawMidi: number,
   nowMs: number,
   smoothing: Smoothing,
-  window: number,
-): { readonly value: number; readonly next: Smoothing } => {
-  const limit = window > MIN_HISTORY ? window : MIN_HISTORY;
+  windowSize: number,
+): { readonly value: number; readonly median: number; readonly next: Smoothing } => {
+  const limit = windowSize > MIN_HISTORY ? windowSize : MIN_HISTORY;
   const history = [...smoothing.history, rawMidi];
   const trimmed = history.length > limit ? history.slice(history.length - limit) : history;
-  const medianMidi = medianOfWindow(trimmed, window);
+  const medianMidi = medianOfWindow(trimmed, windowSize);
   const filtered = filterOneEuro(medianMidi, nowMs, smoothing.euro);
-  return { value: filtered.value, next: { history: trimmed, euro: filtered.state } };
+  return { value: filtered.value, median: medianMidi, next: { history: trimmed, euro: filtered.state } };
 };
 
 /**
@@ -220,6 +240,7 @@ const buildUpdate = (
   ready: readonly TrackedNote[],
   smoothing: Smoothing,
   smoothedMidi: number | null,
+  vibratoMidi: number | null,
 ): PitchUpdate => {
   const head = ready.length > 0 ? ready[0] : undefined;
   const note = head ?? null;
@@ -234,6 +255,7 @@ const buildUpdate = (
     },
     note,
     smoothedMidi,
+    vibratoMidi,
   };
 };
 
@@ -262,12 +284,19 @@ export const feedPitchFrame = (
   if (!frameAccepted(frame, tune)) {
     // Сигнала нет: нота «теряется», ждём решения о склейке.
     const lost = open === null ? null : { ...open, lost: true };
-    return buildUpdate(tune, lost, state.ready, smoothing, null);
+    return buildUpdate(tune, lost, state.ready, smoothing, null, null);
   }
 
   const rawMidi = hzToMidiFloat(frame.hz);
   const smoothed = smoothMidi(rawMidi, nowMs, smoothing, tune.medianWindow);
   const driftCents = (smoothed.value - (open === null ? rawMidi : open.refMidi)) * 100;
+
+  // Высота для вибрато: сырая, но без выбросов детектора. Медиана здесь —
+  // образец для сравнения, а не измерение: измерять по ней модуляцию нельзя,
+  // она бы её погасила.
+  const vibratoMidi = Math.abs(rawMidi - smoothed.median) * 100 <= OUTLIER_CENTS
+    ? rawMidi
+    : smoothed.median;
 
   let queue = state.ready;
 
@@ -281,7 +310,7 @@ export const feedPitchFrame = (
 
     if (continues) {
       const continued = accumulate(open, smoothed.value, nowMs);
-      return buildUpdate(tune, continued, queue, smoothed.next, smoothed.value);
+      return buildUpdate(tune, continued, queue, smoothed.next, smoothed.value, vibratoMidi);
     }
 
     // Провал длиннее окна склейки (или высота уехала): прежняя нота закрыта.
@@ -296,7 +325,10 @@ export const feedPitchFrame = (
   const fresh: Smoothing = { history: [], euro: initialOneEuroState() };
   const freshSmoothed = smoothMidi(rawMidi, nowMs, fresh, tune.medianWindow);
   const started = startNote(freshSmoothed.value, nowMs);
-  return buildUpdate(tune, started, queue, freshSmoothed.next, freshSmoothed.value);
+  const freshVibrato = Math.abs(rawMidi - freshSmoothed.median) * 100 <= OUTLIER_CENTS
+    ? rawMidi
+    : freshSmoothed.median;
+  return buildUpdate(tune, started, queue, freshSmoothed.next, freshSmoothed.value, freshVibrato);
 };
 
 /**

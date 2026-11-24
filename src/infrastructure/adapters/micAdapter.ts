@@ -274,6 +274,15 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
     if (pitch !== null) {
       const pitchUpdate = feedPitchFrame(pitch, pitchState, pitchTune);
       pitchState = pitchUpdate.state;
+
+      // Готовая нота: трекер её закрыл — отдаём на шину. Закрытие ноты означает
+      // скачок высоты (октава) или обрыв сигнала, и история вибрато с этого
+      // момента чужая: считать скачок модуляцией нельзя.
+      if (pitchUpdate.note !== null) {
+        emitNote(pitchUpdate.note);
+        vibratoHistory = [];
+      }
+
       if (pitchUpdate.smoothedMidi !== null) {
         emitAxis(
           'mic.pitch',
@@ -281,12 +290,16 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
           pitch.timestampMs,
           pitch.clarity,
         );
+      }
 
-        // Вибрато считается по сглаженной высоте: грубая оценка MPM дрожит
-        // сама по себе, и вибрато не отличилось бы от шума детектора.
+      // Вибрато меряется по сырой высоте: медиана и фильтр 1 € гасят ровно ту
+      // модуляцию, которую мы и хотим измерить (на 5 Гц фильтр 1 € срезает
+      // глубину вчетверо, медиана по 5 — наполовину при 30 Гц). Выбросы
+      // детектора при этом отсекаются (см. pitchTracker).
+      if (pitchUpdate.vibratoMidi !== null) {
         vibratoHistory = [
           ...vibratoHistory,
-          { midi: pitchUpdate.smoothedMidi, atMs: pitch.timestampMs },
+          { midi: pitchUpdate.vibratoMidi, atMs: pitch.timestampMs },
         ]
           .filter((sample) => sample.atMs >= pitch.timestampMs - VIBRATO_WINDOW_MS)
           .slice(-VIBRATO_MAX_FRAMES);
@@ -303,10 +316,6 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
           pitch.timestampMs,
           pitch.clarity,
         );
-      }
-      // Готовая нота: трекер её закрыл — отдаём на шину.
-      if (pitchUpdate.note !== null) {
-        emitNote(pitchUpdate.note);
       }
     }
   };
