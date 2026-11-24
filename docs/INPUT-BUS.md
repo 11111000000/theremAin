@@ -80,6 +80,7 @@ export type InputEvent =
       readonly channel: string;
       readonly tsMs: number;
       readonly strength: number;   // 0..1 (сила удара, громкость щипка)
+      readonly label?: string;     // 'kick' | 'hand.pinch' | код клавиши
     }
   | {
       readonly kind: 'note';
