@@ -377,6 +377,67 @@ describe('feedPitchFrame — быстрый путь высоты', () => {
     expect(update.fastMidi).not.toBeCloseTo(midiOf(698), 1);
   });
 
+  it('скачок высоты применяется на следующем кадре, а не через три', () => {
+    // Медиана по 5 кадрам держала прежнюю высоту, пока окно не набиралось
+    // новым тоном: FR-01 требовал 60 мс, а получалось 130–170. Теперь
+    // подозрительный скачок ждёт только ОДНОГО кадра подтверждения.
+    let state = initialPitchTrackerState();
+    for (let i = 0; i < 20; i += 1) {
+      state = feedPitchFrame(pitched(440, i * FRAME_MS), state).state;
+    }
+
+    const jump = midiOf(660);
+    const first = feedPitchFrame(pitched(660, 20 * FRAME_MS), state);
+    const second = feedPitchFrame(pitched(660, 21 * FRAME_MS), first.state);
+
+    // Первый кадр: держим прежнюю высоту.
+    expect(first.fastMidi).toBeCloseTo(69, 6);
+    // Второй кадр: скачок подтверждён — применяем.
+    expect(second.fastMidi).toBeCloseTo(jump, 6);
+  });
+
+  it('одиночный выброс отбрасывается, а не применяется следующим кадром', () => {
+    let state = initialPitchTrackerState();
+    for (let i = 0; i < 20; i += 1) {
+      state = feedPitchFrame(pitched(440, i * FRAME_MS), state).state;
+    }
+
+    const spike = feedPitchFrame(pitched(698, 20 * FRAME_MS), state);
+    const after = feedPitchFrame(pitched(440, 21 * FRAME_MS), spike.state);
+
+    expect(after.fastMidi).toBeCloseTo(69, 6);
+  });
+
+  it('малый ход высоты применяется сразу, без ожидания подтверждения', () => {
+    let state = initialPitchTrackerState();
+    for (let i = 0; i < 20; i += 1) {
+      state = feedPitchFrame(pitched(440, i * FRAME_MS), state).state;
+    }
+
+    // Полутон — обычное движение свиста, подтверждать его не нужно.
+    const hz = 440 * 2 ** (1 / 12);
+    const update = feedPitchFrame(pitched(hz, 20 * FRAME_MS), state);
+
+    // Движение началось сразу: значение ушло от прежней высоты (точное
+    // значение задаёт фильтр 1 €, он сглаживает шаг).
+    expect(update.fastMidi).toBeGreaterThan(69.1);
+    expect(update.fastMidi).toBeLessThanOrEqual(70);
+  });
+
+  it('глиссандо не теряется: движение применяется целиком', () => {
+    let state = initialPitchTrackerState();
+    for (let i = 0; i < 20; i += 1) {
+      state = feedPitchFrame(pitched(440, i * FRAME_MS), state).state;
+    }
+
+    // Скачок задержан на кадр, но движение продолжается — значит, это не
+    // выброс, и применять надо текущую высоту, а не ступеньку.
+    const first = feedPitchFrame(pitched(660, 20 * FRAME_MS), state);
+    const second = feedPitchFrame(pitched(880, 21 * FRAME_MS), first.state);
+
+    expect(second.fastMidi).toBeCloseTo(midiOf(880), 6);
+  });
+
   it('реагирует быстрее сглаженного: догоняет высоту раньше', () => {
     let state = initialPitchTrackerState();
     for (let i = 0; i < 30; i += 1) {

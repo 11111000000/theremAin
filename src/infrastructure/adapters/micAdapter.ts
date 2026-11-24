@@ -292,12 +292,13 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
   };
 
   /**
-   * Обработать очередной кадр захвата.
+   * Обработать кадр уровня.
    *
-   * Один кадр — три разных измерения: высота (из воркера), уровень (считается
-   * на главном потоке) и удар (событие, а не значение).
+   * Уровень, яркость, дыхание и удары идут своим кадром браузера: им нужна
+   * ровная частота, а не минимальная задержка — удар длится десятки
+   * миллисекунд, и промедление на кадр тут ничего не решает.
    */
-  const handleSample = (pitch: { readonly hz: number | null; readonly clarity: number; readonly rms: number; readonly timestampMs: number } | null, level: LevelFrame): void => {
+  const handleLevel = (level: LevelFrame): void => {
     // Кадр, пришедший после остановки, на шину не идёт: источник выключен,
     // и его измерения больше не принадлежат приложению.
     if (stopped) return;
@@ -335,13 +336,25 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
         onsetUpdate.onset.kind,
       );
     }
+  };
+
+  /**
+   * Обработать кадр высоты из воркера.
+   *
+   * Кадр приходит сразу, без ожидания следующего кадра браузера: задержка
+   * высоты — это FR-01, и ждать тут нечего.
+   */
+  const handlePitch = (pitch: { readonly hz: number | null; readonly clarity: number; readonly rms: number; readonly timestampMs: number }): void => {
+    // Кадр, пришедший после остановки, на шину не идёт: источник выключен,
+    // и его измерения больше не принадлежат приложению.
+    if (stopped) return;
 
     // Высота: только когда трекер её выдал. Молчание — это «нет высоты»,
     // а не «нулевая высота».
-    if (pitch === null) {
+    if (pitch.hz === null) {
       // Кадра высоты не было вовсе: сигнала нет. Индикатору это надо
       // сказать, иначе он продолжит показывать последнюю ноту.
-      emitNoPitch(level.timestampMs);
+      emitNoPitch(pitch.timestampMs);
     } else {
       const pitchUpdate = feedPitchFrame(pitch, pitchState, pitchTune);
       pitchState = pitchUpdate.state;
@@ -449,8 +462,11 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
           // Порог clarity — тот же, что и в трекере: иначе воркер отбросит
           // кадр, который трекер потом принял бы (или наоборот).
           clarityThreshold: pitchTune.clarityGate,
-          onSample: (sample) => {
-            handleSample(sample.pitch, sample.level);
+          onLevel: (level) => {
+            handleLevel(level);
+          },
+          onPitch: (pitch) => {
+            handlePitch(pitch);
           },
           onError: (message) => {
             ctx.log(`Микрофон: ${message}`);

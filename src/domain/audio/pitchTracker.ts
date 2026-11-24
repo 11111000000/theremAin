@@ -100,6 +100,20 @@ export type PitchTrackerState = {
    */
   readonly fastEuro: OneEuroState;
   /**
+   * Последняя принятая быстрая высота, MIDI.
+   *
+   * Опора для подтверждения скачка: пока в окне две частоты (старая и новая),
+   * MPM отвечает основным тоном СМЕСИ — у 440 и 660 Гц общий делитель 220 Гц,
+   * и детектор правда слышит именно его. Без опоры такой ответ не отличить от
+   * настоящей высоты, поэтому скачок больше 200 центов сначала только
+   * запоминается кандидатом и применяется лишь после подтверждения.
+   */
+  readonly fastRefMidi: number | null;
+  /**
+   * Кандидат скачка: ждёт подтверждения следующим кадром.
+   */
+  readonly fastPendingMidi: number | null;
+  /**
    * Порог минимальной длительности ноты из последней применённой настройки.
    * `closePitchNote` вызывается без настройки, поэтому порог обязан жить в
    * состоянии — иначе при нестандартной настройке принудительное закрытие
@@ -114,6 +128,8 @@ export const initialPitchTrackerState = (): PitchTrackerState => ({
   midiHistory: [],
   euro: initialOneEuroState(),
   fastEuro: initialOneEuroState(),
+  fastRefMidi: null,
+  fastPendingMidi: null,
   minNoteMs: DEFAULT_PITCH_TUNE.minNoteMs,
 });
 
@@ -279,6 +295,78 @@ const closeNote = (
 };
 
 /**
+ * Порог «подозрительного» скачка высоты, центов.
+ *
+ * Двести центов — это больше двух полутона. Ровный тон так не прыгает: такой
+ * скачок на переходе между тонами означает, что детектор услышал основной тон
+ * СМЕСИ (у 440 и 660 Гц общий делитель — 220 Гц, то есть минус октава), а
+ * настоящий выброс детектора выглядит так же.
+ */
+const FAST_JUMP_CONFIRM_CENTS = 200;
+
+/** Решение быстрого пути: какую высоту принять из сырого кадра. */
+export type FastPitchDecision = {
+  /** Высота, которую отдаём дальше (MIDI). */
+  readonly value: number;
+  /** Новая опора для следующего кадра. */
+  readonly ref: number;
+  /** Кандидат, ждущий подтверждения (MIDI) — null, если кандидата нет. */
+  readonly pending: number | null;
+  /**
+   * Высота уехала дальше, чем фильтр 1 € успевает сгладить.
+   *
+   * Такой скачок — это новая устойчивая высота, а не дрожание: фильтр после
+   * него надо начинать заново, иначе голос будет ползти к цели ещё кадр-два,
+   * а FR-01 считает уже первый слышимый сдвиг.
+   */
+  readonly jumped: boolean;
+};
+
+/**
+ * Быстрый путь: что принять из сырой высоты.
+ *
+ * В отличие от основного пути, медиана здесь не применяется: она сама по
+ * себе съедает десятки миллисекунд (пока окно не наберётся новым тоном,
+ * медиана держит прежнюю высоту), а FR-01 требует отклик быстрее 60 мс.
+ *
+ * Единственная защита — подтверждение скачка: скачок больше 200 центов
+ * применяется не сразу, а на следующем кадре. Одиночный выброс детектора
+ * (вернулся назад — значит, выброс) отбрасывается, а настоящий переход
+ * подтверждается вторым кадром и применяется целиком. Если высота продолжает
+ * уходить (глиссандо), применяется уже новое значение — движение важнее
+ * промежуточной ступеньки.
+ */
+export const resolveFastPitch = (
+  rawMidi: number,
+  refMidi: number | null,
+  pendingMidi: number | null,
+): FastPitchDecision => {
+  if (refMidi === null) {
+    return { value: rawMidi, ref: rawMidi, pending: null, jumped: false };
+  }
+
+  const deltaCents = (rawMidi - refMidi) * 100;
+
+  if (pendingMidi !== null) {
+    // Скачок был подозрительным. Если высота вернулась к прежней — это был
+    // выброс детектора, и мы его отбрасываем.
+    if (Math.abs(deltaCents) <= FAST_JUMP_CONFIRM_CENTS) {
+      return { value: refMidi, ref: refMidi, pending: null, jumped: false };
+    }
+    // Скачок подтверждён (или глиссандо ушло дальше): применяем текущую
+    // высоту — она свежее, чем ступенька, которую мы держали.
+    return { value: rawMidi, ref: rawMidi, pending: null, jumped: true };
+  }
+
+  if (Math.abs(deltaCents) > FAST_JUMP_CONFIRM_CENTS) {
+    // Подозрительный скачок: держим прежнюю высоту, кандидата запоминаем.
+    return { value: refMidi, ref: refMidi, pending: rawMidi, jumped: false };
+  }
+
+  return { value: rawMidi, ref: rawMidi, pending: null, jumped: false };
+};
+
+/**
  * Сборка ответа: готовая нота уходит из очереди (одна нота — один вызов),
  * всё состояние возвращается наружу.
  */
@@ -288,6 +376,8 @@ const buildUpdate = (parts: {
   readonly ready: readonly TrackedNote[];
   readonly smoothing: Smoothing;
   readonly fastEuro: OneEuroState;
+  readonly fastRefMidi: number | null;
+  readonly fastPendingMidi: number | null;
   readonly smoothedMidi: number | null;
   readonly vibratoMidi: number | null;
   readonly fastMidi: number | null;
@@ -302,6 +392,8 @@ const buildUpdate = (parts: {
       midiHistory: parts.smoothing.history,
       euro: parts.smoothing.euro,
       fastEuro: parts.fastEuro,
+      fastRefMidi: parts.fastRefMidi,
+      fastPendingMidi: parts.fastPendingMidi,
       minNoteMs: parts.tune.minNoteMs,
     },
     note,
@@ -342,6 +434,8 @@ export const feedPitchFrame = (
       ready: state.ready,
       smoothing,
       fastEuro: state.fastEuro,
+      fastRefMidi: state.fastRefMidi,
+      fastPendingMidi: state.fastPendingMidi,
       smoothedMidi: null,
       vibratoMidi: null,
       fastMidi: null,
@@ -366,12 +460,22 @@ export const feedPitchFrame = (
   // на полутон, отдавался бы как «+44 цента с вибрато 50 центов» (§8.5).
   const driftCents = open === null ? 0 : (vibratoMidi - open.refMidi) * 100;
 
-  // Быстрый путь (FR-01): та же исправленная сырая высота, но без медианы по
-  // истории — медиана по 5 кадрам сама по себе съедает десятки миллисекунд.
+  // Быстрый путь (FR-01): СЫРАЯ высота без медианы по истории.
+  //
+  // Медиана здесь не годится: пока окно не набралось новым тоном, медиана
+  // держит прежнюю высоту, и скачок принимается на 2–3 кадра позже — ровно
+  // те миллисекунды, которых не хватало до FR-01. Единственная защита от
+  // сбоев детектора — подтверждение скачка следующим кадром (см.
+  // `resolveFastPitch`).
+  const fastDecision = resolveFastPitch(rawMidi, state.fastRefMidi, state.fastPendingMidi);
   // Фильтр настроен жёстче основного (5 Гц вместо 1.2), поэтому отклик
   // укладывается в 60 мс, о которых просит FR-01.
   const fastOf = (midi: number, state: OneEuroState): { readonly value: number; readonly state: OneEuroState } =>
     filterOneEuro(midi, nowMs, state, fastOneEuroConfig(tune));
+  // Подтверждённый скачок — это новая устойчивая высота: фильтр после него
+  // начинается заново, иначе голос полз бы к цели ещё кадр-два, а FR-01
+  // считает уже первый слышимый сдвиг.
+  const fastState = fastDecision.jumped ? initialOneEuroState() : state.fastEuro;
 
   let queue = state.ready;
 
@@ -390,13 +494,15 @@ export const feedPitchFrame = (
       // Центы копим по СЫРОЙ высоте: сглаженная гасит модуляцию, и вибрато
       // ноты получилось бы вчетверо меньше настоящего (§8.5).
       const continued = accumulate(open, vibratoMidi, nowMs);
-      const fast = fastOf(vibratoMidi, state.fastEuro);
+      const fast = fastOf(fastDecision.value, fastState);
       return buildUpdate({
         tune,
         open: continued,
         ready: queue,
         smoothing: smoothed.next,
         fastEuro: fast.state,
+        fastRefMidi: fastDecision.ref,
+        fastPendingMidi: fastDecision.pending,
         smoothedMidi: smoothed.value,
         vibratoMidi,
         fastMidi: fast.value,
@@ -422,13 +528,15 @@ export const feedPitchFrame = (
   const started = startNote(freshVibrato, nowMs);
   // Быстрый фильтр тоже начинается заново: новая нота не должна наследовать
   // высоту прошлой, иначе быстрый путь отставал бы от сглаженного.
-  const fast = fastOf(freshVibrato, initialOneEuroState());
+  const fast = fastOf(fastDecision.value, fastState);
   return buildUpdate({
     tune,
     open: started,
     ready: queue,
     smoothing: freshSmoothed.next,
     fastEuro: fast.state,
+    fastRefMidi: fastDecision.ref,
+    fastPendingMidi: fastDecision.pending,
     smoothedMidi: freshSmoothed.value,
     vibratoMidi: freshVibrato,
     fastMidi: fast.value,

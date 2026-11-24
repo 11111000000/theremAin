@@ -31,8 +31,21 @@ import {
 } from './micAudioContext';
 import type { PitchRequest, PitchResponse } from './pitchCore';
 
-/** Размер окна анализатора по умолчанию. */
-export const DEFAULT_FFT_SIZE = 2048;
+/**
+ * Размер окна анализатора по умолчанию.
+ *
+ * Окно — это нижняя граница задержки высоты: пока новый тон не заполнил
+ * окно, детектор честно отвечает основным тоном СМЕСИ старого и нового
+ * (у 440 и 660 Гц — 220 Гц). При 2048 отсчётах окно — 46 мс, и на
+ * «смене высоты» приложение отвечало голосом через 130–170 мс вместо
+ * требуемых FR-01 шестидесяти.
+ *
+ * 1024 отсчёта — 23 мс при 44.1 кГц. Нижний тон (150 Гц) в такое окно
+ * укладывается тремя с половиной периодами — MPM такое окно держит, а
+ * устойчивость индикатора обеспечивают не окно, а медиана по 5 кадрам и
+ * фильтр 1 € поверх неё.
+ */
+export const DEFAULT_FFT_SIZE = 1024;
 
 /**
  * Граница «верха» спектра: выше 4 кГц — шум и дыхание, а не свист.
@@ -118,24 +131,24 @@ const MIC_CONSTRAINTS: MediaStreamConstraints = {
   video: false,
 };
 
-/** Кадр, отданный потребителю захвата. */
-export type MicSample = {
-  /**
-   * Кадр высоты из воркера; null, если воркер ещё не ответил (или его ответ
-   * устарел). Высота приходит с задержкой в один кадр — это нормально: она
-   * измеряется в воркере, а кадр снимается на следующем тике. Своё время
-   * кадр несёт внутри (`timestampMs`), поэтому слушатель знает, насколько
-   * высота отстаёт.
-   */
-  readonly pitch: PitchFrame | null;
-  /** Кадр уровня, посчитанный на главном потоке. */
-  readonly level: LevelFrame;
-};
-
 export type MicCaptureOptions = {
   readonly fftSize?: number;
   readonly clarityThreshold?: number;
-  readonly onSample: (sample: MicSample) => void;
+  /**
+   * Уровень, яркость, дыхание, удары: снимаются на кадре браузера.
+   *
+   * Им нужна ровная частота, а не минимальная задержка: удар длится
+   * десятки миллисекунд, и промедление на кадр (16.7 мс) тут ничего не решает.
+   */
+  readonly onLevel: (level: LevelFrame) => void;
+  /**
+   * Высота: приходит из воркера и отдаётся СРАЗУ.
+   *
+   * Раньше ответ воркера ждал следующего кадра браузера — это добавляло к
+   * задержке высоты до 16.7 мс, и FR-01 (60 мс) с этим не укладывался.
+   * Ответ воркера — это уже измерение, ждать ему нечего.
+   */
+  readonly onPitch: (pitch: PitchFrame) => void;
   readonly onError?: (message: string) => void;
 };
 
@@ -277,7 +290,6 @@ export const startMicCapture = async (
   let worker: Worker | null = null;
   let rafId: number | null = null;
   let backstopId: ReturnType<typeof setInterval> | null = null;
-  let latestPitch: PitchFrame | null = null;
   let lastTickAtMs: number | null = null;
   let stopped = false;
 
@@ -322,7 +334,6 @@ export const startMicCapture = async (
       for (const track of stream.getTracks()) track.stop();
       stream = null;
     }
-    latestPitch = null;
     void ctx.close().catch(() => {
       /* уже закрыт */
     });
@@ -353,12 +364,23 @@ export const startMicCapture = async (
     worker.onmessage = (event: MessageEvent<PitchResponse>): void => {
       const data = event.data;
       if (data.type === 'frame') {
-        latestPitch = {
+        // Ответ отдаём сразу, не дожидаясь кадра браузера: измерение уже
+        // получено, и каждая миллисекунда ожидания — это миллисекунды
+        // задержки FR-01.
+        const pitch: PitchFrame = {
           hz: data.hz,
           clarity: data.clarity,
           rms: data.rms,
           timestampMs: data.timestampMs,
         };
+        // Протухший кадр — это «высоты нет»: воркер завис, и держать на оси
+        // его последний ответ вечно нельзя (иначе параметры застынут).
+        const ageMs = ctx.currentTime * 1000 - pitch.timestampMs;
+        if (ageMs <= PITCH_FRAME_MAX_AGE_MS) {
+          options.onPitch(pitch);
+        } else {
+          options.onPitch({ hz: null, clarity: 0, rms: 0, timestampMs: ctx.currentTime * 1000 });
+        }
       } else if (data.type === 'error') {
         options.onError?.(data.message);
       }
@@ -377,13 +399,6 @@ export const startMicCapture = async (
     // [minDecibels…maxDecibels], то есть 70 дБ, растянутые в 0…1. В таком
     // виде −45 дБ и −5 дБ отличаются вдвое, хотя по энергии — в сто раз.
     const frequencyBuffer = new Float32Array(analyser.frequencyBinCount);
-
-    /** Высота, если воркер ответил недавно; иначе — её нет. */
-    const currentPitch = (): PitchFrame | null => {
-      if (latestPitch === null) return null;
-      const ageMs = ctx.currentTime * 1000 - latestPitch.timestampMs;
-      return ageMs <= PITCH_FRAME_MAX_AGE_MS ? latestPitch : null;
-    };
 
     /** Снять кадр уровня и отдать его потребителю. */
     const sample = (): void => {
@@ -420,7 +435,7 @@ export const startMicCapture = async (
         }
       }
 
-      options.onSample({ pitch: currentPitch(), level });
+      options.onLevel(level);
     };
 
     /** Кадр браузера: снять кадр и попросить следующий. */
