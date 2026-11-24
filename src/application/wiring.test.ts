@@ -63,7 +63,7 @@ const createSpySession = (): {
 };
 
 describe('M1: от свиста до параметра', () => {
-  it('свист ля малой октавы даёт голос той же высоты', () => {
+  it('свист ля первой октавы (A4) даёт голос той же высоты', () => {
     const { session, calls } = createSpySession();
 
     session.handleEvent(axisEvent('mic.pitchFast', axisFor(69)));
@@ -71,6 +71,19 @@ describe('M1: от свиста до параметра', () => {
     const pitch = calls.find((call) => call.id === 'voice.pitch');
     expect(pitch).toBeDefined();
     expect(pitch?.value).toBeCloseTo(69, 6);
+  });
+
+  it('свист ля малой октавы (A3) даёт голос той же высоты', () => {
+    // A3 в русской нотации — MIDI 57; в международной это «ля малой октавы»,
+    // а «ля первой октавы» — MIDI 69. Проверка на обоих ловит ошибку в
+    // масштабе шкалы сдвигом на октаву.
+    const { session, calls } = createSpySession();
+
+    session.handleEvent(axisEvent('mic.pitchFast', axisFor(57)));
+
+    const pitch = calls.find((call) => call.id === 'voice.pitch');
+    expect(pitch).toBeDefined();
+    expect(pitch?.value).toBeCloseTo(57, 6);
   });
 
   it('высота не «поехала» на полутон из-за мёртвой зоны привязки', () => {

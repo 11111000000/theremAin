@@ -75,14 +75,19 @@ describe('диапазон высоты голоса', () => {
     expect(VOICE_PITCH_MAX_MIDI).toBeCloseTo(hzToMidi(DEFAULT_PITCH_TUNE.maxHz), 9);
   });
 
-  it('ля малой октавы попадает внутрь диапазона', () => {
+  it('ля первой октавы (A4, MIDI 69) попадает внутрь диапазона', () => {
     expect(VOICE_PITCH_MIN_MIDI).toBeLessThan(69);
     expect(VOICE_PITCH_MAX_MIDI).toBeGreaterThan(69);
   });
 
+  it('ля малой октавы (A3, MIDI 57) тоже попадает внутрь диапазона', () => {
+    expect(VOICE_PITCH_MIN_MIDI).toBeLessThan(57);
+    expect(VOICE_PITCH_MAX_MIDI).toBeGreaterThan(57);
+  });
+
   it('привязка по шкале 0…1 возвращает ту же высоту', () => {
     // Ровно то, что делает привязка: ось микрофона → значение параметра.
-    // Проверка на «ля малой октавы» — потому что ошибка в масштабе шкалы
+    // Проверка на «ля первой октавы» (A4) — потому что ошибка в масштабе шкалы
     // сдвигает ВСЕ ноты, и заметнее всего это на опорной ноте.
     const spec = createDefaultParamBank().get('voice.pitch');
     expect(spec).toBeDefined();

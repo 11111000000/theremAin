@@ -241,13 +241,35 @@ describe('createSynthVoice — тембр', () => {
 
     voice.setTimbre(0.5);
 
-    const targets = nodesOfKind(mock, 'gain')
-      .flatMap((node) => node.params['gain']?.calls ?? [])
-      .filter((call) => call.method === 'linearRampToValueAtTime')
-      .map((call) => call.value);
-    // Один сумматор идёт к единице, другой — к нулю: громкость не проседает.
-    expect(targets).toContain(1);
-    expect(targets).toContain(0);
+    // Усиления кроссфейда — те, что сведены во вход голоса: одно идёт к
+    // единице, другое — к нулю.
+    const input = nodeOf(voice.input);
+    const gains = mock.nodes.filter(
+      (node) => node.kind === 'gain' && node.connections.some((c) => c.target === input),
+    );
+    expect(gains).toHaveLength(2);
+
+    const ramps = gains.map((node) => {
+      const calls = paramOf(node, 'gain').calls;
+      const start = calls.filter((call) => call.method === 'setValueAtTime').at(-1);
+      const end = calls.filter((call) => call.method === 'linearRampToValueAtTime').at(-1);
+      if (start === undefined || end === undefined) throw new Error('усиление без рампы');
+      return { start, end };
+    });
+
+    expect(ramps.map((ramp) => ramp.end.value).sort()).toEqual([0, 1]);
+
+    // Главное свойство кроссфейда: на всём рампе сумма усилений равна единице.
+    // Иначе громкость проседала бы в момент смены тембра (а это слышно как
+    // «провал» на каждой смене).
+    for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+      const values = ramps.map(
+        ({ start, end }) => start.value + (end.value - start.value) * fraction,
+      );
+      const [first, second] = values;
+      if (first === undefined || second === undefined) throw new Error('ожидались два усиления');
+      expect(first + second).toBeCloseTo(1, 6);
+    }
   });
 
   it('при смене тембра волна попадает в молчащий осциллятор', () => {
