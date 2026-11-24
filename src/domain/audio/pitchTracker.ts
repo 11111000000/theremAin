@@ -309,7 +309,9 @@ export const feedPitchFrame = (
       : Math.abs(driftCents) <= tune.noteVarianceCents;
 
     if (continues) {
-      const continued = accumulate(open, smoothed.value, nowMs);
+      // Центы копим по СЫРОЙ высоте: сглаженная гасит модуляцию, и вибрато
+      // ноты получилось бы вчетверо меньше настоящего (§8.5).
+      const continued = accumulate(open, vibratoMidi, nowMs);
       return buildUpdate(tune, continued, queue, smoothed.next, smoothed.value, vibratoMidi);
     }
 
@@ -324,10 +326,12 @@ export const feedPitchFrame = (
   // значения прошлой ноты и новая нота «унаследовала» бы чужую высоту.
   const fresh: Smoothing = { history: [], euro: initialOneEuroState() };
   const freshSmoothed = smoothMidi(rawMidi, nowMs, fresh, tune.medianWindow);
-  const started = startNote(freshSmoothed.value, nowMs);
   const freshVibrato = Math.abs(rawMidi - freshSmoothed.median) * 100 <= OUTLIER_CENTS
     ? rawMidi
     : freshSmoothed.median;
+  // Первый кадр ноты тоже копим по сырой высоте: иначе нота считалась бы
+  // «смесью» сырой и сглаженной высоты, а разброс центов (вибрато) врал бы.
+  const started = startNote(freshVibrato, nowMs);
   return buildUpdate(tune, started, queue, freshSmoothed.next, freshSmoothed.value, freshVibrato);
 };
 

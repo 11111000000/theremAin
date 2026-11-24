@@ -167,7 +167,9 @@ describe('feedPitchFrame — сегментация нот', () => {
 
     expect(update.note).not.toBeNull();
     expect(update.note?.midi).toBe(69);
-    expect(update.note?.vibratoCents).toBeGreaterThan(0);
+    // 440 Гц и 460 Гц — это 77 центов друг от друга; разброс по ноте (σ)
+    // переваливает за 30 центов, то есть по контракту ноты это вибрато.
+    expect(update.note?.vibratoCents).toBeGreaterThan(30);
     expect(update.note?.vibratoCents).toBeLessThan(DEFAULT_PITCH_TUNE.noteVarianceCents);
   });
 });
@@ -241,6 +243,23 @@ describe('feedPitchFrame — высота для вибрато', () => {
     expect(update.vibratoMidi).not.toBeNull();
     expect(update.vibratoMidi).toBeCloseTo(69, 6);
     expect(update.vibratoMidi).not.toBeCloseTo(midiOf(698), 1);
+  });
+
+  it('разброс центов в ноте меряется по сырой высоте', () => {
+    let state = initialPitchTrackerState();
+    for (const frame of modulated()) {
+      state = feedPitchFrame(frame, state).state;
+    }
+    state = feedPitchFrame(silenced(1020), state).state;
+    state = closePitchNote(state, 1020);
+    const update = feedPitchFrame(silenced(1060), state);
+
+    expect(update.note).not.toBeNull();
+    // Синус ±35 центов: разброс (σ) = 35·0.707 ≈ 24.7 цента. По сглаженной
+    // высоте вышло бы около 5 центов, и порог «>30 — вибрато» из контракта
+    // ноты перестал бы работать.
+    expect(update.note?.vibratoCents).toBeGreaterThan(20);
+    expect(update.note?.vibratoCents).toBeLessThan(30);
   });
 });
 

@@ -123,6 +123,10 @@ export type OnsetDetectorState = {
  * распределения ТИХИХ кадров за последнюю секунду. Калибровки «2 секунды
  * тишины на старте» нет — фон комнаты меняется, а ждать две секунды тишины
  * перед началом игры невозможно.
+ *
+ * Нечисло (NaN, ±∞) — не оценка фона, а мусор: он молча уехал бы в состояние
+ * и в порог (там он откатывается на порог тишины), но в отчёте выглядел бы
+ * как измерение. Поэтому такое значение отбрасывается.
  */
 export const initialOnsetDetectorState = (
   noiseFloorDb?: number | null,
@@ -131,7 +135,10 @@ export const initialOnsetDetectorState = (
   prevFrameMs: null,
   lastOnsetMs: null,
   history: [],
-  noiseFloorDb: noiseFloorDb ?? null,
+  noiseFloorDb: noiseFloorDb === undefined || noiseFloorDb === null
+    || !Number.isFinite(noiseFloorDb)
+    ? null
+    : noiseFloorDb,
   selfSounds: [],
 });
 
@@ -293,6 +300,15 @@ export const feedOnsetFrame = (
     ? 0
     : Math.max(0, nowMs - state.prevFrameMs);
 
+  // Момент удара для отчёта: физический удар лежит между предыдущим кадром
+  // и этим, поэтому лучшая оценка при равномерном распределении — середина
+  // интервала. Метка кадра (nowMs) систематически опоздаёт на половину кадра
+  // (8 мс при 60 Гц, 17 мс при 30 Гц), и это смещение целиком попадает в
+  // квантование и в «среднюю ошибку» (§8.4). Потолок — как у рефрактера:
+  // после долгой паузы (вкладка в фоне) середина интервала в минуту ничего
+  // не значит.
+  const onsetAtMs = nowMs - Math.min(frameGapMs, MAX_DETECT_LAG_MS) / 2;
+
   // Фон комнаты: последняя надёжная оценка. Пока оценки нет — порог
   // тишины абсолютный, а не выдуманный.
   const floorDb = state.noiseFloorDb;
@@ -357,7 +373,7 @@ export const feedOnsetFrame = (
   }
 
   const event: OnsetEvent = {
-    atMs: nowMs,
+    atMs: onsetAtMs,
     strength: hitStrength(db, tune.silenceDb),
     kind: classifyOnset(frame.centroidHz, tune),
     confidence: clamp01((fluxDb - tune.rmsFluxDb) / CONFIDENCE_SPAN_DB),

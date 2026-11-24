@@ -90,6 +90,31 @@ const stream = (
 const hitTimes = (ioiMs: number, hits: number): number[] =>
   Array.from({ length: hits }, (_, index) => 100 + index * ioiMs);
 
+/**
+ * Двойной фронт: один физический удар, давший два пика.
+ *
+ * Так звучит стук по столу: палец отскакивает и бьёт второй раз. Второй пик
+ * — не новая нота, но детектор не знает об этом и видит только два пика в
+ * потоке.
+ */
+const doubleFront = (firstMs: number, gapMs: number, frameMs: number): LevelFrame[] => {
+  const frames: LevelFrame[] = [];
+  const lastMs = firstMs + gapMs + 200;
+  for (let t = 0; t <= lastMs; t += frameMs) {
+    let rms = FLOOR_RMS;
+    for (const hitAtMs of [firstMs, firstMs + gapMs]) {
+      const dt = t - hitAtMs;
+      if (dt < 0) continue;
+      const level = dt === 0
+        ? PEAK_RMS
+        : FLOOR_RMS + (PEAK_RMS - FLOOR_RMS) * Math.exp((-3 * dt) / 120);
+      if (level > rms) rms = level;
+    }
+    frames.push(level(rms, t));
+  }
+  return frames;
+};
+
 const INTERVALS = [125, 150, 187.5, 250, 375, 500, 1000] as const;
 const DECAYS = [120, 300] as const;
 
@@ -104,10 +129,11 @@ describe('feedOnsetFrame — темп и затухание', () => {
         const hits = hitTimes(ioiMs, 8);
         onsets.forEach((onset, index) => {
           const hitMs = hits[index] ?? 0;
-          // Удар пойман в кадре атаки: не раньше удара и не позже следующего
-          // кадра анализатора.
-          expect(onset.atMs).toBeGreaterThanOrEqual(hitMs);
-          expect(onset.atMs).toBeLessThanOrEqual(hitMs + FRAME_MS);
+          // Метка удара — середина интервала между кадрами: удар физически
+          // лежит между предыдущим кадром и кадром атаки, поэтому ошибка
+          // оценки не превышает половины кадра ни в одну сторону.
+          expect(onset.atMs).toBeGreaterThanOrEqual(hitMs - FRAME_MS / 2 - 0.001);
+          expect(onset.atMs).toBeLessThanOrEqual(hitMs + FRAME_MS / 2 + 0.001);
         });
       });
     }
@@ -140,10 +166,10 @@ describe('feedOnsetFrame — частота кадров анализатора'
         const hits = hitTimes(ioiMs, 8);
         onsets.forEach((onset, index) => {
           const hitMs = hits[index] ?? 0;
-          // Удар пойман в первом кадре после него: не раньше удара и не
-          // позже следующего кадра анализатора.
-          expect(onset.atMs).toBeGreaterThanOrEqual(hitMs);
-          expect(onset.atMs).toBeLessThanOrEqual(hitMs + frameMs + 0.5);
+          // Удар пойман в первом кадре после него, а метка удара — середина
+          // интервала между кадрами: ошибка не больше половины кадра.
+          expect(onset.atMs).toBeGreaterThanOrEqual(hitMs - frameMs / 2 - 0.001);
+          expect(onset.atMs).toBeLessThanOrEqual(hitMs + frameMs / 2 + 0.001);
         });
       });
     }
@@ -235,7 +261,10 @@ describe('feedOnsetFrame — тишина и всплески', () => {
     ]);
 
     expect(onsets).toHaveLength(1);
-    expect(onsets[0]?.atMs).toBe(100);
+    // Метка удара — середина интервала между кадрами. Удар был где-то между
+    // 0 и 100 мс; сдвиг срезается потолком задержки (50 мс), поэтому метка —
+    // 100 − 25 = 75, а не 100 и не 50.
+    expect(onsets[0]?.atMs).toBe(75);
     expect(onsets[0]?.strength).toBeGreaterThan(0.8);
     expect(onsets[0]?.strength).toBeLessThanOrEqual(1);
     expect(onsets[0]?.confidence).toBeGreaterThan(0);
@@ -273,7 +302,8 @@ describe('feedOnsetFrame — тишина и всплески', () => {
     const { onsets } = run([level(0, 0), levelDb(-6, 20)], state);
 
     expect(onsets).toHaveLength(1);
-    expect(onsets[0]?.atMs).toBe(20);
+    // Удар между кадрами 0 и 20: метка — середина интервала, 10 мс.
+    expect(onsets[0]?.atMs).toBe(10);
   });
 });
 
@@ -348,7 +378,9 @@ describe('feedOnsetFrame — скользящий порог шума', () => {
     const { onsets } = run([...background(-60, 10), levelDb(-28, 10 * FRAME_MS)]);
 
     expect(onsets).toHaveLength(1);
-    expect(onsets[0]?.atMs).toBe(10 * FRAME_MS);
+    // Фон шёл кадрами по 20 мс, удар пойман в кадре 200: метка — середина
+    // интервала между кадрами, 190 мс.
+    expect(onsets[0]?.atMs).toBe(10 * FRAME_MS - FRAME_MS / 2);
   });
 
   it('калибровка задаёт порог шума до накопления скользящей оценки', () => {
@@ -367,7 +399,8 @@ describe('feedOnsetFrame — отбраковка «своего» звука', 
     expect(onsets).toHaveLength(0);
     expect(selfs).toHaveLength(1);
     expect(selfs[0]?.kind).toBe('self');
-    expect(selfs[0]?.atMs).toBe(100);
+    // Метка «своего» звука — та же середина интервала, что и у обычного удара.
+    expect(selfs[0]?.atMs).toBe(75);
   });
 
   it('удар в 40 мс от «своего» — обычный', () => {
@@ -405,7 +438,9 @@ describe('feedOnsetFrame — рефрактер', () => {
     ]);
 
     expect(onsets).toHaveLength(1);
-    expect(onsets[0]?.atMs).toBe(100);
+    // Первый кадр пришёл через 100 мс после предыдущего: метка удара —
+    // середина интервала, но сдвиг срезан потолком задержки (100 − 25 = 75).
+    expect(onsets[0]?.atMs).toBe(75);
   });
 
   it('два удара на расстоянии 150 мс → два срабатывания', () => {
@@ -417,7 +452,9 @@ describe('feedOnsetFrame — рефрактер', () => {
     ]);
 
     expect(onsets).toHaveLength(2);
-    expect(onsets[1]?.atMs).toBe(250);
+    // Второй удар пойман в кадре 250, предыдущий кадр — 220: метка удара —
+    // середина интервала, 235 мс.
+    expect(onsets[1]?.atMs).toBe(235);
   });
 
   it('шестнадцатая при 120 BPM (интервал 125 мс) не съедается рефрактером', () => {
@@ -428,5 +465,56 @@ describe('feedOnsetFrame — рефрактер', () => {
 
   it('рефрактер по умолчанию — 120 мс (§8.2)', () => {
     expect(DEFAULT_ONSET_TUNE.minTransMs).toBe(120);
+  });
+
+  it('эффективный рефрактер зависит от частоты кадров — и это зафиксировано', () => {
+    // Один и тот же физический дребезг: пики на 100 и 180 мс.
+    const at60 = run(doubleFront(100, 80, 1000 / 60)).onsets;
+    const at30 = run(doubleFront(100, 80, 1000 / 30)).onsets;
+
+    // При 60 Гц рефрактер (120 − 16.7 ≈ 103 мс) дребезг 80 мс отсекает.
+    expect(at60).toHaveLength(1);
+    // При 30 Гц эффективный рефрактер падает до ≈87 мс, и тот же дребезг
+    // проходит как два удара. Это не баг, а предел измерения: на 30 Гц
+    // «80 мс» и «125 мс» неразличимы (±33 мс ошибки на удар). Ограничение
+    // описано в §8.2 постановки, и тест держит его на виду: если рефрактер
+    // переделают, тест обрушится и заставит обновить и документ.
+    expect(at30).toHaveLength(2);
+  });
+});
+
+describe('feedOnsetFrame — метка удара', () => {
+  it('метка — середина интервала между кадрами, а не время кадра', () => {
+    // Удар случился где-то между кадрами 0 и 40: середина — 20 мс.
+    const { onsets } = run([levelDb(-34, 0), levelDb(-6, 40)]);
+
+    expect(onsets).toHaveLength(1);
+    expect(onsets[0]?.atMs).toBe(20);
+  });
+
+  it('после долгой паузы сдвиг срезается потолком задержки', () => {
+    // Интервал 400 мс: сдвиг к середине был бы 200 мс, но после паузы
+    // (вкладка в фоне) середина ничего не значит — потолок даёт 25 мс.
+    const { onsets } = run([levelDb(-34, 0), levelDb(-6, 400)]);
+
+    expect(onsets).toHaveLength(1);
+    expect(onsets[0]?.atMs).toBe(375);
+  });
+});
+
+describe('initialOnsetDetectorState — калибровка фона', () => {
+  it('нечисловая калибровка отбрасывается, а не уезжает в порог', () => {
+    const state = initialOnsetDetectorState(Number.NaN);
+
+    expect(state.noiseFloorDb).toBeNull();
+  });
+
+  it('бесконечная калибровка тоже отбрасывается', () => {
+    expect(initialOnsetDetectorState(Number.POSITIVE_INFINITY).noiseFloorDb).toBeNull();
+    expect(initialOnsetDetectorState(Number.NEGATIVE_INFINITY).noiseFloorDb).toBeNull();
+  });
+
+  it('обычная калибровка сохраняется', () => {
+    expect(initialOnsetDetectorState(-42).noiseFloorDb).toBe(-42);
   });
 });
