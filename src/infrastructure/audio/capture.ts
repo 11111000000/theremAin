@@ -68,6 +68,39 @@ const SPECTRUM_DYNAMIC_RANGE_DB = 60;
 const PITCH_FRAME_MAX_AGE_MS = 100;
 
 /**
+ * Минимальный интервал между кадрами анализа, мс.
+ *
+ * `requestAnimationFrame` — источник кадров по умолчанию, но он молчит в
+ * фоновой вкладке и подтормаживается при тяжёлой отрисовке, а детектору
+ * ударов нужен ровный поток: на 30 Гц вместо 60 шестнадцатые начинают
+ * теряться (см. §8.2 постановки). Поэтому рядом с кадрами браузера идёт
+ * страховочный таймер, и он срабатывает, только если кадров давно не было.
+ *
+ * Честная оговорка: браузер душит таймеры в фоновой вкладке (до ~1 Гц, а
+ * после пяти минут — до 1 Гц в минуту), и обойти это из веб-страницы нельзя.
+ * Поэтому 25 мс — верхняя граница, а не гарантия.
+ */
+const ANALYSIS_MIN_INTERVAL_MS = 25;
+
+/**
+ * Пора ли снимать кадр.
+ *
+ * Отдельная чистая функция — чтобы правило «страховка не дублирует кадры
+ * браузера» можно было проверить без браузера.
+ *
+ * `lastTickAtMs === null` — предыдущего кадра не было: кадр снять надо.
+ */
+export const shouldSample = (
+  lastTickAtMs: number | null,
+  nowMs: number,
+  minIntervalMs: number = ANALYSIS_MIN_INTERVAL_MS,
+): boolean => {
+  if (lastTickAtMs === null) return true;
+  if (!Number.isFinite(nowMs) || !Number.isFinite(lastTickAtMs)) return true;
+  return nowMs - lastTickAtMs >= minIntervalMs;
+};
+
+/**
  * Ограничения микрофона.
  *
  * Браузерная обработка выключена целиком: AGC съедает динамику свиста,
@@ -243,7 +276,9 @@ export const startMicCapture = async (
   let analyser: AnalyserNode | null = null;
   let worker: Worker | null = null;
   let rafId: number | null = null;
+  let backstopId: ReturnType<typeof setInterval> | null = null;
   let latestPitch: PitchFrame | null = null;
+  let lastTickAtMs: number | null = null;
   let stopped = false;
 
   /**
@@ -257,6 +292,10 @@ export const startMicCapture = async (
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
+    }
+    if (backstopId !== null) {
+      clearInterval(backstopId);
+      backstopId = null;
     }
     if (worker !== null) {
       worker.onmessage = null;
@@ -346,10 +385,12 @@ export const startMicCapture = async (
       return ageMs <= PITCH_FRAME_MAX_AGE_MS ? latestPitch : null;
     };
 
-    const tick = (): void => {
+    /** Снять кадр уровня и отдать его потребителю. */
+    const sample = (): void => {
       if (stopped || analyser === null) return;
       analyser.getFloatTimeDomainData(timeBuffer);
       const timestampMs = ctx.currentTime * 1000;
+      lastTickAtMs = timestampMs;
       const rms = computeRms(timeBuffer);
       analyser.getFloatFrequencyData(frequencyBuffer);
 
@@ -380,9 +421,31 @@ export const startMicCapture = async (
       }
 
       options.onSample({ pitch: currentPitch(), level });
+    };
+
+    /** Кадр браузера: снять кадр и попросить следующий. */
+    const tick = (): void => {
+      sample();
       rafId = requestAnimationFrame(tick);
     };
+
+    /**
+     * Страховочный кадр: снять, только если с прошлого прошло не меньше
+     * `ANALYSIS_MIN_INTERVAL_MS`.
+     *
+     * Так страховка не дублирует кадры браузера (на 60-Гц экране интервал
+     * между кадрами меньше порога, и таймер молчит), но подхватывает случай,
+     * когда кадров долго нет: фоновая вкладка, тяжёлая отрисовка, экран 30 Гц.
+     */
+    const tickIfStale = (): void => {
+      if (stopped || analyser === null) return;
+      const nowMs = ctx.currentTime * 1000;
+      if (!shouldSample(lastTickAtMs, nowMs)) return;
+      sample();
+    };
+
     rafId = requestAnimationFrame(tick);
+    backstopId = setInterval(tickIfStale, ANALYSIS_MIN_INTERVAL_MS);
   } catch (err) {
     teardown();
     throw err;

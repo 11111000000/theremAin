@@ -4,6 +4,7 @@ import {
   computeCentroidHz,
   computeHighFreqRatio,
   computeRms,
+  shouldSample,
   startMicCapture,
 } from '~/infrastructure/audio/capture';
 
@@ -135,6 +136,23 @@ describe('capture — измерения кадра', () => {
     // В Node нет ни AudioContext, ни getUserMedia — захват обязан честно
     // сказать об этом, а не тихо «слушать» пустоту.
     await expect(startMicCapture({ onSample: () => {} })).rejects.toThrow();
+  });
+});
+
+describe('capture — страховка частоты кадров', () => {
+  it('первый кадр снимается всегда', () => {
+    expect(shouldSample(null, 1000)).toBe(true);
+  });
+
+  it('кадры браузера не дублируются, пока не прошёл минимальный интервал', () => {
+    // На 60-Гц экране кадры идут через 16.7 мс — страховка молчит.
+    expect(shouldSample(1000, 1010)).toBe(false);
+    expect(shouldSample(1000, 1025)).toBe(true);
+  });
+
+  it('после паузы страховка срабатывает сразу', () => {
+    // Ровно то, что нужно в фоновой вкладке: кадров браузера нет.
+    expect(shouldSample(1000, 1200)).toBe(true);
   });
 });
 
