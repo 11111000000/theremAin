@@ -353,6 +353,19 @@ export type Binding = {
   1 € не «съедает» прижимы. Сглаживание — только для оси высоты: глубина
   вибрато меряется по той же высоте, но ДО сглаживания (§8.5), иначе фильтр
   погасил бы саму модуляцию.
+- **Две оси высоты: сглаженная и быстрая.** Сглаженная (`mic.pitch`) нужна
+  индикатору: она не дрожит. Но медиана по 5 и фильтр 1 € с частотой среза
+  1.2 Гц дают больше 100 мс групповой задержки, а FR-01 требует < 60 мс
+  (p95) от свиста до слышимого изменения высоты. Поэтому у микрофона есть
+  ещё одна ось — `mic.pitchFast`: та же «исправленная» сырая высота (выброс
+  больше 600 центов заменяется медианой), но без медианы и с фильтром 1 € на
+  частоте среза 5 Гц. На `mic.pitchFast` завязан голос, на `mic.pitch` —
+  индикатор.
+  Честная оговорка: задержка — это не только сглаживание. Окно анализа 2048
+  отсчётов ≈ 42.7 мс при 48 кГц, из них половина приходится на «уже
+  проигранное» время сигнала, плюс переход в воркер и обратно, плюс выход
+  звукового контекста. Реалистичный бюджет — около 60 мс, и он на грани:
+  подтвердить FR-01 можно только измерением в браузере, а не рассуждением.
 - Маппинг в высоту:
   - `free`: абсолютный — MIDI свиста → частота (корневая нота тоники ±12 полутонов);
   - `conductor`: относительный — смещение от нейтрали (значение на момент
@@ -540,6 +553,11 @@ BackingBus      бас/ударные из лупа → GainNode → (к bus)
 - **Планировщик**: lookahead 25 мс, горизонт 120 мс — события планируются на
   будущее `AudioContext.currentTime`, чтобы сетка не «дрожала».
 
+Граф собирает `infrastructure/audio/engine.ts`: он создаёт звуковой
+`AudioContext`, шину и голос, а наружу отдаёт **порт** `SoundPort`
+(`domain/params/types.ts`) — «применить значение параметра». Приложение не
+знает ни узлов, ни частот: замена синтезатора не должна ломать приложение.
+
 ### 9.2. Самопрослушивание
 
 Тот же самопознанный выход: приложение помнит каждое своё событие
@@ -572,8 +590,10 @@ theremAin/
     ├── domain/
     │   ├── bus/                types: InputAdapter, InputEvent, Capability
     │   ├── binding/            types, transform, resolve (конфликты приоритетов)
-    │   ├── params/             types: ParamSpec, ParamBank
-    │   ├── audio/              types, tune, pitchTracker (сегментация нот),
+    │   ├── params/             types: ParamSpec, ParamBank, SoundPort;
+    │   │                       bank: банк параметров по умолчанию
+    │   ├── audio/              types, tune, noteMath (MIDI↔Гц↔имя),
+    │   │                       pitchTracker (сегментация нот),
     │   │                       onsetDetector, features, noiseFloor
     │   ├── grid/               types, quantize
     │   ├── timing/             types, grade, tempo
@@ -582,22 +602,26 @@ theremAin/
     │   ├── adapters/           micAdapter, cameraAdapter, motionAdapter,
     │   │                       pointerAdapter, keysAdapter, gamepadAdapter,
     │   │                       midiAdapter — каждый отдельным файлом
-    │   ├── audio/              MicCapture, pitchWorker, synthVoice, percussion,
-    │   │                       masterBus, reverb, scheduler, selfTap
+    │   ├── audio/              MicCapture, pitchWorker, synthVoice (M1),
+    │   │                       masterBus (M1), reverb (M1), engine (M1),
+    │   │                       percussion, scheduler, selfTap
     │   └── util/               oneEuro, median, clock
     ├── application/
-    │   ├── session.ts          конечный автомат режимов
-    │   ├── registry.ts         реестр адаптеров и привязок по умолчанию
+    │   ├── session.ts          конечный автомат режимов (M1)
+    │   ├── registry.ts         реестр адаптеров и привязок по умолчанию (M1)
     │   ├── profiles.ts         профили: сохранение, экспорт, импорт
     │   ├── freeMode.ts  loopMode.ts  conductorMode.ts  parrotMode.ts  duetMode.ts
     │   └── calibration.ts
     └── presentation/
-        ├── ui.ts               минимальный реактивный стор (~40 строк)
-        ├── hud.ts              индикаторы: нота, темп, попадания, оси
+        ├── store.ts            минимальный реактивный стор (~40 строк, M1)
+        ├── hud.ts              индикаторы: нота, темп, попадания, оси (M1)
         ├── overlay.ts          сетка с подсветкой долей и промахов
         ├── bindings.ts         редактор привязок: источник → параметр
         └── onboarding.ts       первый запуск
 ```
+
+`ui.ts` из раннего плана стал `store.ts`: стор — это состояние, а не весь
+интерфейс, и называть его «ui» обещало больше, чем в нём есть.
 
 ## 11. Стек
 
