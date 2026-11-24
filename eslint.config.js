@@ -100,14 +100,25 @@ export default [
     },
   },
   {
-    // Адаптер — самодостаточная единица: только домен и утилиты.
+    // Адаптер — самодостаточная единица: домен, утилиты и общий аудио-движок.
+    // Других адаптеров адаптер не видит: «источник знает про источник» — это
+    // снова связность в коде вместо привязок.
     files: ['src/infrastructure/adapters/**'],
+    ignores: ['src/infrastructure/adapters/**/*.test.ts'],
     rules: {
       'no-restricted-imports': crossLayer([
         '~/application',
         '~/presentation',
-        '~/infrastructure/audio',
+        '~/infrastructure/adapters',
       ]),
+    },
+  },
+  {
+    // Тест адаптера имеет право импортировать сам адаптер — иначе его нечем
+    // проверить. Связность между РАЗНЫМИ адаптерами по-прежнему запрещена.
+    files: ['src/infrastructure/adapters/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': crossLayer(['~/application', '~/presentation']),
     },
   },
 
