@@ -49,8 +49,23 @@ describe('оценка уровня шума', () => {
   });
 
   it('перцентиль — доля самых тихих замеров', () => {
-    expect(NOISE_PERCENTILE).toBeGreaterThan(0);
-    expect(NOISE_PERCENTILE).toBeLessThan(0.5);
+    // Значение закреплено продуктом (§8.2: нижний хвост — пятая часть).
+    expect(NOISE_PERCENTILE).toBe(0.2);
+  });
+
+  it('оценка берёт нижний хвост, а не среднее', () => {
+    // 10 замеров: 6 тихих (−40) и 4 громких (−10). Нижний хвост — это −40,
+    // а среднее по тем же замерам — −28: с порогом от среднего тихие удары
+    // (−28 дБ) не дошли бы до порога и пропали бы.
+    const samples = Array.from({ length: 10 }, (_, index) => ({
+      atMs: index * 20,
+      db: index < 6 ? -40 : -10,
+    }));
+
+    expect(estimateNoiseFloorDb(samples)).toBe(-40);
+
+    const mean = samples.reduce((sum, sample) => sum + sample.db, 0) / samples.length;
+    expect(mean).toBeGreaterThan(-30);
   });
 
   it('окно отбрасывает замеры старше границы', () => {

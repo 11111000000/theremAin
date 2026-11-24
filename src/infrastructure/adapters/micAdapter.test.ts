@@ -240,10 +240,14 @@ describe('micAdapter — вибрато', () => {
     if (lastDepth === undefined || lastDepth.kind !== 'axis') throw new Error('ожидалась ось глубины');
     if (lastRate === undefined || lastRate.kind !== 'axis') throw new Error('ожидалась ось частоты');
 
-    expect(lastDepth.value).toBeGreaterThan(0);
-    // Частота 3…8 Гц в шкале 0…12 Гц.
-    expect(lastRate.value).toBeGreaterThan(3 / 12);
-    expect(lastRate.value).toBeLessThan(8 / 12);
+    // Амплитуда 0.3 MIDI = ±30 центов; разброс синуса = 30·0.707 ≈ 21.2
+    // цента, а шкала оси — 100 центов на единицу. Проверка не «больше нуля»:
+    // она ловит и сломанную шкалу, и измерение по сглаженной высоте.
+    expect(lastDepth.value).toBeGreaterThan(0.19);
+    expect(lastDepth.value).toBeLessThan(0.23);
+    // Частота 5 Гц при шкале 0…12 Гц.
+    expect(lastRate.value).toBeGreaterThan(4.8 / 12);
+    expect(lastRate.value).toBeLessThan(5.2 / 12);
   });
 
   it('ровный тон даёт нулевую глубину вибрато', async () => {
