@@ -29,14 +29,19 @@ export type LevelFrame = {
   /**
    * Доля энергии спектра выше ~4 кГц (0..1). Это признак шума и дыхания:
    * свист даёт мало, вдох — много. Считается на главном потоке из
-   * `getByteFrequencyData` — дешевле, чем полноценный спектральный анализ.
+   * `getFloatFrequencyData` — дешевле, чем полноценный спектральный анализ.
    */
   readonly highFreqRatio: number;
   readonly timestampMs: number;
 };
 
-/** Тип удара по спектру. */
-export type OnsetKind = 'kick' | 'snare' | 'hat' | 'click';
+/**
+ * Тип удара по спектру.
+ *
+ * `self` — не тембр, а помета: удар услышан, но это звук, воспроизведённый
+ * самим приложением (docs/POSTANOVKA.md §8.2), в ритм он не попадает.
+ */
+export type OnsetKind = 'kick' | 'snare' | 'hat' | 'click' | 'self';
 
 /** Событие удара. */
 export type OnsetEvent = {

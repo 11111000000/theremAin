@@ -4,8 +4,13 @@ import {
   DEFAULT_ONSET_TUNE,
   feedOnsetFrame,
   initialOnsetDetectorState,
+  noteSelfSound,
 } from '~/domain/audio/onsetDetector';
+import type { OnsetDetectorState } from '~/domain/audio/onsetDetector';
 import type { LevelFrame, OnsetEvent } from '~/domain/audio/types';
+
+/** Амплитуда по уровню в дБ. */
+const dbToRms = (db: number): number => 10 ** (db / 20);
 
 const level = (
   rms: number,
@@ -19,17 +24,89 @@ const level = (
   timestampMs: atMs,
 });
 
+/** Кадр заданного уровня в дБ. */
+const levelDb = (db: number, atMs: number, centroidHz = 1000): LevelFrame =>
+  level(dbToRms(db), atMs, centroidHz);
+
 /** Прогоняет кадры и собирает отданные удары. */
-const run = (frames: readonly LevelFrame[]) => {
-  let state = initialOnsetDetectorState();
+const run = (
+  frames: readonly LevelFrame[],
+  initialState: OnsetDetectorState = initialOnsetDetectorState(),
+) => {
+  let state = initialState;
   const onsets: OnsetEvent[] = [];
+  const selfs: OnsetEvent[] = [];
   for (const frame of frames) {
     const update = feedOnsetFrame(frame, state);
     state = update.state;
     if (update.onset !== null) onsets.push(update.onset);
+    if (update.self !== null) selfs.push(update.self);
   }
-  return { state, onsets };
+  return { state, onsets, selfs };
 };
+
+/** Ровно такой фон комнаты: −33.98 дБ. */
+const FLOOR_RMS = 0.02;
+/** Удар: −6.02 дБ. */
+const PEAK_RMS = 0.5;
+/** Кадры анализатора в браузере — 50 Гц. */
+const FRAME_MS = 20;
+
+/**
+ * Поток кадров: фон, поверх — удары-пики с экспоненциальным затуханием.
+ * Ровно тот поток, на котором прежний детектор терял удары и давал ложные
+ * срабатывания.
+ */
+const stream = (ioiMs: number, decayMs: number, hits: number): LevelFrame[] => {
+  const frames: LevelFrame[] = [];
+  const lastHitMs = 100 + (hits - 1) * ioiMs;
+  for (let t = 0; t <= lastHitMs + decayMs + 200; t += FRAME_MS) {
+    let rms = FLOOR_RMS;
+    for (let i = 0; i < hits; i += 1) {
+      const hitAtMs = 100 + i * ioiMs;
+      if (t < hitAtMs) continue;
+      const dt = t - hitAtMs;
+      rms = dt === 0 ? PEAK_RMS : FLOOR_RMS + (PEAK_RMS - FLOOR_RMS) * Math.exp((-3 * dt) / decayMs);
+      if (dt === 0) break;
+    }
+    frames.push(level(rms, t));
+  }
+  return frames;
+};
+
+/** Моменты настоящих ударов в потоке. */
+const hitTimes = (ioiMs: number, hits: number): number[] =>
+  Array.from({ length: hits }, (_, index) => 100 + index * ioiMs);
+
+const INTERVALS = [125, 150, 187.5, 250, 375, 500, 1000] as const;
+const DECAYS = [120, 300] as const;
+
+describe('feedOnsetFrame — темп и затухание', () => {
+  for (const decayMs of DECAYS) {
+    for (const ioiMs of INTERVALS) {
+      it(`интервал ${ioiMs} мс, затухание ${decayMs} мс: 8 ударов из 8, лишних нет`, () => {
+        const { onsets } = run(stream(ioiMs, decayMs, 8));
+
+        expect(onsets).toHaveLength(8);
+
+        const hits = hitTimes(ioiMs, 8);
+        onsets.forEach((onset, index) => {
+          const hitMs = hits[index] ?? 0;
+          // Удар пойман в кадре атаки: не раньше удара и не позже следующего
+          // кадра анализатора.
+          expect(onset.atMs).toBeGreaterThanOrEqual(hitMs);
+          expect(onset.atMs).toBeLessThanOrEqual(hitMs + FRAME_MS);
+        });
+      });
+    }
+  }
+
+  it('затухание не даёт ложных срабатываний между ударами', () => {
+    const { onsets } = run(stream(500, 300, 8));
+
+    expect(onsets).toHaveLength(8);
+  });
+});
 
 describe('feedOnsetFrame — тишина и всплески', () => {
   it('тишина не даёт ударов', () => {
@@ -67,81 +144,180 @@ describe('feedOnsetFrame — тишина и всплески', () => {
     expect(onsets).toHaveLength(1);
   });
 
-  it('второй удар ближе minTransMs игнорируется', () => {
-    const { state, onsets } = run([
-      level(0.02, 0),
-      level(0.5, 100, 120),
-      level(0.5, 150, 120),
-    ]);
+  it('уровень предыдущего кадра обновляется и для «тихих» кадров', () => {
+    const { state } = run([levelDb(-34, 0), levelDb(-60, 20)]);
 
-    expect(onsets).toHaveLength(1);
-    // Метка последнего удара не сдвинулась: игнорированный удар удара не был.
-    expect(state.lastOnsetMs).toBe(100);
+    expect(state.prevDb).toBe(-60);
   });
 
-  it('удар через minTransMs срабатывает', () => {
-    const { onsets } = run([
-      level(0.02, 0),
-      level(0.5, 100, 120),
-      level(0.5, 100 + DEFAULT_ONSET_TUNE.minTransMs, 120),
-    ]);
+  it('первый кадр после цифровой тишины не даёт ложного удара', () => {
+    // Калибровка: фон −34 дБ, порог тишины −31 дБ. Если бы опорой взялась
+    // тишина, всплеск дал бы +∞ дБ и шум комнаты стал бы ударом.
+    const state = initialOnsetDetectorState(-34);
+    const { onsets } = run([level(0, 0), levelDb(-34, 20)], state);
 
-    expect(onsets).toHaveLength(2);
-    expect(onsets[1]?.atMs).toBe(100 + DEFAULT_ONSET_TUNE.minTransMs);
+    expect(onsets).toHaveLength(0);
+  });
+
+  it('удар после цифровой тишины всё же ловится', () => {
+    const state = initialOnsetDetectorState(-34);
+    const { onsets } = run([level(0, 0), levelDb(-6, 20)], state);
+
+    expect(onsets).toHaveLength(1);
+    expect(onsets[0]?.atMs).toBe(20);
   });
 });
 
-describe('feedOnsetFrame — классификация по спектру', () => {
-  it('низкий центроид — kick, высокий — hat, середина — snare', () => {
-    const kick = run([level(0.02, 0), level(0.5, 100, 120)]).onsets;
-    const snare = run([level(0.02, 0), level(0.5, 100, 800)]).onsets;
-    const hat = run([level(0.02, 0), level(0.5, 100, 5000)]).onsets;
+describe('feedOnsetFrame — классификация строго по спектру', () => {
+  const kindOf = (centroidHz: number): string | undefined =>
+    run([levelDb(-34, 0), levelDb(-6, 100, centroidHz)]).onsets[0]?.kind;
 
-    expect(kick[0]?.kind).toBe('kick');
-    expect(snare[0]?.kind).toBe('snare');
-    expect(hat[0]?.kind).toBe('hat');
+  it('100 Гц — kick, 500 Гц — snare, 1200 Гц — click, 3000 Гц — hat', () => {
+    expect(kindOf(100)).toBe('kick');
+    expect(kindOf(500)).toBe('snare');
+    expect(kindOf(1200)).toBe('click');
+    expect(kindOf(3000)).toBe('hat');
   });
 
-  it('слабый (и потому короткий) удар — click', () => {
-    const { onsets } = run([
-      level(0.0005, 0),
-      level(0.005, 100, 120),
-    ]);
+  it('слабый, но низкочастотный удар — kick, а не click', () => {
+    const { onsets } = run([levelDb(-66, 0), levelDb(-46, 100, 120)]);
 
     expect(onsets).toHaveLength(1);
-    expect(onsets[0]?.kind).toBe('click');
+    expect(onsets[0]?.kind).toBe('kick');
     expect(onsets[0]?.strength).toBeLessThan(0.3);
   });
 });
 
 describe('feedOnsetFrame — порог флюкса', () => {
-  // Порог 20 дБ круглый: базовый уровень −20 дБ и всплеск до 0 дБ дают
-  // ровно 20 дБ разницы, без ошибок округления.
-  const tune = { ...DEFAULT_ONSET_TUNE, rmsFluxDb: 20, marginDb: 0 };
+  it('всплеск ровно в 6 дБ срабатывает', () => {
+    const { onsets } = run([levelDb(-20, 0), levelDb(-14, 100)]);
 
-  it('флюкс ровно на пороге срабатывает', () => {
-    const state = initialOnsetDetectorState();
-    const quiet = feedOnsetFrame(level(0.1, 0), state, tune);
-    const hit = feedOnsetFrame(level(1, 100, 120), quiet.state, tune);
-
-    expect(hit.onset).not.toBeNull();
+    expect(onsets).toHaveLength(1);
   });
 
-  it('флюкс чуть ниже порога не срабатывает', () => {
-    const state = initialOnsetDetectorState();
-    const quiet = feedOnsetFrame(level(0.1, 0), state, tune);
-    const hit = feedOnsetFrame(level(0.9, 100, 120), quiet.state, tune);
+  it('всплеск в 5.9 дБ не срабатывает', () => {
+    const { onsets } = run([levelDb(-20, 0), levelDb(-14.1, 100)]);
 
-    expect(hit.onset).toBeNull();
+    expect(onsets).toHaveLength(0);
   });
 
-  it('флюкс выше порога даёт уверенность тем большую, чем он дальше порога', () => {
-    const state = initialOnsetDetectorState();
-    const near = feedOnsetFrame(level(1, 100, 120), feedOnsetFrame(level(0.1, 0), state, tune).state, tune);
-    const far = feedOnsetFrame(level(1, 100, 120), feedOnsetFrame(level(0.01, 0), state, tune).state, tune);
+  it('уверенность тем больше, чем флюкс дальше порога', () => {
+    const near = run([levelDb(-20, 0), levelDb(-14, 100)]).onsets;
+    const far = run([levelDb(-30, 0), levelDb(-6, 100)]).onsets;
 
-    expect(near.onset?.confidence).toBe(0);
-    expect(far.onset?.confidence).toBeGreaterThan(near.onset?.confidence ?? 0);
-    expect(far.onset?.confidence).toBeLessThanOrEqual(1);
+    expect(near[0]?.confidence).toBe(0);
+    expect(far[0]?.confidence).toBeGreaterThan(near[0]?.confidence ?? 0);
+    expect(far[0]?.confidence).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('feedOnsetFrame — скользящий порог шума', () => {
+  const background = (db: number, frames: number): LevelFrame[] =>
+    Array.from({ length: frames }, (_, index) => levelDb(db, index * FRAME_MS));
+
+  it('тихий удар над фоном −30 дБ не срабатывает', () => {
+    const { onsets } = run([...background(-30, 10), levelDb(-28, 10 * FRAME_MS)]);
+
+    expect(onsets).toHaveLength(0);
+  });
+
+  it('всплеск выше порога флюкса, но ниже порога шума — не удар', () => {
+    // Фон −34 дБ (порог шума −31 дБ), затем провал до −55 дБ и подъём до
+    // −49 дБ: флюкс +6 дБ (порог флюкса пройден), но уровень ниже порога
+    // шума — ударом это не считается. Без порога шума такой «удар» ловился
+    // бы после каждой паузы.
+    const { onsets } = run([
+      ...background(-34, 10),
+      levelDb(-55, 10 * FRAME_MS),
+      levelDb(-49, 11 * FRAME_MS),
+    ]);
+
+    expect(onsets).toHaveLength(0);
+  });
+
+  it('на тихом фоне −60 дБ тот же удар срабатывает', () => {
+    const { onsets } = run([...background(-60, 10), levelDb(-28, 10 * FRAME_MS)]);
+
+    expect(onsets).toHaveLength(1);
+    expect(onsets[0]?.atMs).toBe(10 * FRAME_MS);
+  });
+
+  it('калибровка задаёт порог шума до накопления скользящей оценки', () => {
+    const state = initialOnsetDetectorState(-30);
+    const { onsets } = run([levelDb(-28, 100)], state);
+
+    expect(onsets).toHaveLength(0);
+  });
+});
+
+describe('feedOnsetFrame — отбраковка «своего» звука', () => {
+  it('удар, совпавший по времени и спектру, не попадает в ритм', () => {
+    const state = noteSelfSound(initialOnsetDetectorState(), { atMs: 100, centroidHz: 500 });
+    const { onsets, selfs } = run([levelDb(-34, 0), levelDb(-6, 100, 500)], state);
+
+    expect(onsets).toHaveLength(0);
+    expect(selfs).toHaveLength(1);
+    expect(selfs[0]?.kind).toBe('self');
+    expect(selfs[0]?.atMs).toBe(100);
+  });
+
+  it('удар в 40 мс от «своего» — обычный', () => {
+    const state = noteSelfSound(initialOnsetDetectorState(), { atMs: 60, centroidHz: 500 });
+    const { onsets, selfs } = run([levelDb(-34, 0), levelDb(-6, 100, 500)], state);
+
+    expect(onsets).toHaveLength(1);
+    expect(selfs).toHaveLength(0);
+    expect(onsets[0]?.kind).toBe('snare');
+  });
+
+  it('совпадение по спектру тоже нужно: другой тембр — обычный удар', () => {
+    const state = noteSelfSound(initialOnsetDetectorState(), { atMs: 100, centroidHz: 500 });
+    const { onsets, selfs } = run([levelDb(-34, 0), levelDb(-6, 100, 3000)], state);
+
+    expect(onsets).toHaveLength(1);
+    expect(selfs).toHaveLength(0);
+  });
+
+  it('отметка «своего» звука не влияет на состояние детектора', () => {
+    const state = noteSelfSound(initialOnsetDetectorState(), { atMs: 100, centroidHz: 500 });
+
+    expect(state.selfSounds).toHaveLength(1);
+    expect(state.selfSounds[0]?.atMs).toBe(100);
+  });
+});
+
+describe('feedOnsetFrame — рефрактер', () => {
+  it('два удара на расстоянии 80 мс → одно срабатывание', () => {
+    const { onsets } = run([
+      levelDb(-34, 0),
+      levelDb(-6, 100),
+      levelDb(-34, 160),
+      levelDb(-6, 180),
+    ]);
+
+    expect(onsets).toHaveLength(1);
+    expect(onsets[0]?.atMs).toBe(100);
+  });
+
+  it('два удара на расстоянии 150 мс → два срабатывания', () => {
+    const { onsets } = run([
+      levelDb(-34, 0),
+      levelDb(-6, 100),
+      levelDb(-34, 220),
+      levelDb(-6, 250),
+    ]);
+
+    expect(onsets).toHaveLength(2);
+    expect(onsets[1]?.atMs).toBe(250);
+  });
+
+  it('шестнадцатая при 120 BPM (интервал 125 мс) не съедается рефрактером', () => {
+    const { onsets } = run(stream(125, 120, 8));
+
+    expect(onsets).toHaveLength(8);
+  });
+
+  it('рефрактер по умолчанию — 120 мс (§8.2)', () => {
+    expect(DEFAULT_ONSET_TUNE.minTransMs).toBe(120);
   });
 });
