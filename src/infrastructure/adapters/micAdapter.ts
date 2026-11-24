@@ -45,7 +45,7 @@
 import { DEFAULT_ONSET_TUNE, feedOnsetFrame, initialOnsetDetectorState } from '~/domain/audio/onsetDetector';
 import type { OnsetDetectorState, OnsetDetectorTune } from '~/domain/audio/onsetDetector';
 import {
-  BREATH_WINDOW_FRAMES,
+  BREATH_HISTORY_MAX_FRAMES,
   estimateBreath,
   estimateVibrato,
   normalizeCentroid,
@@ -111,6 +111,29 @@ const VIBRATO_WINDOW_MS = 1000;
  * бесконечно.
  */
 const VIBRATO_MAX_FRAMES = 128;
+
+/**
+ * Нижняя граница шкалы тембра, Гц.
+ *
+ * Это НЕ пороги классификации удара (`centroidLowHz`/`centroidHighHz` в
+ * `DEFAULT_ONSET_TUNE` — там отвечают за «kick или hat»). Пороги удара живут
+ * в своём вопросе: ниже 200 Гц центроид считается низким ударом, но тембром
+ * он не «полностью тёмный» — ось «яркость» должна покрывать весь спектр,
+ * который слышит микрофон, иначе полезный ход регулятора упирался бы в
+ * треть шкалы.
+ *
+ * 150 Гц — самый низкий свист, который приложение вообще слышит (§8.1
+ * постановки, `minHz`).
+ */
+const CENTROID_AXIS_LOW_HZ = 150;
+
+/**
+ * Верхняя граница шкалы тембра, Гц.
+ *
+ * 8 кГц — верх шумовой полосы (выше 4 кГц уже «дыхание», §8.5), а не потолок
+ * анализатора: всё, что ярче, сливается в 1.
+ */
+const CENTROID_AXIS_HIGH_HZ = 8000;
 
 /**
  * Перевод MIDI в шкалу 0…1.
@@ -235,7 +258,7 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
     // и его измерения больше не принадлежат приложению.
     if (stopped) return;
 
-    levelHistory = [...levelHistory, level].slice(-BREATH_WINDOW_FRAMES);
+    levelHistory = [...levelHistory, level].slice(-BREATH_HISTORY_MAX_FRAMES);
 
     // Уровень и яркость — измерения, они есть всегда, даже в тишине.
     emitAxis(
@@ -246,7 +269,7 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
     );
     emitAxis(
       'mic.centroid',
-      normalizeCentroid(level.centroidHz, onsetTune.centroidLowHz, onsetTune.centroidHighHz),
+      normalizeCentroid(level.centroidHz, CENTROID_AXIS_LOW_HZ, CENTROID_AXIS_HIGH_HZ),
       level.timestampMs,
       1,
     );
