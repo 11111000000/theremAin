@@ -90,6 +90,19 @@ describe('estimateVibrato', () => {
 
     expect(estimate.rateHz).toBe(0);
   });
+
+  it('частота меряется с точностью лучше герца', () => {
+    // Полторы и две с половиной герца отличаются от пяти на пол-герца и на
+    // ноль. Раньше частота считалась как «переходы ÷ окно», то есть
+    // квантовалась шагом 1 Гц: 4,5 Гц читались бы как 4, а 5,5 — как 5.
+    const half = estimateVibrato(vibrato(4.5, 0.3, 50, 20));
+    const twoHalf = estimateVibrato(vibrato(5.5, 0.3, 50, 20));
+
+    expect(half.rateHz).toBeGreaterThan(4.35);
+    expect(half.rateHz).toBeLessThan(4.65);
+    expect(twoHalf.rateHz).toBeGreaterThan(5.35);
+    expect(twoHalf.rateHz).toBeLessThan(5.65);
+  });
 });
 
 describe('estimateBreath', () => {
@@ -120,6 +133,25 @@ describe('estimateBreath', () => {
     expect(single).toBeLessThan(steady);
     expect(single).toBeLessThan(0.5);
   });
+
+  it('отклик не зависит от частоты кадров', () => {
+    // Тот же вдох: 400 мс тишины, потом вдох. Смотрим значение через 100 мс
+    // после начала вдоха — в этот момент окно ещё наполовину тихое, и
+    // разница в частоте кадров была бы видна.
+    const after100Ms = (stepMs: number): number => {
+      const frames: LevelFrame[] = [];
+      for (let atMs = 0; atMs <= 500; atMs += stepMs) {
+        frames.push(level(0.2, atMs < 400 ? 0.02 : 0.9, atMs));
+      }
+      return estimateBreath(frames);
+    };
+
+    const fast = after100Ms(1000 / 60);
+    const slow = after100Ms(1000 / 30);
+
+    expect(fast).toBeGreaterThan(0.02);
+    expect(Math.abs(fast - slow)).toBeLessThan(0.05);
+  });
 });
 
 describe('normalizeCentroid', () => {
@@ -129,7 +161,18 @@ describe('normalizeCentroid', () => {
   });
 
   it('середина диапазона — 0.5', () => {
-    expect(normalizeCentroid(1100, 200, 2000)).toBeCloseTo(0.5, 6);
+    // Середина логарифмической шкалы — геометрическое среднее, а не
+    // арифметическое: 632 Гц, а не 1100.
+    expect(normalizeCentroid(Math.sqrt(200 * 2000), 200, 2000)).toBeCloseTo(0.5, 6);
+  });
+
+  it('октавы равны по шкале: частота слышится логарифмически', () => {
+    const first = normalizeCentroid(400, 200, 2000) - normalizeCentroid(200, 200, 2000);
+    const second = normalizeCentroid(800, 200, 2000) - normalizeCentroid(400, 200, 2000);
+    const third = normalizeCentroid(1600, 200, 2000) - normalizeCentroid(800, 200, 2000);
+
+    expect(second).toBeCloseTo(first, 6);
+    expect(third).toBeCloseTo(first, 6);
   });
 
   it('вне диапазона зажимается в границы', () => {
@@ -140,6 +183,11 @@ describe('normalizeCentroid', () => {
   it('вырожденный диапазон даёт 0.5: тембр не определён', () => {
     expect(normalizeCentroid(1000, 2000, 2000)).toBe(0.5);
     expect(normalizeCentroid(1000, 2000, 1000)).toBe(0.5);
+  });
+
+  it('нечисловой центроид не ломает шкалу', () => {
+    expect(normalizeCentroid(Number.NaN, 200, 2000)).toBe(0);
+    expect(normalizeCentroid(0, 200, 2000)).toBe(0);
   });
 });
 
