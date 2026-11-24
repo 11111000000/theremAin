@@ -54,14 +54,49 @@
         padding: 0.1rem 0.35rem;
         border-radius: 4px;
       }
+      .hud {
+        display: grid;
+        justify-items: center;
+        gap: 0.6rem;
+        margin-top: 1.5rem;
+      }
+      .hud__note {
+        font-size: 2.6rem;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.02em;
+        min-height: 1.2em;
+      }
+      .hud__level {
+        width: min(18rem, 78vw);
+        height: 0.45rem;
+        accent-color: var(--foreground);
+      }
+      .hud__button {
+        font: inherit;
+        color: var(--foreground);
+        background: #1e1c17;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 0.45rem 1.4rem;
+        cursor: pointer;
+      }
+      .hud__button:hover {
+        border-color: var(--muted-foreground);
+      }
+      .hud__log {
+        color: var(--muted-foreground);
+        font-size: 0.8rem;
+        min-height: 1.2em;
+        text-align: center;
+      }
     </style>
   </head>
   <body>
     <main>
       <h1>Термен</h1>
       <p>Свист задаёт высоту. Нащёкивание — ритм. Движение рук ведёт звук.</p>
-      <p>Приложение ещё не собрано: идёт этап <code>M0</code> — каркас и домен.</p>
-      <p class="status">проектирование · постановка в <code>docs/POSTANOVKA.md</code></p>
+      <p>Нажмите «Включить микрофон» и свистите — голос заработает без настройки.</p>
+      <p class="status">этап <code>M1</code> — термен-голос · постановка в <code>docs/POSTANOVKA.md</code></p>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

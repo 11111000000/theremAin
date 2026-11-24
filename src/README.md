@@ -38,14 +38,15 @@ domain/
 ├── binding/types.ts            Binding, Transform, defaultTransform ← уже есть
 ├── binding/transform.ts        normalizeAxis, applyTransform         ← уже есть
 ├── binding/engine.ts           createBindingEngine, resolveConflict  ← уже есть
-├── params/types.ts             ParamSpec, ParamBank                  ← уже есть
+├── params/types.ts             ParamSpec, ParamBank, SoundPort          ← уже есть
+├── params/bank.ts              банк параметров по умолчанию            ← уже есть
 ├── audio/types.ts              PitchFrame, OnsetEvent, OnsetKind     ← уже есть
 ├── audio/pitchTracker.ts       сегментация нот + сглаживание        ← уже есть
 ├── audio/onsetDetector.ts      флюкс по соседнему кадру + порог     ← уже есть
 ├── audio/noiseFloor.ts         оценка уровня шума (нижний хвост)    ← уже есть
 ├── audio/tune.ts               общие пороги домена (clarity)       ← уже есть
 ├── audio/features.ts           вибрато, дыхание, тембр (центроид)   ← уже есть
-├── audio/noteMath.ts           MIDI↔Hz, cents                        (M1)
+├── audio/noteMath.ts           MIDI↔Hz, cents, имя ноты              ← уже есть
 ├── grid/types.ts               GridSpec, GridStep, QuantizeResult    ← уже есть
 ├── grid/quantize.ts            удар → шаг сетки, swing                ← уже есть
 ├── timing/types.ts             TimingVerdict, TapScore, TimingReport ← уже есть
@@ -72,9 +73,12 @@ infrastructure/
 ├── audio/percussion.ts         kick/snare/hat по типу онсета
 ├── audio/masterBus.ts          gain → reverb → analyser(self) → destination
 ├── audio/reverb.ts             синтезированный импульс + ConvolverNode
+├── audio/ramp.ts               общие рампы параметров (без щелчков)
+├── audio/engine.ts             звуковой контекст + порт SoundPort для приложения
+├── audio/testing/              mock Web Audio-графа для тестов
 └── audio/scheduler.ts          lookahead-планировщик (25 мс / 120 мс)
 application/
-├── session.ts                  конечный автомат режимов
+├── session.ts                  режимы и оркестрация: события → привязки → звук
 ├── registry.ts                 реестр адаптеров: id, название, каналы
 ├── profiles.ts                 профили: сохранение, экспорт, импорт
 ├── freeMode.ts loopMode.ts conductorMode.ts parrotMode.ts duetMode.ts

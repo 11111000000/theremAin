@@ -1,26 +1,98 @@
 /**
- * Точка входа.
+ * Точка входа: собирает приложение из слоёв.
  *
- * Пока это только заготовка: каркас M0 — слои домена и инфраструктуры.
- * Настоящая сборка приложения (движок звука, редактор привязок) появится на
- * этапах M1–M3.
+ * Что здесь происходит
+ * --------------------
+ * 1. Реестр собирает источники (микрофон) и привязки по умолчанию.
+ * 2. Сессия принимает события шины, гонит их через движок привязок и отдаёт
+ *    значения живых параметров в звук — через порт.
+ * 3. Звуковой движок создаётся лениво, по первому нажатию: браузер не
+ *    запускает звуковой контекст без жеста пользователя, а контекст,
+ *    созданный мимо жеста, на iOS остаётся suspended навсегда.
+ * 4. Индикатор показывает текущую ноту, уровень и состояние.
  *
- * Адаптер микрофона импортируется уже сейчас — не ради красоты, а ради
- * честной сборки: воркер детекции высоты подключается через
- * `new Worker(new URL('./pitchWorker.ts', import.meta.url))`, и этот паттерн
- * разбирается именно сборщиком. Пока он не встречается в графе импортов,
- * ошибку в нём можно обнаружить только в браузере — то есть слишком поздно.
+ * Почему порт звука — «отложенный»
+ * ---------------------------------
+ * Звука в момент загрузки страницы ещё нет, а сессия нужна сразу: она
+ * держит состояние, на которое подписан индикатор. Поэтому порт пересылает
+ * вызовы движку, как только тот появился, и до этого момента просто молчит.
+ * Альтернатива — создавать движок на загрузке страницы, и тогда на iOS он
+ * остался бы suspended до первого нажатия, а это ровно тот сбой, который
+ * выглядит как «приложение слушает, но не слышно».
+ *
+ * Про воркер детекции высоты: он подключается через реестр → адаптер
+ * микрофона → захват (`new Worker(new URL('./pitchWorker.ts', import.meta.url))`).
+ * Импорт адаптера в приложении больше не нужен, но воркер по-прежнему в графе
+ * импортов — и ошибку в нём по-прежнему видно только сборщику.
  */
-import { createMicAdapter } from '~/infrastructure/adapters/micAdapter';
+import { createRegistry } from '~/application/registry';
+import { createSession } from '~/application/session';
+import { DEFAULT_PARAM_SPECS, createDefaultParamBank } from '~/domain/params/bank';
+import type { SoundPort } from '~/domain/params/types';
+import { createAudioEngine } from '~/infrastructure/audio/engine';
+import type { AudioEngine } from '~/infrastructure/audio/engine';
+import { createHud } from '~/presentation/hud';
 
-const adapter = createMicAdapter();
+/** Движок звука: null, пока пользователь не нажал кнопку. */
+let engine: AudioEngine | null = null;
+
+/**
+ * Порт звука для сессии.
+ *
+ * `nowMs` до появления движка возвращает 0: событий всё равно нет, а
+ * выдумывать время значило бы прятать ошибку.
+ */
+const port: SoundPort = {
+  nowMs: () => engine?.nowMs() ?? 0,
+  applyParam: (id, value) => {
+    engine?.port.applyParam(id, value);
+  },
+};
+
+const registry = createRegistry();
+const params = createDefaultParamBank();
+const session = createSession({ registry, port, params });
+
+/**
+ * Сообщение о неудаче, которую пользователь должен увидеть.
+ *
+ * Отдельный элемент, а не запись в журнал сессии: журнал показывает
+ * индикатор, а здесь речь о том, что индикатор вообще не заработал.
+ */
+const problem = document.createElement('p');
+problem.className = 'hud__log';
+
+const showProblem = (message: string): void => {
+  problem.textContent = message;
+};
+
+const hud = createHud({
+  session,
+  onStart: () => {
+    if (engine === null) {
+      const created = createAudioEngine();
+      if (created === null) {
+        showProblem('Браузер не дал запустить звук: Web Audio недоступен.');
+        return;
+      }
+      engine = created;
+      // Нейтраль — значения банка по умолчанию. Без этого движок начал бы со
+      // своих нулей, а банк — со своих: две разные «тишины», и параметр не
+      // смог бы вернуться туда, куда должен.
+      for (const spec of DEFAULT_PARAM_SPECS) {
+        port.applyParam(spec.id, spec.default);
+      }
+    }
+    // Контекст мог остаться suspended (браузер поднял его не сразу) —
+    // просыпаем, не дожидаясь результата: звук нужен сейчас.
+    void engine.resume();
+  },
+});
+
 const root = document.querySelector<HTMLElement>('main');
 
-if (root) {
-  const status = document.createElement('p');
-  status.className = 'status';
-  status.textContent = `M0: шина собрана · каналы: ${adapter.capabilities
-    .map((capability) => capability.channel)
-    .join(', ')}`;
-  root.append(status);
+if (root !== null) {
+  root.append(hud.element, problem);
+} else {
+  showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }
