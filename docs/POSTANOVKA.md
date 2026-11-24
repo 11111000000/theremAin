@@ -136,7 +136,7 @@
 ```
 ИСТОЧНИКИ                              ДВИЖОК                          ЗВУК
 ┌────────────────────────────┐    ┌──────────────────────┐    ┌────────────────────────┐
-│ mic     MicCapture+Worker  │    │                      │    │ voice  термен-голос   │
+│ mic     capture+Worker     │    │                      │    │ voice  термен-голос   │
 │         {hz, rms, onsets}  │    │    BindingEngine     │    │ perc   перкуссия       │
 │ camera  CameraAdapter      │    │    source.channel    │    │ bass   бас/подложка    │
 │         {hand, face, pose} │    │      ↓ transform     │    │ fx     реверб/задержка │
@@ -165,7 +165,10 @@
 | `domain/bus` | типы источников и событий: `InputAdapter`, `InputEvent`, `Capability` | знание о конкретных источниках |
 | `domain/binding` | привязки, трансформы, разрешение конфликтов | Web API |
 | `domain/params` | банк параметров: `ParamSpec`, `ParamBank` | знание о том, кто ими крутит |
-| `domain/audio` | детекция транзиентов, сегментация нот, 1 € фильтр, квантование, оценка попадания | любые Web API, DOM, `Date.now()` (только переданное время) |
+| `domain/audio` | детекция транзиентов, сегментация нот, признаки (вибрато, дыхание, тембр), MIDI↔Гц | любые Web API, DOM, `Date.now()` (только переданное время) |
+| `domain/grid` | сетка и квантование удара | то же |
+| `domain/timing` | темп, оценка попадания, отчёт по попаданиям | то же |
+| `domain/util` | общие чистые помощники: фильтр 1 €, медиана | то же |
 | `infrastructure/adapters` | микрофон, камера, датчики устройства, касание, клавиатура, геймпад, MIDI — каждый отдельным файлом | бизнес-правила, знание о параметрах |
 | `infrastructure/audio` | Web Audio-граф, планировщик, воркер детекции высоты | бизнес-правила |
 | `application` | режимы, оркестрация, реестр адаптеров и привязок | DOM, Web Audio-объекты |
@@ -205,7 +208,8 @@ export type OnsetEvent = {
 // Оси больше не описаны отдельным типом: любой источник отдаёт каналы
 // (domain/bus/types.ts → AxisEvent), а привязка превращает канал в параметр.
 
-// domain/control/types.ts
+// domain/control/types.ts — план, в коде пока нет (жесты и непрерывные
+// параметры нужны камере и датчикам устройства).
 /** Непрерывный параметр — это id из банка параметров (INPUT-BUS, §4). */
 export type ContinuousParam = ParamId;
 
@@ -353,14 +357,20 @@ export type Binding = {
   1 € не «съедает» прижимы. Сглаживание — только для оси высоты: глубина
   вибрато меряется по той же высоте, но ДО сглаживания (§8.5), иначе фильтр
   погасил бы саму модуляцию.
-- **Две оси высоты: сглаженная и быстрая.** Сглаженная (`mic.pitch`) нужна
-  индикатору: она не дрожит. Но медиана по 5 и фильтр 1 € с частотой среза
-  1.2 Гц дают больше 100 мс групповой задержки, а FR-01 требует < 60 мс
-  (p95) от свиста до слышимого изменения высоты. Поэтому у микрофона есть
-  ещё одна ось — `mic.pitchFast`: та же «исправленная» сырая высота (выброс
-  больше 600 центов заменяется медианой), но без медианы и с фильтром 1 € на
-  частоте среза 5 Гц. На `mic.pitchFast` завязан голос, на `mic.pitch` —
-  индикатор.
+- **Две оси высоты: сглаженная и быстрая.** Медиана по 5 и фильтр 1 € с
+  частотой среза 1.2 Гц дают больше 100 мс групповой задержки, а FR-01 требует
+  < 60 мс (p95) от свиста до слышимого изменения высоты. Поэтому у микрофона
+  две оси высоты: `mic.pitch` — сглаженная (медиана по 5, фильтр 1 € на
+  1.2 Гц: не дрожит) и `mic.pitchFast` — та же «исправленная» сырая высота
+  (выброс больше 600 центов заменяется медианой), но без медианы и с фильтром
+  1 € на частоте среза 5 Гц.
+  В M1 голос завязан на `mic.pitchFast` — это и есть «быстрый путь» FR-01.
+  Индикатор показывает **закрытую ноту** из события `mic.note` (сегментация
+  нот в `domain/audio/pitchTracker.ts`) и уровень из `mic.level`.
+  Ось `mic.pitch` (сглаженная высота) потребителя пока не имеет: на неё нет
+  ни одной привязки в `src/application/registry.ts`, и индикатор её не читает.
+  Она остаётся заготовкой — например, под «показывать стрелкой отклонение»
+  или под M2; что именно ею занять — решение за владельцем.
   Честная оговорка: задержка — это не только сглаживание. Окно анализа 2048
   отсчётов ≈ 42.7 мс при 48 кГц, из них половина приходится на «уже
   проигранное» время сигнала, плюс переход в воркер и обратно, плюс выход
@@ -535,9 +545,10 @@ export type Binding = {
 ### 9.1. Граф
 
 ```
-SynthVoice      OscillatorNode(P periodicWave) → 2× BiquadFilter → GainNode(ADSR)
-PercussionBus   шумовой буфер + осцилляторы → GainNode → (к bus)
-BackingBus      бас/ударные из лупа → GainNode → (к bus)
+SynthVoice      2× OscillatorNode(P periodicWave) → 2× BiquadFilter → GainNode(уровень голоса)
+                + шумовой слой (BufferSource → highpass → Gain) + вибрато (osc → detune)
+PercussionBus   шумовой буфер + осцилляторы → GainNode → (к bus)      [M2]
+BackingBus      бас/ударные из лупа → GainNode → (к bus)               [M3]
                                               │
                     MasterBus ──► masterGain ──► ConvolverNode(reverb) ┐
                                               │                      ├─► AnalyserNode (self-monitoring)
@@ -545,13 +556,27 @@ BackingBus      бас/ударные из лупа → GainNode → (к bus)
 ```
 
 - **Терменовский тембр**: `createPeriodicWave` из гармоник 1, 3, 5, 7 с
-  затуханием 1/n² — «стеклянный» голос, к которому привык слушатель.
-- **Live-параметры**: `setTargetAtTime` / `linearRampToValueAtTime` с
-  `timeConstant` 30–80 мс. Прямое изменение без рампы даёт щелчки.
+  затуханием 1/n² — «стеклянный» голос, к которому привык слушатель. Смена
+  тембра — кроссфейд двух осцилляторов (80 мс), а не подмена волны на лету:
+  подмена волны слышна как щелчок.
+- **Live-параметры**: время рампы берётся из банка (15…300 мс). Высота идёт
+  линейной рампой (`linearRampToValueAtTime`), остальное — экспоненциальной
+  (`setTargetAtTime` с постоянной времени rampMs/3: доходим до цели примерно
+  за три постоянных времени). Прямое изменение без рампы даёт щелчки. Рампы
+  общие (`infrastructure/audio/ramp.ts`), чтобы у голоса, шины и микса не
+  было своих копий.
 - **Реверб**: свёртка с синтезированным импульсом (шум с экспоненциальным
   затуханием, 1.6 с). «Накал» = смесь dry/wet + cutoff.
+- **Задержка**: отдельная ветка шины (delay + обратная связь); параметры —
+  `space.delayTime` и `space.delayFeedback`.
+- **Ширина стерео**: mid/side — сумма и разность каналов, боковой сигнал
+  домножается на ширину.
 - **Планировщик**: lookahead 25 мс, горизонт 120 мс — события планируются на
   будущее `AudioContext.currentTime`, чтобы сетка не «дрожала».
+
+Чего в M1 нет: огибающей атаки и релиза у голоса (параметры `time.attack` и
+`time.release` лежат в банке, но не звучат — см. INPUT-BUS §4), перкуссии и
+баса, планировщика.
 
 Граф собирает `infrastructure/audio/engine.ts`: он создаёт звуковой
 `AudioContext`, шину и голос, а наружу отдаёт **порт** `SoundPort`
@@ -587,9 +612,10 @@ theremAin/
 │   ├── INPUT-BUS.md           ← входная шина: адаптеры, параметры, привязки
 │   └── REUSE-WAVECODE.md      ← что берём из wavecode
 └── src/
+    ├── main.ts                точка входа: реестр → сессия → движок → HUD (M1)
     ├── domain/
     │   ├── bus/                types: InputAdapter, InputEvent, Capability
-    │   ├── binding/            types, transform, resolve (конфликты приоритетов)
+    │   ├── binding/            types, transform, engine (конфликты приоритетов)
     │   ├── params/             types: ParamSpec, ParamBank, SoundPort;
     │   │                       bank: банк параметров по умолчанию
     │   ├── audio/              types, tune, noteMath (MIDI↔Гц↔имя),
@@ -597,24 +623,26 @@ theremAin/
     │   │                       onsetDetector, features, noiseFloor
     │   ├── grid/               types, quantize
     │   ├── timing/             types, grade, tempo
-    │   └── control/            types, liveParams, neutral
+    │   └── util/               oneEuro (фильтр 1 €), median
     ├── infrastructure/
-    │   ├── adapters/           micAdapter, cameraAdapter, motionAdapter,
-    │   │                       pointerAdapter, keysAdapter, gamepadAdapter,
-    │   │                       midiAdapter — каждый отдельным файлом
-    │   ├── audio/              MicCapture, pitchWorker, synthVoice (M1),
-    │   │                       masterBus (M1), reverb (M1), engine (M1),
-    │   │                       percussion, scheduler, selfTap
-    │   └── util/               oneEuro, median, clock
+    │   ├── adapters/           micAdapter (M1), cameraAdapter (M4),
+    │   │                       motionAdapter, pointerAdapter, keysAdapter,
+    │   │                       gamepadAdapter, midiAdapter — каждый
+    │   │                       отдельным файлом
+    │   ├── audio/              capture (захват), micAudioContext, pitchCore,
+    │   │                       pitchWorker, synthVoice (M1), masterBus (M1),
+    │   │                       reverb (M1), ramp (M1), engine (M1),
+    │   │                       testing/ (mock графа для тестов),
+    │   │                       percussion (M2), scheduler (M2)
     ├── application/
-    │   ├── session.ts          конечный автомат режимов (M1)
+    │   ├── session.ts          сессия и оркестрация: события → привязки → звук (M1)
     │   ├── registry.ts         реестр адаптеров и привязок по умолчанию (M1)
     │   ├── profiles.ts         профили: сохранение, экспорт, импорт
     │   ├── freeMode.ts  loopMode.ts  conductorMode.ts  parrotMode.ts  duetMode.ts
     │   └── calibration.ts
     └── presentation/
         ├── store.ts            минимальный реактивный стор (~40 строк, M1)
-        ├── hud.ts              индикаторы: нота, темп, попадания, оси (M1)
+        ├── hud.ts              индикатор: нота, уровень, кнопка, журнал (M1)
         ├── overlay.ts          сетка с подсветкой долей и промахов
         ├── bindings.ts         редактор привязок: источник → параметр
         └── onboarding.ts       первый запуск
@@ -710,6 +738,13 @@ theremAin/
 Оценка M0–M3 — 2–3 недели работы одного человека. M4–M7 — ещё 3–4 недели:
 камера и шина дороже, чем кажется на бумаге, и требуют замеров на реальных
 устройствах, а не только на ноутбуке разработчика.
+
+**Факт после M1:** движок привязок (`domain/binding/engine.ts`), банк
+параметров (`domain/params/bank.ts`) и реестр источников с привязками по
+умолчанию (`application/registry.ts`) уже написаны — это M0 и M1. В M3
+остаётся то, чего ещё нет: новые адаптеры (касание, клавиатура, датчики
+устройства), редактор привязок и профили. Строку M3 про `InputBus` +
+`BindingEngine` + `ParamBank` поэтому читать как «доделать», а не «с нуля».
 
 ## 15. Открытые вопросы (нужен ответ владельца)
 
