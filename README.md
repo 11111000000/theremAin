@@ -55,10 +55,11 @@ Vite · Vitest. Без UI-фреймворка, без Strudel, без серв�
 ```
 src/
 ├── domain/         чистые функции: детекторы, сетка, оценка попадания
-├── infrastructure/ микрофон, воркер, Web Audio, датчики движения
-├── application/    режимы и оркестрация
-└── presentation/   DOM-интерфейс
+└── infrastructure/ микрофон, воркер, Web Audio
 ```
+
+Слои `application/` (режимы и оркестрация) и `presentation/` (DOM) появятся
+на M1–M3; план файлов — в `src/README.md` и `docs/POSTANOVKA.md` §10.
 
 Правило слоёв проверяется линтером (`eslint.config.js`): `domain` не знает
 про Web API, `application` — про DOM, `presentation` — про DSP.
