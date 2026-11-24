@@ -1,0 +1,152 @@
+/**
+ * Индикатор ноты.
+ *
+ * Файл разделён надвое намеренно: `hudView` — чистая функция представления
+ * (что показывать), `createHud` — тонкий слой DOM (как показать). Разделение
+ * нужно потому, что в проекте нет jsdom: проверять логику индикатора на
+ * настоящих DOM-узлах нечем, а проверять «что именно написано на экране» —
+ * можно и нужно.
+ */
+
+import type { Session, SessionState } from '~/application/session';
+
+/** Что индикатор показывает: тексты и числа, без DOM. */
+export type HudView = {
+  /** Имя ноты и центы: «A4 +12¢». Без ноты — «—». */
+  readonly noteText: string;
+  /** Отклонение в центах со знаком: «+12¢», «0¢», «−7¢». */
+  readonly centsText: string;
+  /** Уровень микрофона, 0…1. */
+  readonly level: number;
+  /** Текст кнопки: «Включить микрофон» или «Выключить». */
+  readonly buttonText: string;
+  /** Последнее сообщение журнала или пустая строка. */
+  readonly logText: string;
+};
+
+/** Канал уровня микрофона: единственное, что шкала показывает. */
+const LEVEL_CHANNEL = 'mic.level';
+
+/** Знак минуса — типографский: он не путается с дефисом в мелком шрифте. */
+const MINUS_SIGN = '−';
+
+/** Символ цента. */
+const CENT_SIGN = '¢';
+
+/** Текст кнопки в режиме ожидания. */
+const START_BUTTON_TEXT = 'Включить микрофон';
+
+/** Текст кнопки во время слушания. */
+const STOP_BUTTON_TEXT = 'Выключить';
+
+/**
+ * Отклонение в центах со знаком.
+ *
+ * Знак важен: «+12¢» — это «чуть выше опорной ноты», а «12¢» — это
+ * «двенадцать центов», и человек, настраивающий инструмент на слух, читает
+ * именно первое. Ноль остаётся без знака: «+0¢» выглядит как ошибка.
+ */
+const formatCents = (cents: number): string => {
+  if (!Number.isFinite(cents)) return `0${CENT_SIGN}`;
+  const rounded = Math.round(cents);
+  if (rounded === 0) return `0${CENT_SIGN}`;
+  const sign = rounded > 0 ? '+' : MINUS_SIGN;
+  return `${sign}${Math.abs(rounded)}${CENT_SIGN}`;
+};
+
+/**
+ * Представление состояния сессии для индикатора.
+ *
+ * Функция ничего не знает про микрофон: она берёт канал по имени и показывает
+ * его значение. Что за канал и о чём он — решает вызывающий.
+ */
+export const hudView = (state: SessionState): HudView => {
+  const note = state.note;
+  const centsText = note === null ? `0${CENT_SIGN}` : formatCents(note.cents);
+  const rawLevel = state.channels.get(LEVEL_CHANNEL) ?? 0;
+  const level = Math.min(Math.max(rawLevel, 0), 1);
+  const lastLog = state.log[state.log.length - 1];
+
+  return {
+    noteText: note === null ? '—' : `${note.name} ${centsText}`,
+    centsText,
+    level,
+    buttonText: state.mode === 'listening' ? STOP_BUTTON_TEXT : START_BUTTON_TEXT,
+    logText: lastLog ?? '',
+  };
+};
+
+export type HudOptions = {
+  readonly session: Session;
+  /** Что сделать до запуска сессии: разбудить звук, спросить пользователя. */
+  readonly onStart?: () => void | Promise<void>;
+};
+
+export type Hud = {
+  /** Элемент индикатора: его вставляет оркестратор. */
+  readonly element: HTMLElement;
+  /** Отписаться и убрать слушателей. */
+  readonly destroy: () => void;
+};
+
+/**
+ * Создать индикатор.
+ *
+ * Элемент в `document.body` не добавляется: вставка — дело вызывающего,
+ * иначе индикатор нельзя было бы положить в нужное место страницы.
+ */
+export const createHud = (options: HudOptions): Hud => {
+  const { session, onStart } = options;
+
+  const root = document.createElement('div');
+  root.className = 'hud';
+
+  const note = document.createElement('div');
+  note.className = 'hud__note';
+
+  const level = document.createElement('progress');
+  level.className = 'hud__level';
+  level.max = 1;
+
+  const button = document.createElement('button');
+  button.className = 'hud__button';
+  button.type = 'button';
+
+  const log = document.createElement('div');
+  log.className = 'hud__log';
+
+  root.append(note, level, button, log);
+
+  const render = (state: SessionState): void => {
+    const view = hudView(state);
+    note.textContent = view.noteText;
+    level.value = view.level;
+    button.textContent = view.buttonText;
+    log.textContent = view.logText;
+  };
+
+  const onClick = (): void => {
+    if (session.state().mode === 'listening') {
+      session.stop();
+      return;
+    }
+    // Подготовка может упасть (например, звук не проснулся): сбой не должен
+    // ронять интерфейс — сессия запишет в журнал свои собственные сбои.
+    const prepare =
+      onStart === undefined ? Promise.resolve() : Promise.resolve().then(() => onStart());
+    void prepare.then(() => session.start()).catch(() => undefined);
+  };
+
+  button.addEventListener('click', onClick);
+  const unsubscribe = session.subscribe(render);
+  render(session.state());
+
+  return {
+    element: root,
+    destroy: () => {
+      unsubscribe();
+      button.removeEventListener('click', onClick);
+      root.replaceChildren();
+    },
+  };
+};
