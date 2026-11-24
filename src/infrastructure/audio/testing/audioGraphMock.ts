@@ -15,6 +15,14 @@
  * непроверяемы — проверяются только намерения: куда что подключено и какими
  * рампами меняется.
  *
+ * Индексы подключений
+ * --------------------
+ * `connect` помнит не только цель, но и номер выхода источника и номер
+ * входа цели. Для сплиттера и мерджера эти номера — номера каналов, и
+ * именно на них чаще всего и ломается ширина стерео: подключить `mid` во
+ * вход 0 и `side` во вход 1 — значит получить «mid влево, side вправо»
+ * вместо восстановления матрицы. Без индексов такой дефект невидим.
+ *
  * Журнал параметров
  * ------------------
  * Каждый `AudioParam` помнит вызовы: тест проверяет не текущее значение, а
@@ -75,14 +83,30 @@ export class MockAudioParam {
 /** Куда можно подключиться: узел или параметр узла. */
 export type MockAudioTarget = MockAudioNode | MockAudioParam;
 
+/**
+ * Подключение узла к цели.
+ *
+ * `output` — номер выхода источника (у сплиттера это номер канала),
+ * `input` — номер входа цели (у мерджера это номер канала). В настоящем
+ * Web Audio это те же номера, что и в `connect(node, output, input)`.
+ */
+export type Connection = {
+  /** Куда подключено. */
+  readonly target: MockAudioTarget;
+  /** Номер выхода источника. */
+  readonly output: number;
+  /** Номер входа цели. */
+  readonly input: number;
+};
+
 /** Узел графа. */
 export class MockAudioNode {
   /** Имя узла: 'oscillator', 'gain', 'biquad', … */
   readonly kind: string;
   /** Параметры узла по именам. */
   readonly params: Record<string, MockAudioParam> = {};
-  /** Куда узел подключён. */
-  readonly outputs: MockAudioTarget[] = [];
+  /** Подключения узла: куда, из какого выхода и в какой вход. */
+  readonly connections: Connection[] = [];
   /**
    * Параметры как отдельные свойства — как в настоящем Web Audio
    * (`node.gain`, `node.frequency`). Нужен именно такой доступ: код движка
@@ -132,13 +156,24 @@ export class MockAudioNode {
     return param;
   }
 
-  connect(target: MockAudioTarget): MockAudioTarget {
-    this.outputs.push(target);
+  /** Куда узел подключён. */
+  get outputs(): MockAudioTarget[] {
+    return this.connections.map((connection) => connection.target);
+  }
+
+  /**
+   * Подключить узел к цели.
+   *
+   * Номера выхода и входа запоминаются: по ним видно, в какой канал ушёл
+   * сигнал — без этого ошибку «mid влево, side вправо» не поймать.
+   */
+  connect(target: MockAudioTarget, output = 0, input = 0): MockAudioTarget {
+    this.connections.push({ target, output, input });
     return target;
   }
 
   disconnect(): void {
-    this.outputs.length = 0;
+    this.connections.length = 0;
   }
 
   start(): void {
@@ -317,6 +352,51 @@ export const fedFrom = (node: MockAudioNode): MockAudioNode[] =>
 /** Узлы, которые подключены к данному (кто в него подаёт сигнал). */
 export const feedingInto = (ctx: MockAudioContext, target: MockAudioNode): MockAudioNode[] =>
   ctx.nodes.filter((node) => node.outputs.includes(target));
+
+/**
+ * Узлы, подключённые к указанному выходу узла.
+ *
+ * У сплиттера выход — это канал: выход 0 — левый, выход 1 — правый.
+ */
+export const fedIntoOutput = (node: MockAudioNode, output: number): MockAudioNode[] =>
+  node.connections
+    .filter((connection) => connection.output === output)
+    .map((connection) => connection.target)
+    .filter((target): target is MockAudioNode => target instanceof MockAudioNode);
+
+/**
+ * Узлы, подключённые к указанному входу узла.
+ *
+ * У мерджера вход — это канал: вход 0 — левый, вход 1 — правый. Именно
+ * поэтому индекс входа надо помнить: «подключено в merger» ничего не
+ * говорит о том, в какой канал ушёл сигнал.
+ */
+export const feedingIntoInput = (
+  ctx: MockAudioContext,
+  target: MockAudioNode,
+  input: number,
+): MockAudioNode[] =>
+  ctx.nodes.filter((source) =>
+    source.connections.some(
+      (connection) => connection.target === target && connection.input === input,
+    ),
+  );
+
+/**
+ * Подключения, ведущие в узел: откуда и из какого выхода.
+ *
+ * Номер выхода нужен, чтобы отличить левый канал от правого: у сплиттера
+ * один и тот же узел отдаёт оба канала разными выходами.
+ */
+export const incomingConnections = (
+  ctx: MockAudioContext,
+  target: MockAudioNode,
+): { readonly source: MockAudioNode; readonly output: number }[] =>
+  ctx.nodes.flatMap((source) =>
+    source.connections
+      .filter((connection) => connection.target === target)
+      .map((connection) => ({ source, output: connection.output })),
+  );
 
 /** Настоящий тип Web Audio для узла мока. */
 export const asAudioNode = (node: MockAudioNode): AudioNode => node as unknown as AudioNode;
