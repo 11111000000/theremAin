@@ -136,7 +136,7 @@
 ```
 ИСТОЧНИКИ                              ДВИЖОК                          ЗВУК
 ┌────────────────────────────┐    ┌──────────────────────┐    ┌────────────────────────┐
-│ mic     MicCapture+Worker  │    │                      │    │ voice  термен-голос   │
+│ mic     capture+Worker     │    │                      │    │ voice  термен-голос   │
 │         {hz, rms, onsets}  │    │    BindingEngine     │    │ perc   перкуссия       │
 │ camera  CameraAdapter      │    │    source.channel    │    │ bass   бас/подложка    │
 │         {hand, face, pose} │    │      ↓ transform     │    │ fx     реверб/задержка │
