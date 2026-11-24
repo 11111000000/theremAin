@@ -25,6 +25,17 @@
  * меряется нижним хвостом распределения уровней (`noiseFloor.ts`), а не
  * средним: среднее задирает удар и порог «уезжает».
  *
+ * Фон комнаты меряется ТОЛЬКО по тихим кадрам: громкий кадр — это удар, а не
+ * фон, и в плотной игре таких кадров большинство. Тогда оценка не ползёт
+ * вверх вместе с собственной игрой и замирает на последнем надёжном
+ * значении, пока сигнал не вернётся к тишине.
+ *
+ * Рефрактер считается по времени между КАДРАМИ, а не по времени удара: удар
+ * виден только в первом кадре после него, поэтому момент удара известен с
+ * точностью до интервала между кадрами. Без поправки на этот интервал
+ * рефрактер съедал бы шестнадцатые при 60 Гц (интервал 125 мс выглядел бы
+ * как 108 мс — и второй удар пропадал).
+ *
  * Чистые функции: состояние возвращается наружу, время приходит аргументом
  * (мс аудио-часов сценария).
  */
@@ -86,11 +97,19 @@ export type SelfSound = {
 export type OnsetDetectorState = {
   /** Уровень предыдущего кадра, дБ: база флюкса. null — предыдущего кадра не было. */
   readonly prevDb: number | null;
+  /** Метка предыдущего кадра, мс: по ней считается задержка детекта. */
+  readonly prevFrameMs: number | null;
   /** Метка последнего сработавшего удара (рефрактер). */
   readonly lastOnsetMs: number | null;
-  /** История замеров уровня в окне оценки фона комнаты. */
+  /** История замеров уровня в окне оценки фона комнаты (только тихие кадры). */
   readonly history: readonly NoiseSample[];
-  /** Оценка фона, заданная калибровкой (null — оценивать по ходу работы). */
+  /**
+   * Текущая оценка фона комнаты, дБ.
+   *
+   * null — оценки ещё нет. Значение НЕ обнуляется, когда тихих кадров не
+   * хватает: в плотной игре фона не видно, и последнее надёжное значение
+   * лучше, чем откат к абсолютному порогу тишины.
+   */
   readonly noiseFloorDb: number | null;
   /** Отмеченные звуки приложения — кандидаты на «свой» удар. */
   readonly selfSounds: readonly SelfSound[];
@@ -99,14 +118,17 @@ export type OnsetDetectorState = {
 /**
  * Начальное состояние детектора.
  *
- * `noiseFloorDb` — уровень фона, измеренный калибровкой (2 секунды тишины
- * на старте). Пока скользящей оценки не набралось, он и есть порог шума;
- * дальше шум меряется по последней секунде работы.
+ * `noiseFloorDb` — начальная оценка фона (её можно задать заранее, например
+ * по ручной калибровке). Дальше фон меряется сам: по нижнему хвосту
+ * распределения ТИХИХ кадров за последнюю секунду. Калибровки «2 секунды
+ * тишины на старте» нет — фон комнаты меняется, а ждать две секунды тишины
+ * перед началом игры невозможно.
  */
 export const initialOnsetDetectorState = (
   noiseFloorDb?: number | null,
 ): OnsetDetectorState => ({
   prevDb: null,
+  prevFrameMs: null,
   lastOnsetMs: null,
   history: [],
   noiseFloorDb: noiseFloorDb ?? null,
@@ -155,12 +177,39 @@ const NOISE_HEADROOM_DB = 3;
 const MIN_NOISE_SAMPLES = 5;
 
 /**
+ * Как долго сигнал должен быть без ударов, чтобы порог шума мог подняться.
+ *
+ * Пока идут удары, громкий кадр — это удар, а не комната: поднимать по нему
+ * порог нельзя, иначе порог поплывёт вместе с собственной игрой (и тихие
+ * удары начнут теряться). А вот ровный гул без ударов — это и есть «комната
+ * стала громче», и вот тогда порогу разрешено подняться.
+ */
+const FLOOR_RISE_GUARD_MS = 1500;
+
+/**
  * Погрешность сравнения с порогом флюкса, дБ.
  *
  * Всплеск «ровно в 6 дБ» считается через логарифмы, и на границе округление
  * даёт 5.999999999999998 — такой всплеск должен сработать.
  */
 const FLUX_EPSILON_DB = 1e-9;
+
+/**
+ * Погрешность сравнения с рефрактером, мс.
+ *
+ * Поправка на задержку детекта складывается из дробей, и на границе сравнение
+ * может упасть на тысячные доли миллисекунды.
+ */
+const REFRACTORY_EPSILON_MS = 1e-6;
+
+/**
+ * Потолок поправки на задержку детекта, мс.
+ *
+ * Задержка не бывает длиннее полукадра: если между кадрами прошла пауза
+ * (вкладка была в фоне, сборщик мусора встал), кадр не имеет права
+ * «простить» себе полсекунды и пропустить удар.
+ */
+const MAX_DETECT_LAG_MS = 50;
 
 /** Запас флюкса, при котором уверенность в ударе становится полной. */
 const CONFIDENCE_SPAN_DB = 12;
@@ -227,7 +276,8 @@ const matchesSelfSound = (
  * Удар срабатывает, когда одновременно:
  *  - флюкс по соседнему кадру не меньше `rmsFluxDb`;
  *  - уровень кадра не ниже скользящего порога тишины;
- *  - с прошлого удара прошло не меньше `minTransMs`.
+ *  - с прошлого удара прошло не меньше `minTransMs` (с поправкой на
+ *    задержку детекта — см. `MAX_DETECT_LAG_MS`).
  */
 export const feedOnsetFrame = (
   frame: LevelFrame,
@@ -237,12 +287,15 @@ export const feedOnsetFrame = (
   const nowMs = frame.timestampMs;
   const db = rmsToDb(frame.rms);
 
-  // Фон комнаты: скользящая оценка по последней секунде. Пока замеров мало,
-  // порог шума берётся из калибровки, а если её нет — из абсолютного
-  // порога тишины.
-  const recent = recentNoiseSamples(state.history, nowMs, NOISE_WINDOW_MS);
-  const measured = recent.length >= MIN_NOISE_SAMPLES ? estimateNoiseFloorDb(recent) : null;
-  const floorDb = measured ?? state.noiseFloorDb;
+  // Задержка детекта: удар виден только в первом кадре после него, поэтому
+  // момент удара известен с точностью до интервала между кадрами.
+  const frameGapMs = state.prevFrameMs === null
+    ? 0
+    : Math.max(0, nowMs - state.prevFrameMs);
+
+  // Фон комнаты: последняя надёжная оценка. Пока оценки нет — порог
+  // тишины абсолютный, а не выдуманный.
+  const floorDb = state.noiseFloorDb;
   const thresholdDb = floorDb === null || !Number.isFinite(floorDb)
     ? tune.silenceDb
     : Math.max(tune.silenceDb, floorDb + NOISE_HEADROOM_DB);
@@ -259,14 +312,45 @@ export const feedOnsetFrame = (
 
   const quiet = db < thresholdDb;
   const fluxOk = fluxDb >= tune.rmsFluxDb - FLUX_EPSILON_DB;
-  const refractoryOk = state.lastOnsetMs === null
-    || nowMs - state.lastOnsetMs >= tune.minTransMs;
+
+  // Рефрактер с поправкой на задержку детекта: удар засчитывается, если
+  // между ударами МОГЛО пройти `minTransMs`. Без поправки интервал 125 мс
+  // при 60 Гц выглядит как 108 мс, и вторая шестнадцатая пропадает.
+  const sinceLastOnsetMs = state.lastOnsetMs === null ? null : nowMs - state.lastOnsetMs;
+  const refractoryOk = sinceLastOnsetMs === null
+    || sinceLastOnsetMs + Math.min(frameGapMs, MAX_DETECT_LAG_MS)
+      >= tune.minTransMs - REFRACTORY_EPSILON_MS;
+
+  // Фон комнаты меряется по ТИХИМ кадрам: громкий кадр — это удар, а не фон.
+  // Пока ударов не было (первые кадры) или они закончились (комната стала
+  // громче), громкий кадр тоже годится — но только если он не похож на
+  // атаку. Иначе в шумной комнате фон не измерялся бы вовсе, а порог
+  // остался бы абсолютным и ловил бы шум как удары.
+  const recent = recentNoiseSamples(state.history, nowMs, NOISE_WINDOW_MS);
+  const isAttack = fluxDb >= tune.rmsFluxDb - FLUX_EPSILON_DB;
+  const sinceLastOnset = state.lastOnsetMs === null ? null : nowMs - state.lastOnsetMs;
+  const noRecentOnset = sinceLastOnset === null || sinceLastOnset >= FLOOR_RISE_GUARD_MS;
+  const noiseSample: NoiseSample | null = Number.isFinite(db)
+    && (quiet || (!isAttack && noRecentOnset))
+    ? { atMs: nowMs, db }
+    : null;
+  const history = noiseSample === null ? recent : [...recent, noiseSample];
+
+  // Оценка обновляется, только когда тихих кадров набралось достаточно;
+  // иначе держим последнюю надёжную (в плотной игре фон не видно, и
+  // откат к абсолютному порогу тишины был бы хуже).
+  const measured = history.length >= MIN_NOISE_SAMPLES ? estimateNoiseFloorDb(history) : null;
 
   // Уровень предыдущего кадра обновляется ВСЕГДА, даже если кадр признан
   // «тихим»: иначе после паузы опорой станет тишина, всплеск даст +∞, и
   // ударом окажется шум комнаты (ошибка wavecode).
-  const history = Number.isFinite(db) ? [...recent, { atMs: nowMs, db }] : recent;
-  const base: OnsetDetectorState = { ...state, prevDb: db, history };
+  const base: OnsetDetectorState = {
+    ...state,
+    prevDb: db,
+    prevFrameMs: nowMs,
+    history,
+    noiseFloorDb: measured ?? state.noiseFloorDb,
+  };
 
   if (quiet || !fluxOk || !refractoryOk) {
     return { state: base, onset: null, self: null };
