@@ -48,18 +48,18 @@ export const MAX_INTERVAL_MS = 2000;
  *  3. Уверенность — доля принятых интервалов от всех рассмотренных: она
  *     показывает, насколько нажатия похожи на ровный пульс. Уверенность —
  *     свойство ДАННЫХ, а не окна: пустое окно не делает данные менее ровными,
- *     поэтому при `window ≤ 0` уверенность остаётся прежней.
- *  4. Для оценки темпа берутся последние `window` ПРИНЯТЫХ интервалов: окно
- *     ограничивает влияние старых нажатий, когда темп меняется.
+ *     поэтому при `windowSize ≤ 0` уверенность остаётся прежней.
+ *  4. Для оценки темпа берутся последние `windowSize` ПРИНЯТЫХ интервалов:
+ *     окно ограничивает влияние старых нажатий, когда темп меняется.
  *
- * `window` по умолчанию — 8. Нечисловое значение окна трактуется как
- * умолчание; `window ≤ 0` — данных для оценки нет (bpm = null).
+ * `windowSize` по умолчанию — 8. Нечисловое значение окна трактуется как
+ * умолчание; `windowSize ≤ 0` — данных для оценки нет (bpm = null).
  */
 export const estimateTempo = (
   tapTimesMs: readonly number[],
-  window: number = DEFAULT_TEMPO_WINDOW,
+  windowSize: number = DEFAULT_TEMPO_WINDOW,
 ): TempoEstimate => {
-  const size = Number.isFinite(window) ? Math.floor(window) : DEFAULT_TEMPO_WINDOW;
+  const size = Number.isFinite(windowSize) ? Math.floor(windowSize) : DEFAULT_TEMPO_WINDOW;
 
   const considered: number[] = [];
   for (let i = 1; i < tapTimesMs.length; i += 1) {
