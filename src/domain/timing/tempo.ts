@@ -1,0 +1,82 @@
+import { median } from '~/domain/util/median';
+import type { TempoEstimate } from '~/domain/timing/types';
+
+export type { TempoEstimate };
+
+/**
+ * Оценка темпа по нажатиям.
+ *
+ * Темп адаптивный и «ленивый»: по последним нажатиям, медианой интервалов.
+ * Медиана вместо среднего — потому что одиночный промах (залипший палец,
+ * случайный стук) не должен дёргать темп (docs/POSTANOVKA.md §8.3).
+ */
+
+/** Сколько последних интервалов учитывать по умолчанию (§8.3: последние 8 ударов). */
+export const DEFAULT_TEMPO_WINDOW = 8;
+
+/**
+ * Ниже этого интервала — дребезг: один удар дал два фронта, и два «нажатия»
+ * оказались на расстоянии в несколько миллисекунд.
+ */
+export const MIN_INTERVAL_MS = 150;
+
+/**
+ * Выше этого интервала нажатия настолько редки, что это уже не темп.
+ * Верхняя граница нужна и для устойчивости медианы.
+ */
+export const MAX_INTERVAL_MS = 2000;
+
+/**
+ * Темп по серии нажатий.
+ *
+ * Порядок работы:
+ *  1. Из соседних нажатий считаются интервалы — «все рассмотренные».
+ *  2. Интервалы вне 150…2000 мс отбраковываются (дребезг, случайные паузы).
+ *     Отрицательный интервал (нажатия не по возрастанию) отбраковывается тем
+ *     же правилом — это не ритм, а ошибка порядка событий.
+ *  3. Уверенность — доля принятых интервалов от всех рассмотренных: она
+ *     показывает, насколько нажатия похожи на ровный пульс.
+ *  4. Для оценки темпа берутся последние `window` ПРИНЯТЫХ интервалов: окно
+ *     ограничивает влияние старых нажатий, когда темп меняется.
+ *
+ * `window` по умолчанию — 8. Нечисловое значение окна трактуется как
+ * умолчание; `window ≤ 0` — данных для оценки нет (bpm = null).
+ */
+export const estimateTempo = (
+  tapTimesMs: readonly number[],
+  window: number = DEFAULT_TEMPO_WINDOW,
+): TempoEstimate => {
+  const size = Number.isFinite(window) ? Math.floor(window) : DEFAULT_TEMPO_WINDOW;
+
+  const considered: number[] = [];
+  for (let i = 1; i < tapTimesMs.length; i += 1) {
+    const previous = tapTimesMs[i - 1];
+    const current = tapTimesMs[i];
+    if (previous === undefined || current === undefined) continue;
+    considered.push(current - previous);
+  }
+
+  const accepted = considered.filter(
+    (interval) => interval >= MIN_INTERVAL_MS && interval <= MAX_INTERVAL_MS,
+  );
+
+  const confidence =
+    considered.length > 0
+      ? Math.min(1, Math.max(0, accepted.length / considered.length))
+      : 0;
+
+  if (size <= 0) {
+    return { bpm: null, intervalsMs: [], confidence: 0 };
+  }
+
+  const windowed = accepted.slice(-size);
+  if (windowed.length === 0) {
+    return { bpm: null, intervalsMs: windowed, confidence };
+  }
+
+  return {
+    bpm: 60000 / median(windowed),
+    intervalsMs: windowed,
+    confidence,
+  };
+};
