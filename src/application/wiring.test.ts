@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+
+import { createRegistry } from '~/application/registry';
+import { createSession } from '~/application/session';
+import type { Session } from '~/application/session';
+import { VOICE_PITCH_MAX_MIDI, VOICE_PITCH_MIN_MIDI, createDefaultParamBank } from '~/domain/params/bank';
+import type { ParamId, SoundPort } from '~/domain/params/types';
+import type { AxisEvent } from '~/domain/bus/types';
+
+/**
+ * Интеграция M1: ось микрофона → привязка → значение параметра → звук.
+ *
+ * Тест без DOM и без Web Audio: подменён только порт звука (приложение
+ * общается со звуком через него — ровно так, как в жизни). Всё остальное —
+ * настоящий реестр, настоящая сессия, настоящий движок привязок.
+ */
+
+/** Порт звука, который только запоминает вызовы. */
+const createSpyPort = (): { readonly port: SoundPort; readonly calls: { id: ParamId; value: number }[] } => {
+  const calls: { id: ParamId; value: number }[] = [];
+  return {
+    calls,
+    port: {
+      nowMs: () => 0,
+      applyParam: (id, value) => {
+        calls.push({ id, value });
+      },
+    },
+  };
+};
+
+/**
+ * Значение оси высоты для заданной MIDI-ноты.
+ *
+ * Ось микрофона нормирована по диапазону детекции, и параметр голоса взял
+ * тот же диапазон. Если бы диапазоны разошлись, здесь появился бы сдвиг —
+ * ровно тот дефект, который ловит этот тест.
+ */
+const axisFor = (midi: number): number =>
+  (midi - VOICE_PITCH_MIN_MIDI) / (VOICE_PITCH_MAX_MIDI - VOICE_PITCH_MIN_MIDI);
+
+const axisEvent = (channel: string, value: number): AxisEvent => ({
+  kind: 'axis',
+  source: 'mic',
+  channel,
+  value,
+  tsMs: 1000,
+  confidence: 1,
+});
+
+/** Сессия с подменённым портом. */
+const createSpySession = (): {
+  readonly session: Session;
+  readonly calls: { id: ParamId; value: number }[];
+} => {
+  const spy = createSpyPort();
+  const session = createSession({
+    registry: createRegistry(),
+    port: spy.port,
+    params: createDefaultParamBank(),
+  });
+  return { session, calls: spy.calls };
+};
+
+describe('M1: от свиста до параметра', () => {
+  it('свист ля малой октавы даёт голос той же высоты', () => {
+    const { session, calls } = createSpySession();
+
+    session.handleEvent(axisEvent('mic.pitchFast', axisFor(69)));
+
+    const pitch = calls.find((call) => call.id === 'voice.pitch');
+    expect(pitch).toBeDefined();
+    expect(pitch?.value).toBeCloseTo(69, 6);
+  });
+
+  it('высота не «поехала» на полутон из-за мёртвой зоны привязки', () => {
+    const { session, calls } = createSpySession();
+
+    // Нижняя граница диапазона: мёртвая зона в 5% шкалы обрезала бы её в ноль.
+    session.handleEvent(axisEvent('mic.pitchFast', axisFor(VOICE_PITCH_MIN_MIDI)));
+
+    const pitch = calls.find((call) => call.id === 'voice.pitch');
+    expect(pitch?.value).toBeCloseTo(VOICE_PITCH_MIN_MIDI, 6);
+  });
+
+  it('громкость микрофона ведёт громкость голоса', () => {
+    const { session, calls } = createSpySession();
+
+    session.handleEvent(axisEvent('mic.level', 0.8));
+
+    const level = calls.find((call) => call.id === 'voice.level');
+    expect(level).toBeDefined();
+    expect(level?.value).toBeGreaterThan(0);
+    expect(level?.value).toBeLessThanOrEqual(1);
+  });
+
+  it('каждая ось ведёт свой параметр, а не чужой', () => {
+    const { session, calls } = createSpySession();
+
+    session.handleEvent(axisEvent('mic.vibrato', 0.5));
+    session.handleEvent(axisEvent('mic.vibratoRate', 0.5));
+
+    const ids = calls.map((call) => call.id);
+    expect(ids).toContain('voice.vibratoDepth');
+    expect(ids).toContain('voice.vibratoRate');
+    expect(ids).not.toContain('voice.pitch');
+  });
+});
+
+describe('M1: индикатор ноты', () => {
+  it('нота с шины попадает в состояние сессии с именем', () => {
+    const { session } = createSpySession();
+
+    session.handleEvent({
+      kind: 'note',
+      source: 'mic',
+      channel: 'mic.note',
+      tsMs: 2000,
+      midi: 69,
+      cents: 4,
+      startMs: 1000,
+      durationMs: 1000,
+      vibratoCents: 12,
+    });
+
+    expect(session.state().note?.name).toBe('A4');
+    expect(session.state().note?.cents).toBe(4);
+  });
+});
