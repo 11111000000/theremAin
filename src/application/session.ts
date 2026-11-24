@@ -10,11 +10,24 @@
  * (`SoundPort`), а разрешение на микрофон — через `navigator.mediaDevices`,
  * потому что это единственный браузерный вызов, который обязателен для
  * запуска источника.
+ *
+ * Три решения, без которых инструмент врёт
+ * -----------------------------------------
+ * 1. Старт асинхронный, а режим переключается ДО его конца ('starting').
+ *    Иначе двойной клик по кнопке запускает микрофон дважды: один захват
+ *    перезатрёт другой, а `stop()` закроет только один — и вкладка останется
+ *    с зелёным индикатором микрофона и звуком в колонках.
+ * 2. Индикатор ноты живёт на оси высоты, а не на событии закрытия ноты:
+ *    событие приходит уже после того, как свист закончился, и индикатор
+ *    показывал бы либо «—» во время свиста, либо навсегда застывшую ноту.
+ * 3. Публикация состояния склеивается в кадр: оси приходят десятками в
+ *    секунду по каждому каналу, а перерисовка на каждое событие съедала бы
+ *    кадры браузера.
  */
 
 import { createBindingEngine } from '~/domain/binding/engine';
-import { noteName } from '~/domain/audio/noteMath';
-import type { AdapterContext, InputEvent } from '~/domain/bus/types';
+import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
+import type { AdapterContext, AxisEvent, InputEvent } from '~/domain/bus/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
 import type { Registry } from '~/application/registry';
 
@@ -25,17 +38,54 @@ export type SessionNote = {
   readonly cents: number;
 };
 
+/**
+ * Закрытая нота: она прозвучала целиком, поэтому у неё есть длительность.
+ *
+ * Это не индикатор: индикатор показывает текущую высоту, а здесь — что
+ * действительно прозвучало (для ритма и разбора, M2).
+ */
+export type ClosedNote = {
+  readonly midi: number;
+  readonly name: string;
+  readonly cents: number;
+  readonly startMs: number;
+  readonly durationMs: number;
+  readonly vibratoCents: number;
+};
+
+/**
+ * Режим сессии.
+ *
+ * `starting` — запуск идёт: источники ещё не готовы, но процесс уже
+ * начался. Без этого режима двойной клик запускает микрофон дважды.
+ */
+export type SessionMode = 'idle' | 'starting' | 'listening';
+
 /** Состояние сессии: всё, что нужно интерфейсу, и ничего лишнего. */
 export type SessionState = {
-  readonly mode: 'idle' | 'listening';
+  readonly mode: SessionMode;
   /** Последнее значение каждой оси по имени канала (0…1). */
   readonly channels: ReadonlyMap<string, number>;
-  /** Текущая нота (по событию `mic.note`) либо null. */
+  /** Текущая нота (по оси высоты) либо null. */
   readonly note: SessionNote | null;
+  /** Последние закрытые ноты (не более NOTES_LIMIT). */
+  readonly notes: readonly ClosedNote[];
   /** Последние сообщения журнала (не более 50). */
   readonly log: readonly string[];
-  /** Значения параметров, применённые к звуку. */
+  /** Значения параметров, применённых к звуку. */
   readonly params: ReadonlyMap<ParamId, number>;
+};
+
+/**
+ * Планировщик публикаций: когда показать следующее состояние.
+ *
+ * Оси приходят десятками в секунду по каждому каналу, а индикатору незачем
+ * перерисовываться на каждое из них. Планировщик склеивает события в один
+ * кадр: состояние обновляется сразу, а подписчики видят его не чаще одного
+ * раза за кадр.
+ */
+export type SessionScheduler = {
+  readonly schedule: (task: () => void) => void;
 };
 
 export type Session = {
@@ -53,6 +103,38 @@ export type Session = {
  * только растёт и съедает память вкладки.
  */
 const LOG_LIMIT = 50;
+
+/**
+ * Сколько закрытых нот помнить.
+ *
+ * Ноты закрываются на каждом переходе между нотами, а список нужен для
+ * ритма (M2): без предела он рос бы всю сессию.
+ */
+const NOTES_LIMIT = 20;
+
+/**
+ * Кадр по умолчанию, мс.
+ *
+ * Вспомогательная величина для браузеров без `requestAnimationFrame`: там
+ * кадром считаем 16 мс.
+ */
+const FRAME_MS = 16;
+
+/**
+ * Планировщик по умолчанию: кадр браузера.
+ *
+ * `requestAnimationFrame` — правильный выбор: он и есть «кадр», и он молчит
+ * в фоновой вкладке вместе с отрисовкой (там индикатор всё равно не виден).
+ */
+const defaultScheduler: SessionScheduler = {
+  schedule: (task) => {
+    if (typeof globalThis.requestAnimationFrame === 'function') {
+      globalThis.requestAnimationFrame(() => task());
+      return;
+    }
+    globalThis.setTimeout(task, FRAME_MS);
+  },
+};
 
 /**
  * Спросить микрофон и сразу отпустить дорожки.
@@ -83,48 +165,104 @@ const errorText = (error: unknown): string =>
 /**
  * Создать сессию.
  *
- * @param registry источники и привязки: сессия не знает, какие они
- * @param port     звук: единственный способ изменить живой параметр
- * @param params   банк параметров: движок привязок приводит значения к его
- *                 диапазонам
+ * @param registry  источники и привязки: сессия не знает, какие они
+ * @param port      звук: единственный способ изменить живой параметр
+ * @param params    банк параметров: движок привязок приводит значения к его
+ *                  диапазонам
+ * @param scheduler когда публиковать состояние; по умолчанию — кадр
+ *                  браузера
  */
 export const createSession = (deps: {
   readonly registry: Registry;
   readonly port: SoundPort;
   readonly params: ParamBank;
+  readonly scheduler?: SessionScheduler;
 }): Session => {
   const { registry, port, params } = deps;
+  const scheduler = deps.scheduler ?? defaultScheduler;
   const engine = createBindingEngine(registry.bindings, params);
 
-  let mode: 'idle' | 'listening' = 'idle';
+  let mode: SessionMode = 'idle';
   const channels = new Map<string, number>();
   const applied = new Map<ParamId, number>();
   const log: string[] = [];
+  const notes: ClosedNote[] = [];
   let note: SessionNote | null = null;
   const listeners = new Set<(state: SessionState) => void>();
+  /** Публикация уже запланирована: следующая не нужна. */
+  let publishScheduled = false;
+  /**
+   * Номер попытки запуска.
+   *
+   * Остановка увеличивает его, и незавершённый старт понимает, что его
+   * отменили: без этого сессия перешла бы в «слушает» уже без источника.
+   */
+  let startEpoch = 0;
+  /** Запуск, который ещё идёт: его надо дождаться перед следующим. */
+  let pendingStart: Promise<void> | null = null;
 
   const snapshot = (): SessionState => ({
     mode,
     channels: new Map(channels),
     note,
+    notes: [...notes],
     log: [...log],
     params: new Map(applied),
   });
 
   let current = snapshot();
 
-  /** Уведомить подписчиков: состояние изменилось. */
-  const publish = (): void => {
+  /** Разослать состояние подписчикам. */
+  const publishNow = (): void => {
     current = snapshot();
     // Копия набора: подписчик может отписаться прямо во время уведомления.
     for (const listener of [...listeners]) listener(current);
+  };
+
+  /**
+   * Запланировать публикацию: не чаще одного за кадр.
+   *
+   * Частые события (оси) склеиваются: индикатору незачем перерисовываться
+   * на каждый кадр микрофона, а показывать устаревшую ноту он и так не
+   * должен.
+   */
+  const publishSoon = (): void => {
+    if (publishScheduled) return;
+    publishScheduled = true;
+    scheduler.schedule(() => {
+      publishScheduled = false;
+      publishNow();
+    });
   };
 
   /** Записать в журнал и показать это подписчикам. */
   const appendLog = (message: string): void => {
     log.push(message);
     if (log.length > LOG_LIMIT) log.splice(0, log.length - LOG_LIMIT);
-    publish();
+    publishNow();
+  };
+
+  /**
+   * Обновить индикатор ноты по оси высоты.
+   *
+   * Шкалу оси объявляет адаптер, поэтому сессия не знает, что это за канал:
+   * она просто переводит нормализованное значение обратно в MIDI. Уверенность
+   * 0 — честное «значения нет»: индикатор возвращается к прочерку, а не
+   * показывает застывшую ноту.
+   */
+  const updateNote = (event: AxisEvent): void => {
+    const scale = registry.axisScale(event.channel);
+    if (scale === undefined || scale.kind !== 'midi') return;
+    if (event.confidence <= 0) {
+      note = null;
+      return;
+    }
+    const midi = unitToMidi(event.value, scale.min, scale.max);
+    if (!Number.isFinite(midi)) {
+      note = null;
+      return;
+    }
+    note = { midi, name: noteName(midi), cents: centsFromMidi(midi) };
   };
 
   const handleEvent = (event: InputEvent): void => {
@@ -132,18 +270,36 @@ export const createSession = (deps: {
       channels.set(event.channel, event.value);
       // Диапазон канала нужен движку: без него ось считается уже приведённой
       // к 0…1, а у биполярного канала это сдвинуло бы ноль в край шкалы.
-      const resolutions = engine.apply(event, registry.axisRange(event.channel));
-      for (const resolution of resolutions) {
-        port.applyParam(resolution.paramId, resolution.value);
-        applied.set(resolution.paramId, resolution.value);
+      //
+      // Уверенность 0 — это «значения нет»: по такому событию параметры не
+      // двигаются (иначе неуверенный ноль опрокинул бы их в край шкалы).
+      if (event.confidence > 0) {
+        const resolutions = engine.apply(event, registry.axisRange(event.channel));
+        for (const resolution of resolutions) {
+          port.applyParam(resolution.paramId, resolution.value);
+          applied.set(resolution.paramId, resolution.value);
+        }
       }
-      publish();
+      updateNote(event);
+      publishSoon();
       return;
     }
 
     if (event.kind === 'note') {
-      note = { midi: event.midi, name: noteName(event.midi), cents: event.cents };
-      publish();
+      // Закрытая нота — в журнал нот, а не в индикатор: индикатор показывает
+      // текущую высоту, а здесь прозвучавшее целиком (длительность, вибрато).
+      // Общий журнал сообщений для этого не годится: ноты закрываются на
+      // каждом переходе и вытеснили бы оттуда сообщения об ошибках.
+      notes.push({
+        midi: event.midi,
+        name: noteName(event.midi),
+        cents: event.cents,
+        startMs: event.startMs,
+        durationMs: event.durationMs,
+        vibratoCents: event.vibratoCents,
+      });
+      if (notes.length > NOTES_LIMIT) notes.splice(0, notes.length - NOTES_LIMIT);
+      publishNow();
       return;
     }
 
@@ -153,6 +309,18 @@ export const createSession = (deps: {
   };
 
   const start = async (): Promise<void> => {
+    // Повторный вход — пустой номер: два запуска подряд означали бы два
+    // захвата микрофона, и один из них остался бы включённым навсегда.
+    if (mode === 'starting' || mode === 'listening') return;
+
+    // Режим меняется до первого await: пока идёт запуск, сессия «начинает
+    // слушать», а не «слушает».
+    mode = 'starting';
+    publishNow();
+
+    startEpoch += 1;
+    const epoch = startEpoch;
+
     const ctx: AdapterContext = {
       // Время — из звуковых часов: два разных счётчика в одном приложении
       // означают, что событие пришло «не вовремя» относительно звука.
@@ -166,21 +334,48 @@ export const createSession = (deps: {
       },
     };
 
-    for (const adapter of registry.adapters) {
-      try {
-        await adapter.start(ctx);
-      } catch (error) {
-        // Отказ в разрешении или сбой захвата не должны ронять сессию:
-        // инструмент остаётся включённым, а причина — в журнале.
-        appendLog(`Источник «${adapter.title}»: не удалось запустить — ${errorText(error)}`);
-      }
-    }
+    const run = async (): Promise<void> => {
+      // Предыдущий запуск, если он ещё идёт, надо дождаться: два входа в
+      // адаптер подряд — это снова два захвата микрофона, и закрыть их
+      // можно только по одному.
+      if (pendingStart !== null) await pendingStart;
 
-    mode = 'listening';
-    publish();
+      for (const adapter of registry.adapters) {
+        if (epoch !== startEpoch) {
+          appendLog('Запуск отменён: сессия выключена до конца старта');
+          return;
+        }
+        try {
+          await adapter.start(ctx);
+        } catch (error) {
+          // Отказ в разрешении или сбой захвата не должны ронять сессию:
+          // инструмент остаётся включённым, а причина — в журнале.
+          appendLog(`Источник «${adapter.title}»: не удалось запустить — ${errorText(error)}`);
+        }
+        if (epoch !== startEpoch) {
+          // Пока шёл запуск, сессию остановили: дальше запускать нечего, и
+          // «слушает» она больше не станет.
+          appendLog('Запуск отменён: сессия выключена до конца старта');
+          return;
+        }
+      }
+
+      if (epoch !== startEpoch) return;
+      mode = 'listening';
+      publishNow();
+    };
+
+    const started = run();
+    pendingStart = started;
+    await started;
+    if (pendingStart === started) pendingStart = null;
   };
 
   const stop = (): void => {
+    // Старт, который ещё идёт, отменяется: когда он дойдёт до конца, сессия
+    // не должна перейти в «слушает» — источника уже нет.
+    startEpoch += 1;
+
     for (const adapter of registry.adapters) {
       try {
         adapter.stop();
@@ -189,7 +384,10 @@ export const createSession = (deps: {
       }
     }
     mode = 'idle';
-    publish();
+    // Ноты нет: источник выключен, а застывшая нота вводила бы в
+    // заблуждение («инструмент помнит последнее, что играли»).
+    note = null;
+    publishNow();
   };
 
   const subscribe = (listener: (state: SessionState) => void): (() => void) => {
@@ -203,7 +401,9 @@ export const createSession = (deps: {
     start,
     stop,
     handleEvent,
-    state: () => current,
+    // Живой снимок, а не последний опубликованный: публикация склеивается в
+    // кадр, и читать состояние «как есть» полезнее, чем ждать кадра.
+    state: () => snapshot(),
     subscribe,
   };
 };

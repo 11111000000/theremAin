@@ -13,7 +13,7 @@
 import type { AxisRange } from '~/domain/binding/transform';
 import type { Binding, Transform } from '~/domain/binding/types';
 import { defaultTransform } from '~/domain/binding/types';
-import type { Capability, InputAdapter, SourceId } from '~/domain/bus/types';
+import type { Capability, ChannelScale, InputAdapter, SourceId } from '~/domain/bus/types';
 import { createMicAdapter } from '~/infrastructure/adapters/micAdapter';
 
 export type Registry = {
@@ -29,6 +29,14 @@ export type Registry = {
    * биполярной оси ноль уехал бы в край шкалы.
    */
   readonly axisRange: (channel: string) => AxisRange | undefined;
+  /**
+   * Шкала канала: границы исходной шкалы оси.
+   *
+   * Шкала принадлежит каналу, а не привязке: одна и та же ось может вести
+   * в разные параметры, и шкала у неё одна. Объявляет её адаптер (в
+   * описании канала), реестр — только собирает и отдаёт.
+   */
+  readonly axisScale: (channel: string) => ChannelScale | undefined;
   /** Привязки по умолчанию: «что на что влияет» в первом запуске. */
   readonly bindings: readonly Binding[];
 };
@@ -122,9 +130,19 @@ export const createRegistry = (): Registry => {
 
   const axisRange = (channel: string): AxisRange | undefined => ranges.get(channel);
 
+  // Шкала оси — тоже свойство канала: объявляет её адаптер, а реестр её
+  // только раздаёт. Реестр — единственное место, которому положено знать
+  // про конкретные адаптеры, поэтому и шкала микрофона приходит оттуда.
+  const scales = new Map<string, ChannelScale>();
+  for (const capability of capabilities) {
+    if (capability.scale) scales.set(capability.channel, capability.scale);
+  }
+
+  const axisScale = (channel: string): ChannelScale | undefined => scales.get(channel);
+
   const bindings: readonly Binding[] = adapters.flatMap((adapter) =>
     defaultBindings(adapter.id),
   );
 
-  return { adapters, capabilities, axisRange, bindings };
+  return { adapters, capabilities, axisRange, axisScale, bindings };
 };

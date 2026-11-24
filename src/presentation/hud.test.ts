@@ -17,6 +17,7 @@ const makeState = (overrides: Partial<SessionState> = {}): SessionState => ({
   mode: 'idle',
   channels: new Map<string, number>(),
   note: null,
+  notes: [],
   log: [],
   params: new Map<string, number>(),
   ...overrides,
@@ -75,6 +76,10 @@ describe('представление индикатора', () => {
 
   it('во время слушания кнопка предлагает выключить', () => {
     expect(hudView(makeState({ mode: 'listening' })).buttonText).toBe('Выключить');
+  });
+
+  it('во время запуска кнопка не предлагает ни включить, ни выключить', () => {
+    expect(hudView(makeState({ mode: 'starting' })).buttonText).toBe('Включаю…');
   });
 
   it('в логе видно последнее сообщение', () => {

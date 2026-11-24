@@ -3,11 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRegistry } from '~/application/registry';
 import type { Registry } from '~/application/registry';
 import { createSession } from '~/application/session';
+import type { SessionScheduler } from '~/application/session';
+import { noteName } from '~/domain/audio/noteMath';
 import type { Binding } from '~/domain/binding/types';
 import { defaultTransform } from '~/domain/binding/types';
 import type {
   AdapterContext,
   Capability,
+  ChannelScale,
   InputAdapter,
   InputEvent,
 } from '~/domain/bus/types';
@@ -29,6 +32,31 @@ const makePort = (): { readonly port: SoundPort; readonly calls: AppliedCall[] }
     },
   };
   return { port, calls };
+};
+
+/**
+ * Планировщик вручную: задача копится, пока её не «выполнят».
+ *
+ * Тесты не должны зависеть от настоящих таймеров: склейка публикаций
+ * проверяется по счётчику задач, а не по времени.
+ */
+const makeScheduler = (): {
+  readonly scheduler: SessionScheduler;
+  readonly flush: () => void;
+  readonly pending: () => number;
+} => {
+  const tasks: (() => void)[] = [];
+  return {
+    scheduler: {
+      schedule: (task) => {
+        tasks.push(task);
+      },
+    },
+    flush: () => {
+      for (const task of tasks.splice(0, tasks.length)) task();
+    },
+    pending: () => tasks.length,
+  };
 };
 
 /** Источник-заглушка: запоминает контекст и умеет попросить разрешение. */
@@ -61,15 +89,17 @@ const makeAdapter = (
   };
 };
 
-/** Реестр-заглушка: свои каналы, свои привязки, свой диапазон оси. */
+/** Реестр-заглушка: свои каналы, свои привязки, свой диапазон и шкала оси. */
 const makeRegistry = (
   adapters: readonly InputAdapter[],
   bindings: readonly Binding[],
   ranges: Readonly<Record<string, { readonly min: number; readonly max: number }>> = {},
+  scales: Readonly<Record<string, ChannelScale>> = {},
 ): Registry => ({
   adapters,
   capabilities: adapters.flatMap((adapter) => adapter.capabilities),
   axisRange: (channel) => ranges[channel],
+  axisScale: (channel) => scales[channel],
   bindings,
 });
 
@@ -91,13 +121,14 @@ const axisEvent = (
   channel: string,
   value: number,
   source = 'test',
+  confidence = 1,
 ): InputEvent => ({
   kind: 'axis',
   source,
   channel,
   value,
   tsMs: 100,
-  confidence: 1,
+  confidence,
 });
 
 const noteEvent = (midi: number, cents: number): InputEvent => ({
@@ -119,6 +150,12 @@ const triggerEvent = (): InputEvent => ({
   tsMs: 300,
   strength: 0.8,
 });
+
+/**
+ * Шкала высоты для заглушки: ровная октава, чтобы ожидания читались
+ * глазами (0 — C4, 0.5 — F#4, 1 — C5).
+ */
+const PITCH_SCALE: ChannelScale = { kind: 'midi', min: 60, max: 72 };
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -317,19 +354,6 @@ describe('сессия', () => {
     expect(session.state().channels.get('mic.level')).toBe(1);
   });
 
-  it('нота обновляет состояние: имя считается по MIDI', () => {
-    const adapter = makeAdapter();
-    const { port } = makePort();
-    const session = createSession({
-      registry: makeRegistry([adapter], []),
-      port,
-      params: createDefaultParamBank(),
-    });
-
-    session.handleEvent(noteEvent(69, 12));
-    expect(session.state().note).toEqual({ midi: 69, name: 'A4', cents: 12 });
-  });
-
   it('триггер не ломает сессию и ничего не меняет', () => {
     const adapter = makeAdapter();
     const { port, calls } = makePort();
@@ -350,10 +374,12 @@ describe('сессия', () => {
   it('подписчик получает изменения состояния и отписывается по-настоящему', () => {
     const adapter = makeAdapter();
     const { port } = makePort();
+    const { scheduler, flush } = makeScheduler();
     const session = createSession({
       registry: makeRegistry([adapter], []),
       port,
       params: createDefaultParamBank(),
+      scheduler,
     });
 
     const seen: number[] = [];
@@ -363,11 +389,14 @@ describe('сессия', () => {
 
     session.handleEvent(axisEvent('test.axis', 0.2));
     session.handleEvent(axisEvent('test.other', 0.3));
-    expect(seen).toEqual([1, 2]);
+    // Частые события склеиваются в кадр: подписчик видит одно состояние.
+    flush();
+    expect(seen).toEqual([2]);
 
     unsubscribe();
     session.handleEvent(axisEvent('test.third', 0.4));
-    expect(seen).toEqual([1, 2]);
+    flush();
+    expect(seen).toEqual([2]);
   });
 
   it('журнал помнит не больше 50 сообщений', async () => {
@@ -404,5 +433,316 @@ describe('сессия', () => {
 
     await session.start();
     expect(session.state().log).toContain('Микрофон: захват пошёл');
+  });
+});
+
+describe('сессия: запуск источников', () => {
+  /** Запуск, который можно отпустить вручную (первый запуск — только он). */
+  const makePendingAdapter = (): {
+    readonly adapter: InputAdapter & { readonly starts: number; readonly stops: number };
+    readonly release: () => void;
+  } => {
+    let release: (() => void) | null = null;
+    let first = true;
+    const adapter = makeAdapter({
+      onStart: () => {
+        if (!first) return undefined;
+        first = false;
+        return new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      },
+    });
+    return { adapter, release: () => release?.() };
+  };
+
+  it('повторный старт во время запуска не запускает источник второй раз', async () => {
+    const { adapter, release } = makePendingAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    const first = session.start();
+    // Пока идёт запуск, режим — «starting», и второй вызов обязан быть
+    // пустым номером: два захвата микрофона оставили бы один включённым.
+    expect(session.state().mode).toBe('starting');
+    await session.start();
+    expect(adapter.starts).toBe(1);
+
+    release();
+    await first;
+    expect(session.state().mode).toBe('listening');
+    expect(adapter.starts).toBe(1);
+  });
+
+  it('остановка во время запуска не оставляет сессию в режиме listening', async () => {
+    const { adapter, release } = makePendingAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    const started = session.start();
+    expect(session.state().mode).toBe('starting');
+    session.stop();
+    expect(session.state().mode).toBe('idle');
+
+    // Запуск доходит до конца уже после остановки: перехода в «слушает» быть
+    // не должно — источник выключен.
+    release();
+    await started;
+    expect(session.state().mode).toBe('idle');
+    expect(adapter.stops).toBe(1);
+  });
+
+  it('после отменённого запуска можно запустить сессию заново', async () => {
+    const { adapter, release } = makePendingAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    const started = session.start();
+    session.stop();
+    release();
+    await started;
+
+    await session.start();
+    expect(session.state().mode).toBe('listening');
+    expect(adapter.starts).toBe(2);
+  });
+
+  it('новый запуск ждёт незавершённый предыдущий: два входа в адаптер — это два микрофона', async () => {
+    const { adapter, release } = makePendingAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    const first = session.start();
+    session.stop();
+    const second = session.start();
+
+    // Второй запуск не входит в адаптер, пока первый не закончился.
+    expect(adapter.starts).toBe(1);
+
+    release();
+    await Promise.all([first, second]);
+
+    expect(adapter.starts).toBe(2);
+    expect(session.state().mode).toBe('listening');
+  });
+});
+
+describe('сессия: индикатор ноты', () => {
+  const makeSession = (): ReturnType<typeof createSession> => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    return createSession({
+      registry: makeRegistry([adapter], [], {}, { 'test.pitch': PITCH_SCALE }),
+      port,
+      params: createDefaultParamBank(),
+    });
+  };
+
+  it('индикатор показывает текущую ноту по оси высоты', () => {
+    const session = makeSession();
+
+    // Половина шкалы 60…72 — это MIDI 66 (F#4).
+    session.handleEvent(axisEvent('test.pitch', 0.5));
+
+    const note = session.state().note;
+    expect(note?.midi).toBeCloseTo(66, 9);
+    expect(note?.name).toBe('F#4');
+    expect(note?.cents).toBeCloseTo(0, 9);
+  });
+
+  it('индикатор показывает отклонение от ступени в центах', () => {
+    const session = makeSession();
+
+    // 0.51 шкалы — это MIDI 66.12: на 12 центов выше F#4.
+    session.handleEvent(axisEvent('test.pitch', 0.51));
+
+    const note = session.state().note;
+    expect(note?.midi).toBeCloseTo(66.12, 9);
+    expect(note?.cents).toBeCloseTo(12, 9);
+  });
+
+  it('уверенность 0 сбрасывает индикатор в прочерк', () => {
+    const session = makeSession();
+
+    session.handleEvent(axisEvent('test.pitch', 0.5));
+    expect(session.state().note).not.toBeNull();
+
+    session.handleEvent(axisEvent('test.pitch', 0.5, 'test', 0));
+    expect(session.state().note).toBeNull();
+  });
+
+  it('после остановки нота сбрасывается в прочерк', () => {
+    const session = makeSession();
+
+    session.handleEvent(axisEvent('test.pitch', 0.5));
+    expect(session.state().note).not.toBeNull();
+
+    session.stop();
+    expect(session.state().note).toBeNull();
+  });
+
+  it('канал без шкалы не превращается в ноту', () => {
+    const session = makeSession();
+
+    session.handleEvent(axisEvent('test.level', 0.5));
+
+    expect(session.state().note).toBeNull();
+  });
+
+  it('событие с нулевой уверенностью не двигает параметры', () => {
+    const adapter = makeAdapter();
+    const { port, calls } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [binding('test.axis', 'voice.level')]),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    session.handleEvent(axisEvent('test.axis', 0.9, 'test', 0));
+
+    expect(calls).toEqual([]);
+  });
+
+  it('закрытая нота попадает в журнал нот, а не в индикатор', () => {
+    const session = makeSession();
+
+    session.handleEvent(noteEvent(69, 12));
+
+    expect(session.state().note).toBeNull();
+    const closed = session.state().notes;
+    expect(closed).toHaveLength(1);
+    expect(closed[0]?.name).toBe('A4');
+    expect(closed[0]?.durationMs).toBe(100);
+    expect(closed[0]?.vibratoCents).toBe(0);
+  });
+});
+
+describe('сессия: частота публикаций', () => {
+  it('десять событий оси дают одну публикацию за кадр', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const { scheduler, flush } = makeScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+      scheduler,
+    });
+
+    let published = 0;
+    session.subscribe(() => {
+      published += 1;
+    });
+
+    for (let i = 0; i < 10; i += 1) {
+      session.handleEvent(axisEvent('test.axis', i / 10));
+    }
+    expect(published).toBe(0);
+
+    flush();
+    expect(published).toBe(1);
+  });
+
+  it('после кадра следующие события снова дают публикацию', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const { scheduler, flush } = makeScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+      scheduler,
+    });
+
+    let published = 0;
+    session.subscribe(() => {
+      published += 1;
+    });
+
+    session.handleEvent(axisEvent('test.axis', 0.1));
+    flush();
+    session.handleEvent(axisEvent('test.axis', 0.2));
+    flush();
+
+    expect(published).toBe(2);
+  });
+
+  it('редкие события (журнал, режим) публикуются сразу', () => {
+    const adapter = makeAdapter({
+      onStart: (ctx) => {
+        ctx.log('Микрофон: захват пошёл');
+      },
+    });
+    const { port } = makePort();
+    const { scheduler } = makeScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+      scheduler,
+    });
+
+    let published = 0;
+    session.subscribe(() => {
+      published += 1;
+    });
+
+    void session.start();
+
+    // Журнал и смена режима — редкие события: ждать кадра нельзя, иначе
+    // интерфейс отставал бы на полкадра.
+    expect(published).toBeGreaterThan(0);
+  });
+});
+
+describe('сессия: ось микрофона по-настоящему', () => {
+  it('индикатор показывает ноту настоящего канала mic.pitch', () => {
+    const { port } = makePort();
+    const registry = createRegistry();
+    const session = createSession({
+      registry,
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    const scale = registry.axisScale('mic.pitch');
+    expect(scale).toBeDefined();
+    const expected = (scale?.min ?? 0) + 0.5 * ((scale?.max ?? 0) - (scale?.min ?? 0));
+
+    session.handleEvent(axisEvent('mic.pitch', 0.5, 'mic'));
+
+    const note = session.state().note;
+    expect(note?.midi).toBeCloseTo(expected, 9);
+    expect(note?.name).toBe(noteName(expected));
+  });
+
+  it('потеря трекинга (уверенность 0) убирает ноту', () => {
+    const { port } = makePort();
+    const session = createSession({
+      registry: createRegistry(),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    session.handleEvent(axisEvent('mic.pitch', 0.5, 'mic'));
+    session.handleEvent(axisEvent('mic.pitch', 0, 'mic', 0));
+
+    expect(session.state().note).toBeNull();
   });
 });

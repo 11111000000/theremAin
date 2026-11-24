@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { createRegistry } from '~/application/registry';
+import type { Registry } from '~/application/registry';
 import { createSession } from '~/application/session';
 import type { Session } from '~/application/session';
+import { noteName } from '~/domain/audio/noteMath';
 import { VOICE_PITCH_MAX_MIDI, VOICE_PITCH_MIN_MIDI, createDefaultParamBank } from '~/domain/params/bank';
 import type { ParamId, SoundPort } from '~/domain/params/types';
 import type { AxisEvent } from '~/domain/bus/types';
@@ -51,15 +53,17 @@ const axisEvent = (channel: string, value: number): AxisEvent => ({
 /** Сессия с подменённым портом. */
 const createSpySession = (): {
   readonly session: Session;
+  readonly registry: Registry;
   readonly calls: { id: ParamId; value: number }[];
 } => {
   const spy = createSpyPort();
+  const registry = createRegistry();
   const session = createSession({
-    registry: createRegistry(),
+    registry,
     port: spy.port,
     params: createDefaultParamBank(),
   });
-  return { session, calls: spy.calls };
+  return { session, registry, calls: spy.calls };
 };
 
 describe('M1: от свиста до параметра', () => {
@@ -121,7 +125,28 @@ describe('M1: от свиста до параметра', () => {
 });
 
 describe('M1: индикатор ноты', () => {
-  it('нота с шины попадает в состояние сессии с именем', () => {
+  it('индикатор показывает текущую высоту по оси mic.pitch', () => {
+    const { session, registry } = createSpySession();
+    const scale = registry.axisScale('mic.pitch');
+    expect(scale?.kind).toBe('midi');
+    const expected = (scale?.min ?? 0) + 0.5 * ((scale?.max ?? 0) - (scale?.min ?? 0));
+
+    session.handleEvent(axisEvent('mic.pitch', 0.5));
+
+    expect(session.state().note?.name).toBe(noteName(expected));
+  });
+
+  it('потеря высоты убирает ноту из индикатора', () => {
+    const { session } = createSpySession();
+
+    session.handleEvent(axisEvent('mic.pitch', 0.5));
+    expect(session.state().note).not.toBeNull();
+
+    session.handleEvent({ ...axisEvent('mic.pitch', 0), confidence: 0 });
+    expect(session.state().note).toBeNull();
+  });
+
+  it('закрытая нота сохраняется в журнале нот', () => {
     const { session } = createSpySession();
 
     session.handleEvent({
@@ -136,7 +161,13 @@ describe('M1: индикатор ноты', () => {
       vibratoCents: 12,
     });
 
-    expect(session.state().note?.name).toBe('A4');
-    expect(session.state().note?.cents).toBe(4);
+    const closed = session.state().notes;
+    expect(closed).toHaveLength(1);
+    expect(closed[0]?.name).toBe('A4');
+    expect(closed[0]?.cents).toBe(4);
+    expect(closed[0]?.durationMs).toBe(1000);
+    expect(closed[0]?.vibratoCents).toBe(12);
+    // Индикатор показывает текущую высоту, а не последнюю закрытую ноту.
+    expect(session.state().note).toBeNull();
   });
 });

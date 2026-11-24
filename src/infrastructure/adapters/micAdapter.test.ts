@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { midiScaleFromHz, unitToMidi } from '~/domain/audio/noteMath';
 import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
 import type { PitchFrame, LevelFrame } from '~/domain/audio/types';
 import type { AdapterContext, InputEvent } from '~/domain/bus/types';
@@ -115,6 +116,24 @@ describe('micAdapter — шкала высоты', () => {
     const broken = { ...DEFAULT_PITCH_TUNE, minHz: 1000, maxHz: 1000 };
     expect(pitchToUnit(60, broken)).toBe(0);
   });
+
+  it('обратный перевод шкалы даёт ту же MIDI-ноту', () => {
+    const scale = midiScaleFromHz(DEFAULT_PITCH_TUNE.minHz, DEFAULT_PITCH_TUNE.maxHz);
+
+    for (const midi of [55, 60, 69, 81, 95]) {
+      const unit = pitchToUnit(midi, DEFAULT_PITCH_TUNE);
+      expect(unitToMidi(unit, scale.min, scale.max)).toBeCloseTo(midi, 9);
+    }
+  });
+
+  it('канал высоты объявляет свою шкалу в MIDI', () => {
+    const adapter = createMicAdapter();
+    const pitch = adapter.capabilities.find((c) => c.channel === 'mic.pitch');
+
+    expect(pitch?.scale?.kind).toBe('midi');
+    expect(pitch?.scale?.min).toBeCloseTo(69 + 12 * Math.log2(DEFAULT_PITCH_TUNE.minHz / 440), 9);
+    expect(pitch?.scale?.max).toBeCloseTo(69 + 12 * Math.log2(DEFAULT_PITCH_TUNE.maxHz / 440), 9);
+  });
 });
 
 describe('micAdapter — ноты доходят до шины', () => {
@@ -177,6 +196,58 @@ describe('micAdapter — ноты доходят до шины', () => {
     captureMock.onSample?.({ pitch: pitchFrame(880, 300), level: levelFrame(300) });
 
     expect(events.length).toBe(before);
+  });
+});
+
+describe('micAdapter — потеря высоты', () => {
+  beforeEach(() => {
+    captureMock.onSample = null;
+    captureMock.stop.mockClear();
+    captureMock.discard.mockClear();
+  });
+
+  it('отклонённый кадр приходит как «высоты нет» (уверенность 0)', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    // Кадр без частоты: трекер его отверг.
+    captureMock.onSample?.({ pitch: { ...pitchFrame(440, 0), hz: null }, level: levelFrame(0) });
+
+    const pitch = eventsOf(events, 'mic.pitch');
+    expect(pitch).toHaveLength(1);
+    const event = pitch[0];
+    if (event === undefined || event.kind !== 'axis') throw new Error('ожидалась ось высоты');
+    expect(event.confidence).toBe(0);
+  });
+
+  it('кадра высоты вообще нет — адаптер тоже сообщает, что высоты нет', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    captureMock.onSample?.({ pitch: null, level: levelFrame(120) });
+
+    const pitch = eventsOf(events, 'mic.pitch');
+    expect(pitch).toHaveLength(1);
+    const event = pitch[0];
+    if (event === undefined || event.kind !== 'axis') throw new Error('ожидалась ось высоты');
+    expect(event.confidence).toBe(0);
+    expect(event.tsMs).toBe(120);
+  });
+
+  it('после потери высоты индикатор сбрасывается, а не застывает', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
+    captureMock.onSample?.({ pitch: { ...pitchFrame(440, 100), hz: null }, level: levelFrame(100) });
+
+    const pitch = eventsOf(events, 'mic.pitch');
+    const last = pitch[pitch.length - 1];
+    if (last === undefined || last.kind !== 'axis') throw new Error('ожидалась ось высоты');
+    expect(last.confidence).toBe(0);
   });
 });
 

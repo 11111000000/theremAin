@@ -4,10 +4,14 @@ import {
   A4_HZ,
   A4_MIDI,
   centsBetween,
+  centsFromMidi,
   hzToMidi,
+  midiScaleFromHz,
   midiToHz,
+  midiToUnit,
   noteName,
   quantizeMidi,
+  unitToMidi,
 } from '~/domain/audio/noteMath';
 
 describe('noteMath — MIDI и частота', () => {
@@ -92,5 +96,68 @@ describe('noteMath — округление ноты', () => {
 
   it('NaN не превращается в ноль', () => {
     expect(Number.isNaN(quantizeMidi(Number.NaN))).toBe(true);
+  });
+});
+
+describe('noteMath — шкала высоты', () => {
+  const MIN_MIDI = 50.3829;
+  const MAX_MIDI = 99.0782;
+
+  it('границы по частотам совпадают с MIDI тех же частот', () => {
+    const scale = midiScaleFromHz(150, 2500);
+    expect(scale.min).toBeCloseTo(hzToMidi(150), 9);
+    expect(scale.max).toBeCloseTo(hzToMidi(2500), 9);
+  });
+
+  it('нижняя граница шкалы даёт ноль, верхняя — единицу', () => {
+    expect(midiToUnit(MIN_MIDI, MIN_MIDI, MAX_MIDI)).toBeCloseTo(0, 9);
+    expect(midiToUnit(MAX_MIDI, MIN_MIDI, MAX_MIDI)).toBeCloseTo(1, 9);
+  });
+
+  it('середина шкалы даёт половину', () => {
+    const middle = (MIN_MIDI + MAX_MIDI) / 2;
+    expect(midiToUnit(middle, MIN_MIDI, MAX_MIDI)).toBeCloseTo(0.5, 9);
+  });
+
+  it('значения вне шкалы обрезаются', () => {
+    expect(midiToUnit(0, MIN_MIDI, MAX_MIDI)).toBe(0);
+    expect(midiToUnit(127, MIN_MIDI, MAX_MIDI)).toBe(1);
+  });
+
+  it('битая шкала даёт ноль, а не NaN', () => {
+    expect(midiToUnit(60, 70, 70)).toBe(0);
+    expect(midiToUnit(60, Number.NaN, 70)).toBe(0);
+  });
+
+  it('обратное преобразование возвращает ту же MIDI-ноту', () => {
+    for (const midi of [MIN_MIDI + 0.01, 60, 69, 74.5, MAX_MIDI - 0.01]) {
+      expect(unitToMidi(midiToUnit(midi, MIN_MIDI, MAX_MIDI), MIN_MIDI, MAX_MIDI)).toBeCloseTo(
+        midi,
+        9,
+      );
+    }
+  });
+
+  it('битая шкала в обратном преобразовании даёт NaN', () => {
+    expect(Number.isNaN(unitToMidi(0.5, 70, 70))).toBe(true);
+    expect(Number.isNaN(unitToMidi(0.5, 60, Number.NaN))).toBe(true);
+  });
+});
+
+describe('noteMath — отклонение от ступени', () => {
+  it('четверть тона — это 25 центов', () => {
+    expect(centsFromMidi(69.25)).toBeCloseTo(25, 9);
+  });
+
+  it('знак говорит о направлении', () => {
+    expect(centsFromMidi(68.75)).toBeCloseTo(-25, 9);
+  });
+
+  it('точно на ступени отклонения нет', () => {
+    expect(centsFromMidi(69)).toBeCloseTo(0, 9);
+  });
+
+  it('нечисловая нота даёт NaN', () => {
+    expect(Number.isNaN(centsFromMidi(Number.NaN))).toBe(true);
   });
 });

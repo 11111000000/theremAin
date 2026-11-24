@@ -100,6 +100,26 @@ describe('реестр адаптеров и привязок', () => {
     expect(registry.axisRange('mic.hit')).toBeUndefined();
   });
 
+  it('шкала оси высоты объявлена каналом микрофона', () => {
+    const registry = createRegistry();
+    const scale = registry.axisScale('mic.pitch');
+    expect(scale?.kind).toBe('midi');
+    // Границы шкалы — те же, что у диапазона трекера: 150…2500 Гц.
+    expect(scale?.min).toBeCloseTo(69 + 12 * Math.log2(150 / 440), 9);
+    expect(scale?.max).toBeCloseTo(69 + 12 * Math.log2(2500 / 440), 9);
+  });
+
+  it('у быстрой высоты нет шкалы: индикатор смотрит на сглаженную', () => {
+    const registry = createRegistry();
+    expect(registry.axisScale('mic.pitchFast')).toBeUndefined();
+  });
+
+  it('axisScale отдаёт undefined для канала без шкалы', () => {
+    const registry = createRegistry();
+    // Уровень: там ноль — это тишина, а не нижняя нота.
+    expect(registry.axisScale('mic.level')).toBeUndefined();
+  });
+
   it('каждый новый вызов даёт свой набор адаптеров', () => {
     const first = createRegistry();
     const second = createRegistry();

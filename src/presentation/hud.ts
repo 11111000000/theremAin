@@ -8,7 +8,7 @@
  * можно и нужно.
  */
 
-import type { Session, SessionState } from '~/application/session';
+import type { Session, SessionMode, SessionState } from '~/application/session';
 
 /** Что индикатор показывает: тексты и числа, без DOM. */
 export type HudView = {
@@ -38,6 +38,21 @@ const START_BUTTON_TEXT = 'Включить микрофон';
 
 /** Текст кнопки во время слушания. */
 const STOP_BUTTON_TEXT = 'Выключить';
+
+/**
+ * Текст кнопки во время запуска.
+ *
+ * Пока идёт старт, кнопка не предлагает ни «включить», ни «выключить»:
+ * источник ещё не готов, и обе формулировки были бы неправдой.
+ */
+const STARTING_BUTTON_TEXT = 'Включаю…';
+
+/** Текст кнопки для режима сессии. */
+const buttonTextFor = (mode: SessionMode): string => {
+  if (mode === 'listening') return STOP_BUTTON_TEXT;
+  if (mode === 'starting') return STARTING_BUTTON_TEXT;
+  return START_BUTTON_TEXT;
+};
 
 /**
  * Отклонение в центах со знаком.
@@ -71,7 +86,7 @@ export const hudView = (state: SessionState): HudView => {
     noteText: note === null ? '—' : `${note.name} ${centsText}`,
     centsText,
     level,
-    buttonText: state.mode === 'listening' ? STOP_BUTTON_TEXT : START_BUTTON_TEXT,
+    buttonText: buttonTextFor(state.mode),
     logText: lastLog ?? '',
   };
 };
@@ -122,19 +137,37 @@ export const createHud = (options: HudOptions): Hud => {
     note.textContent = view.noteText;
     level.value = view.level;
     button.textContent = view.buttonText;
+    // Пока идёт запуск, кнопка не нажимается: второй клик запустил бы
+    // микрофон второй раз, а один из захватов остался бы включённым.
+    button.disabled = state.mode === 'starting';
     log.textContent = view.logText;
   };
 
+  /** Запуск уже готовится: клики до его конца игнорируются. */
+  let pending = false;
+
   const onClick = (): void => {
-    if (session.state().mode === 'listening') {
+    const mode = session.state().mode;
+    if (mode === 'listening') {
       session.stop();
       return;
     }
+    if (mode === 'starting' || pending) {
+      // Запуск уже идёт (или уже готовится): второй клик не должен завести
+      // вторую сессию.
+      return;
+    }
+    pending = true;
     // Подготовка может упасть (например, звук не проснулся): сбой не должен
     // ронять интерфейс — сессия запишет в журнал свои собственные сбои.
     const prepare =
       onStart === undefined ? Promise.resolve() : Promise.resolve().then(() => onStart());
-    void prepare.then(() => session.start()).catch(() => undefined);
+    void prepare
+      .then(() => session.start())
+      .catch(() => undefined)
+      .then(() => {
+        pending = false;
+      });
   };
 
   button.addEventListener('click', onClick);

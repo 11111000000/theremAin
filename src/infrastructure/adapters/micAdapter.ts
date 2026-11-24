@@ -32,8 +32,11 @@
  * Про молчание
  * ------------
  * Если в кадре нет высоты (шум, тишина, потеря трекинга), событие `mic.pitch`
- * НЕ отправляется: привязка молчит, и параметр плавно возвращается к
- * нейтрали. «Ноль» был бы ложью — микрофон не слышал высоту, он слышал шум.
+ * отправляется с уверенностью 0: значения нет, и сказать об этом нужно
+ * явно — иначе индикатор навсегда показывал бы последнюю услышанную ноту.
+ * Привязка по такому событию молчит (приложение не двигает параметры по
+ * значению, в которое адаптер не верит), а «ноль» в значении был бы ложью:
+ * микрофон не слышал высоту, он слышал шум.
  * Уровень и яркость, наоборот, отправляются всегда: тишина — это честный ноль.
  *
  * Про двойную доставку
@@ -54,6 +57,7 @@ import {
   normalizeLevel,
 } from '~/domain/audio/features';
 import type { VibratoSample } from '~/domain/audio/features';
+import { midiScaleFromHz, midiToUnit } from '~/domain/audio/noteMath';
 import { DEFAULT_PITCH_TUNE, closePitchNote, feedPitchFrame, initialPitchTrackerState } from '~/domain/audio/pitchTracker';
 import type { PitchTrackerState, PitchTrackerTune } from '~/domain/audio/pitchTracker';
 import type { LevelFrame, TrackedNote } from '~/domain/audio/types';
@@ -143,13 +147,13 @@ const CENTROID_AXIS_HIGH_HZ = 8000;
  * Границы берутся из настроек трекера (минимальная и максимальная частота),
  * а не из фиксированных MIDI-чисел: тогда «микрофон не слышит выше 2500 Гц»
  * и «высота не выходит за пределы шкалы» — одно и то же решение, а не два.
+ *
+ * Формула живёт в домене (`noteMath`): обратный перевод нужен индикатору,
+ * и две копии одной формулы разошлись бы на полутон.
  */
 export const pitchToUnit = (midi: number, tune: PitchTrackerTune): number => {
-  const lowest = 69 + 12 * Math.log2(tune.minHz / 440);
-  const highest = 69 + 12 * Math.log2(tune.maxHz / 440);
-  if (!Number.isFinite(highest) || highest <= lowest) return 0;
-  const unit = (midi - lowest) / (highest - lowest);
-  return Math.min(Math.max(unit, 0), 1);
+  const scale = midiScaleFromHz(tune.minHz, tune.maxHz);
+  return midiToUnit(midi, scale.min, scale.max);
 };
 
 const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
@@ -164,12 +168,28 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
   const sourceId = options?.sourceId ?? 'mic';
   const pitchTune = options?.pitchTune ?? DEFAULT_PITCH_TUNE;
   const onsetTune = options?.onsetTune ?? DEFAULT_ONSET_TUNE;
+  // Шкала оси высоты: те же границы, что у трекера, поэтому «0 на оси» и
+  // «самая низкая слышимая нота» — одно и то же.
+  const pitchScale = midiScaleFromHz(pitchTune.minHz, pitchTune.maxHz);
 
   const capabilities: readonly Capability[] = [
-    { channel: 'mic.pitch', label: 'Высота звука', kind: 'axis', range: { min: 0, max: 1 } },
+    {
+      channel: 'mic.pitch',
+      label: 'Высота звука',
+      kind: 'axis',
+      range: { min: 0, max: 1 },
+      // Шкала высоты в MIDI: индикатор переводит значение оси обратно в
+      // ноту, и без объявленной шкалы он не знал бы, что показывать.
+      scale: { kind: 'midi', min: pitchScale.min, max: pitchScale.max },
+    },
     // Быстрая высота — отдельный канал, а не замена `mic.pitch`: индикатор
     // ноты хочет ровную высоту, а голос — отклик (FR-01). Смешивать их в
     // одной оси нельзя: у них разные требования к задержке.
+    //
+    // Шкалы у него нет: шкала — это «как читать значение оси», а читать её
+    // должен индикатор, и индикатор смотрит на сглаженную высоту. Объявив
+    // шкалу и быстрой оси, мы заставили бы индикатор показывать дрожащую
+    // высоту — ровно то, чего он не должен делать.
     {
       channel: 'mic.pitchFast',
       label: 'Высота звука (быстро)',
@@ -234,6 +254,19 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
       label,
     };
     emit(event);
+  };
+
+  /**
+   * Сообщить, что высоты нет.
+   *
+ * Ось высоты — единственная, у которой «нет значения» — это событие, а не
+   * просто отсутствие события: без него индикатор навсегда показывал бы
+   * последнюю сыгранную ноту. Значение при этом не значит ничего, поэтому
+   * уверенность 0 — так читает контракт оси («при потере трекинга → 0»),
+   * и приложение по ней не двигает параметры.
+   */
+  const emitNoPitch = (tsMs: number): void => {
+    emitAxis('mic.pitch', 0, tsMs, 0);
   };
 
   /**
@@ -305,7 +338,11 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
 
     // Высота: только когда трекер её выдал. Молчание — это «нет высоты»,
     // а не «нулевая высота».
-    if (pitch !== null) {
+    if (pitch === null) {
+      // Кадра высоты не было вовсе: сигнала нет. Индикатору это надо
+      // сказать, иначе он продолжит показывать последнюю ноту.
+      emitNoPitch(level.timestampMs);
+    } else {
       const pitchUpdate = feedPitchFrame(pitch, pitchState, pitchTune);
       pitchState = pitchUpdate.state;
 
@@ -324,6 +361,10 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
           pitch.timestampMs,
           pitch.clarity,
         );
+      } else {
+        // Кадр отвергнут трекером (тишина, шум, частота вне диапазона):
+        // высоты нет — сообщаем об этом явно.
+        emitNoPitch(pitch.timestampMs);
       }
 
       // Быстрая высота: та же шкала, но без медианы по истории, поэтому она
