@@ -33,6 +33,25 @@ MIDI) и играет вместе с ним в реальном времени.
 npm run test:precommit   # typecheck + vitest + lint
 ```
 
+## Публикация
+
+Прод разворачивается **только вручную, с хоста разработки**:
+
+```bash
+./bin/deploy.sh   # сборка + выкладка в /var/lib/theremain/dist
+```
+
+Сайт: **https://theremain.sibres.tech/** — Caddy отдаёт статику сам, vhost
+живёт в `~/Projects/AngaraConfig` (`services.kinetic.services."theremain"` +
+отдельный site-блок с сертификатом `*.sibres.tech`).
+
+Автоматического деплоя нет и не планируется: ни CI, ни webhook. Push в `main`
+меняет код в репозитории и **ничего** не разворачивает. `dist/` живёт в
+`/var/lib/theremain/dist`, потому что у сервиса caddy `ProtectHome=yes` и
+`/home/*` процессу недоступен.
+
+Откат: `git revert <commit>` + `./bin/deploy.sh`.
+
 ## Архитектурные границы
 
 Слои: `domain` → `application`/`infrastructure` → `presentation`. Направление
