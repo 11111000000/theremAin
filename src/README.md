@@ -34,36 +34,38 @@
 domain/
 ├── bus/types.ts                InputAdapter, InputEvent, Capability  ← уже есть
 ├── binding/types.ts            Binding, Transform, defaultTransform ← уже есть
-├── params/types.ts             ParamSpec, ParamBank                ← уже есть
-├── audio/types.ts              PitchFrame, OnsetEvent, OnsetKind
-├── audio/pitchTracker.ts       сегментация нот + сглаживание (перенос из wavecode)
-├── audio/onsetDetector.ts      перенос domain/audio/transient.ts + скользящий порог
-├── audio/noiseFloor.ts         оценка уровня шума (нижний хвост распределения)
-├── audio/tune.ts               общие пороги домена (clarity)
-├── audio/features.ts           вибрато, дыхание, тембр (центроид)
-├── audio/noteMath.ts           MIDI↔Hz, cents
-├── grid/types.ts               GridSpec, GridStep, QuantizeResult
-├── grid/quantize.ts            удар → шаг сетки, swing
-├── timing/types.ts             TimingVerdict, TapScore, TimingReport
-├── timing/grade.ts             дельта, вердикт, отчёт
-├── timing/tempo.ts             темп по межударным интервалам
-└── control/types.ts            ControlEvent, ContinuousParam, LiveParam
+├── binding/transform.ts        normalizeAxis, applyTransform         ← уже есть
+├── binding/engine.ts           createBindingEngine, resolveConflict  ← уже есть
+├── params/types.ts             ParamSpec, ParamBank                  ← уже есть
+├── audio/types.ts              PitchFrame, OnsetEvent, OnsetKind     ← уже есть
+├── audio/pitchTracker.ts       сегментация нот + сглаживание        ← уже есть
+├── audio/onsetDetector.ts      флюкс по соседнему кадру + порог     ← уже есть
+├── audio/noiseFloor.ts         оценка уровня шума (нижний хвост)    ← уже есть
+├── audio/tune.ts               общие пороги домена (clarity)       ← уже есть
+├── audio/features.ts           вибрато, дыхание, тембр (центроид)   ← уже есть
+├── audio/noteMath.ts           MIDI↔Hz, cents                        (M1)
+├── grid/types.ts               GridSpec, GridStep, QuantizeResult    ← уже есть
+├── grid/quantize.ts            удар → шаг сетки, swing                ← уже есть
+├── timing/types.ts             TimingVerdict, TapScore, TimingReport ← уже есть
+├── timing/grade.ts             дельта, вердикт, отчёт                 ← уже есть
+├── timing/tempo.ts             темп по межударным интервалам          ← уже есть
+└── control/types.ts            ControlEvent, ContinuousParam, LiveParam (M1)
 util/
-├── oneEuro.ts                  фильтр 1 € (~50 строк, без зависимости)
-├── median.ts
-└── clock.ts                    аудио-часы сценария (AudioContext.currentTime)
+├── oneEuro.ts                  фильтр 1 € (~50 строк, без зависимости) ← уже есть
+├── median.ts                                                        ← уже есть
+└── clock.ts                    аудио-часы сценария (AudioContext.currentTime) (M1)
 infrastructure/
-├── adapters/micAdapter.ts        микрофон → pitch, level, удары, вибрато, дыхание
+├── adapters/micAdapter.ts        микрофон → pitch, level, удары, вибрато, дыхание  ← уже есть
 ├── adapters/cameraAdapter.ts      MediaPipe: руки, лицо, тело (лениво, этап M4)
 ├── adapters/motionAdapter.ts      наклон, поворот, встряхивание
 ├── adapters/pointerAdapter.ts     касание, мышь, давление
 ├── adapters/keysAdapter.ts        клавиатура, скорость набора
 ├── adapters/gamepadAdapter.ts     оси и кнопки геймпада
 ├── adapters/midiAdapter.ts        MIDI-вход
-├── audio/capture.ts            getUserMedia → Analyser → RAF, спектр в дБ
-├── audio/micAudioContext.ts    контекст микрофона: prime/discard (iOS)
-├── audio/pitchCore.ts          сторона воркера: pitchy MPM, порог clarity
-├── audio/pitchWorker.ts        pitchy MPM в воркере (перенос из wavecode)
+├── audio/capture.ts            getUserMedia → Analyser → RAF, спектр в дБ         ← уже есть
+├── audio/micAudioContext.ts    контекст микрофона: prime/discard (iOS)          ← уже есть
+├── audio/pitchCore.ts          сторона воркера: pitchy MPM, порог clarity        ← уже есть
+├── audio/pitchWorker.ts        pitchy MPM в воркере (перенос из wavecode)       ← уже есть
 ├── audio/synthVoice.ts         термен-голос: periodic wave → фильтры → gain
 ├── audio/percussion.ts         kick/snare/hat по типу онсета
 ├── audio/masterBus.ts          gain → reverb → analyser(self) → destination
@@ -82,6 +84,9 @@ presentation/
 ├── bindings.ts                 редактор привязок: источник → параметр
 └── onboarding.ts               первый запуск
 ```
+
+«← уже есть» — файл написан и покрыт тестами. Остальное — план: этапы M1…M7
+по `docs/POSTANOVKA.md` §14.
 
 ## Правило времени
 
