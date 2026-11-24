@@ -80,10 +80,22 @@ describe('feedPitchFrame — отбраковка кадров', () => {
   it('отвергает частоту вне диапазона и принимает его границы', () => {
     const state = initialPitchTrackerState();
 
-    expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.minHz - 1, 0), state).smoothedMidi).toBeNull();
-    expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.maxHz + 1, 0), state).smoothedMidi).toBeNull();
+    // Десять герц — это 116 центов внизу и 6.9 цента вверху: заведомо
+    // за пределами допуска в 5 центов, который есть у ворот.
+    expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.minHz - 10, 0), state).smoothedMidi).toBeNull();
+    expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.maxHz + 10, 0), state).smoothedMidi).toBeNull();
     expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.minHz, 0), state).smoothedMidi).not.toBeNull();
     expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.maxHz, 0), state).smoothedMidi).not.toBeNull();
+  });
+
+  it('принимает свист на самой границе, даже если детектор чуть ниже неё', () => {
+    const state = initialPitchTrackerState();
+
+    // Детектор на 150 Гц меряет 149.9993 Гц: на доли цента ниже ворот.
+    // Без допуска кадр отвергался, и индикатор мигал между нотой и
+    // прочерком — высота есть, а показание то появляется, то нет.
+    expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.minHz - 0.01, 0), state).smoothedMidi).not.toBeNull();
+    expect(feedPitchFrame(pitched(DEFAULT_PITCH_TUNE.maxHz + 0.01, 0), state).smoothedMidi).not.toBeNull();
   });
 });
 

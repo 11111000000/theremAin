@@ -223,6 +223,23 @@ const smoothMidi = (
 };
 
 /**
+ * Погрешность у края диапазона, центы.
+ *
+ * Свист ровно на нижней границе (150 Гц) детектор меряет как 149.9993 Гц —
+ * на доли цента ниже ворот, и кадр отвергается. Тогда индикатор мигает
+ * между нотой и прочерком: высота есть, а показание то появляется, то нет.
+ *
+ * Пять центов — это полтора процента частоты у нижней границы: заметно
+ * больше измеренной погрешности детектора (0.008 цента) и в двадцать раз
+ * меньше полутона. Свист «на краю» остаётся принятым, а тон за пределами
+ * диапазона — по-прежнему отвергнутым.
+ */
+const EDGE_TOLERANCE_CENTS = 5;
+
+/** Множитель частоты для отклонения в центах. */
+const centsFactor = (cents: number): number => Math.pow(2, cents / 1200);
+
+/**
  * Кадр принимается, только если детектор дал частоту и сигнал её заслуживает.
  *
  * Это же предикат типа: после проверки `frame.hz` — число, а не `number | null`.
@@ -235,8 +252,8 @@ const frameAccepted = (
   && Number.isFinite(frame.hz)
   && frame.clarity >= tune.clarityGate
   && frame.rms >= tune.silenceGate
-  && frame.hz >= tune.minHz
-  && frame.hz <= tune.maxHz;
+  && frame.hz >= tune.minHz * centsFactor(-EDGE_TOLERANCE_CENTS)
+  && frame.hz <= tune.maxHz * centsFactor(EDGE_TOLERANCE_CENTS);
 
 /** Новая нота: опорная частота — округление MIDI первого кадра. */
 const startNote = (midiValue: number, nowMs: number): OpenPitchNote => {
