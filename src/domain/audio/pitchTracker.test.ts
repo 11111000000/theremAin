@@ -172,6 +172,55 @@ describe('feedPitchFrame — сегментация нот', () => {
     expect(update.note?.vibratoCents).toBeGreaterThan(30);
     expect(update.note?.vibratoCents).toBeLessThan(DEFAULT_PITCH_TUNE.noteVarianceCents);
   });
+
+  it('скачок высоты закрывает ноту чисто: центы и вибрато не загрязняются', () => {
+    // Ровный A4, потом скачок на полутон вверх (466.16 Гц = +100 центов).
+    // Скачок за пределами допуска (80 центов) — это новая нота, а не модуляция:
+    // иначе старая нота закрылась бы с «+44 центами» и «вибрато 50 центов».
+    const frames = [
+      ...[0, 40, 80, 120, 160].map((atMs) => pitched(440, atMs)),
+      ...[200, 240, 280, 320, 360].map((atMs) => pitched(466.1637615, atMs)),
+    ];
+    const { state, notes } = run(frames);
+
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.midi).toBe(69);
+    expect(notes[0]?.cents).toBeCloseTo(0, 6);
+    expect(notes[0]?.vibratoCents).toBeCloseTo(0, 6);
+    expect(notes[0]?.durationMs).toBe(200);
+    // Новая нота открылась уже на новой высоте.
+    expect(state.open?.refMidi).toBe(70);
+  });
+
+  it('скачок на октаву не выглядит как вибрато', () => {
+    // Ошибка детектора на октаву отсекается порогом в 600 центов: выброс не
+    // должен ни разорвать ноту, ни попасть в разброс центов.
+    const frames = [
+      ...[0, 40, 80, 120, 160].map((atMs) => pitched(440, atMs)),
+      ...[200, 240, 280, 320, 360, 400].map((atMs) => pitched(880, atMs)),
+    ];
+    const { notes } = run(frames);
+
+    expect(notes).toHaveLength(1);
+    expect(notes[0]?.midi).toBe(69);
+    expect(notes[0]?.cents).toBeCloseTo(0, 6);
+    expect(notes[0]?.vibratoCents).toBeCloseTo(0, 6);
+  });
+
+  it('тон, удерживающийся в допуске, остаётся одной нотой', () => {
+    // +/- 30 центов от опорной высоты: допуск это переваривает, но копим мы
+    // по той же высоте, по которой решаем, жива ли нота.
+    const frames = [
+      ...[0, 40, 80, 120].map((atMs) => pitched(440, atMs)),
+      ...[160, 200, 240, 280].map((atMs) => pitched(444.83, atMs)),
+      ...[320, 360, 400].map((atMs) => pitched(440, atMs)),
+    ];
+    const { state, notes } = run(frames);
+
+    expect(notes).toHaveLength(0);
+    expect(state.open?.refMidi).toBe(69);
+    expect(state.open?.centsCount).toBe(11);
+  });
 });
 
 describe('feedPitchFrame — высота для вибрато', () => {
