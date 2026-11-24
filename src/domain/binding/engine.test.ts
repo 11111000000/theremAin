@@ -214,8 +214,8 @@ describe('createBindingEngine', () => {
     expect(summed[0]?.value).toBeCloseTo(0.6, 12);
 
     const overshoot = engine.apply(makeAxis({ value: 0.6 }));
-    // 0.6 + 0.6 = 1.2 — сумма выше 1, но значение параметра обрезано.
-    expect(overshoot[0]?.normalized).toBeCloseTo(1.2, 12);
+    // 0.6 + 0.6 = 1.2 — шкала одна, поэтому сумма обрезается единицей.
+    expect(overshoot[0]?.normalized).toBeCloseTo(1, 12);
     expect(overshoot[0]?.value).toBeCloseTo(1, 12);
   });
 
@@ -402,7 +402,8 @@ describe('resolveConflict', () => {
     expect(result?.source).toBe('mic');
     expect(result?.channel).toBe('mic.pitch');
 
-    // Сумма выше 1: значение параметра всё равно обрезано в диапазон.
+    // Сумма выше 1: шкала одна, поэтому сумма обрезается единицей, а
+    // значение параметра — диапазоном.
     const overshoot = resolveConflict(
       [
         makeResolution({ normalized: 0.8, priority: 20 }),
@@ -410,7 +411,7 @@ describe('resolveConflict', () => {
       ],
       pitch,
     );
-    expect(overshoot?.normalized).toBeCloseTo(1.6, 12);
+    expect(overshoot?.normalized).toBeCloseTo(1, 12);
     expect(overshoot?.value).toBeCloseTo(96, 12);
   });
 

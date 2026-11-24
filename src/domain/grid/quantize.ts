@@ -36,12 +36,14 @@ const FALLBACK_BEATS_PER_BAR = 4;
 const FALLBACK_SUBDIVISION = 4;
 
 /**
- * Предел свинга: 1.
+ * Предел свинга: 0.6 (docs/POSTANOVKA.md §8.3 — «swing 0…0.6»).
  *
- * Свинг больше 1 заставил бы нечётный шаг обогнать следующий чётный, и
+ * Свинг больше 0.6 заставил бы нечётный шаг обогнать следующий чётный, и
  * «ближайший шаг» стал бы неоднозначным — сетка перестала бы быть шкалой.
+ * При 0.6 пара «длинная-короткая» делит два шага как 1.6 и 0.4 — это
+ * предел «ша-фу», после которого пульс перестаёт читаться как пульс.
  */
-const MAX_SWING = 1;
+const MAX_SWING = 0.6;
 
 /** Сколько шагов вокруг грубой оценки проверяется при поиске ближайшего. */
 const CANDIDATE_RADIUS = 2;
@@ -122,12 +124,15 @@ const buildStep = (spec: GridSpec, index: number, timeMs: number): GridStep => {
  * чтобы результат был детерминированным. «Грубая» оценка номера шага
  * (округление частного) указывает лишь на окно поиска: из-за свинга шаги
  * равномерны не все, поэтому проверяются несколько соседей.
+ *
+ * Нечисловое время — null: у времени нет шага, и подставлять вместо него
+ * шаг 0 значит превратить испорченное событие в правдивое попадание.
  */
-export const quantizeToStep = (timeMs: number, spec: GridSpec): QuantizeResult => {
-  const safeTime = Number.isFinite(timeMs) ? timeMs : 0;
+export const quantizeToStep = (timeMs: number, spec: GridSpec): QuantizeResult | null => {
+  if (!Number.isFinite(timeMs)) return null;
   const duration = stepDurationMs(spec);
   const offset = sanitizeOffsetMs(spec.offsetMs);
-  const approxIndex = Math.round((safeTime - offset) / duration);
+  const approxIndex = Math.round((timeMs - offset) / duration);
 
   let bestIndex = approxIndex;
   let bestDelta = 0;
@@ -136,7 +141,7 @@ export const quantizeToStep = (timeMs: number, spec: GridSpec): QuantizeResult =
   // остаётся более ранний шаг.
   for (let k = 0; k <= 2 * CANDIDATE_RADIUS; k += 1) {
     const candidate = approxIndex - CANDIDATE_RADIUS + k;
-    const delta = safeTime - stepTimeMs(spec, candidate);
+    const delta = timeMs - stepTimeMs(spec, candidate);
     const abs = Math.abs(delta);
     if (abs < bestAbs) {
       bestAbs = abs;

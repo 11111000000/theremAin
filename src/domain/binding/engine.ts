@@ -74,6 +74,11 @@ const EMPTY_RESULT: readonly BindingResolution[] = Object.freeze([]);
  * Сумма считается в шкале 0…1, а не в единицах параметра: иначе на шкале с
  * ненулевым низом (например, высота 36…96) два источника на половинной
  * позиции складывались бы в потолок, и «сложить» значило бы «перебор».
+ *
+ * Поэтому сумма нескольких вкладов обрезается единицей: шкала одна, и
+ * «занято 1.4 шкалы» — бессмыслица. Единственный вклад НЕ обрезается: его
+ * значение может выйти за 0…1 намеренно («перелёт» — трансформация привязки
+ * с отключённым clamp), и этот выход должен быть виден.
  */
 const resolveGroup = <
   T extends { readonly priority: number; readonly normalized: number },
@@ -91,6 +96,7 @@ const resolveGroup = <
   const winners = items.filter((item) => item.priority === priority);
   let normalized = 0;
   for (const winner of winners) normalized += winner.normalized;
+  if (winners.length > 1 && normalized > 1) normalized = 1;
   return { priority, normalized, winners };
 };
 
