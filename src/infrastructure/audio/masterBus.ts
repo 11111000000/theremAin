@@ -30,6 +30,13 @@
  * Mid/side-матрица: ширина 0 — моно, 0.5 — исходная ширина, 1 — вдвое
  * шире исходной. Считается через splitter/merger, потому что «развести»
  * и «свести» каналы по-другому нельзя.
+ *
+ * Матрица восстанавливается честно: `outL = mid − w·side`,
+ * `outR = mid + w·side`, где `side = (R − L)/2`. Мерджер не смешивает
+ * каналы — каждый его вход попадает в свой канал выхода, поэтому на вход 0
+ * идёт левая сумма, а на вход 1 — правая. Иначе получилось бы «mid влево,
+ * side вправо»: моно-источник (голос) звучал бы только в левом наушнике,
+ * а «ширина 0» означала бы не моно, а «только левое ухо».
  */
 
 import { createImpulseResponse } from '~/infrastructure/audio/reverb';
@@ -82,7 +89,12 @@ const MAX_REVERB_MIX = 1;
 const MAX_DELAY_TIME_S = 0.6;
 const MAX_DELAY_FEEDBACK = 0.7;
 
-/** Коэффициент бокового канала при максимальной ширине. */
+/**
+ * Коэффициент бокового сигнала при максимальной ширине.
+ *
+ * Ширина 0.5 — исходная картинка (боковой сигнал не меняется), ширина 1 —
+ * боковой сигнал вдвое сильнее исходного. Отсюда `w = ширина · 2`.
+ */
 const MAX_SIDE_GAIN = 2;
 
 const clamp = (value: number, min: number, max: number): number =>
@@ -141,12 +153,20 @@ export const createMasterBus = (ctx: AudioContext, destination: AudioNode): Mast
   const sideSum = ctx.createGain();
   const midGain = ctx.createGain();
   const sideGain = ctx.createGain();
+  const sideInvert = ctx.createGain();
+  const leftSum = ctx.createGain();
+  const rightSum = ctx.createGain();
 
   // mid = (L + R) / 2, side = (R − L) / 2.
   midSum.gain.value = 0.5;
   sideLeft.gain.value = -0.5;
   sideRight.gain.value = 0.5;
   midGain.gain.value = 1;
+  // Инвертор: у merger'а нет «минуса» на входе — каждый вход попадает в
+  // свой канал выхода, поэтому левая сумма собирается из двух веток.
+  sideInvert.gain.value = -1;
+  // Ширина живёт здесь: 0 — моно, 0.5 — исходная картинка, 1 — боковой
+  // сигнал вдвое сильнее исходного.
   sideGain.gain.value = DEFAULT_WIDTH * MAX_SIDE_GAIN;
 
   panner.connect(splitter);
@@ -157,9 +177,18 @@ export const createMasterBus = (ctx: AudioContext, destination: AudioNode): Mast
   sideLeft.connect(sideSum);
   sideRight.connect(sideSum);
   midSum.connect(midGain);
-  midGain.connect(merger, 0, 0);
   sideSum.connect(sideGain);
-  sideGain.connect(merger, 0, 1);
+
+  // Восстановление матрицы: слева mid − w·side, справа mid + w·side.
+  midGain.connect(leftSum);
+  sideGain.connect(sideInvert);
+  sideInvert.connect(leftSum);
+  midGain.connect(rightSum);
+  sideGain.connect(rightSum);
+
+  // Мерджер не смешивает каналы: вход 0 — левый канал, вход 1 — правый.
+  leftSum.connect(merger, 0, 0);
+  rightSum.connect(merger, 0, 1);
 
   const output = ctx.createGain();
   merger.connect(output);
@@ -224,6 +253,9 @@ export const createMasterBus = (ctx: AudioContext, destination: AudioNode): Mast
       sideSum,
       midGain,
       sideGain,
+      sideInvert,
+      leftSum,
+      rightSum,
       merger,
       output,
       analyser,
