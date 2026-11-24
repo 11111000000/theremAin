@@ -49,6 +49,11 @@ export default [
 
   {
     // domain: чистые функции. Ни Web API, ни слоёв, ни console.
+    //
+    // Запрет на браузерные часы и случайность — не формальность: домен
+    // получает время аргументом (мс аудио-часов сценария), и любая
+    // «внутренняя» метка времени сделала бы квантование и оценку попадания
+    // непроверяемыми: два прогона дали бы разный результат.
     files: ['src/domain/**/*.ts'],
     rules: {
       'no-restricted-imports': crossLayer([
@@ -57,6 +62,40 @@ export default [
         '~/presentation',
       ]),
       'no-console': 'error',
+      'no-restricted-globals': [
+        'error',
+        { name: 'window', message: 'домен не знает про окно браузера' },
+        { name: 'document', message: 'домен не знает про DOM' },
+        { name: 'navigator', message: 'домен не знает про браузер' },
+        { name: 'localStorage', message: 'домен не знает про хранилище' },
+        { name: 'sessionStorage', message: 'домен не знает про хранилище' },
+        { name: 'AudioContext', message: 'домен не знает про Web Audio' },
+        { name: 'AnalyserNode', message: 'домен не знает про Web Audio' },
+        { name: 'MediaStream', message: 'домен не знает про Web Audio' },
+        { name: 'Worker', message: 'домен не знает про Web Workers' },
+        { name: 'requestAnimationFrame', message: 'домен не знает про браузерный цикл кадров' },
+        { name: 'setTimeout', message: 'домен не знает про таймеры' },
+        { name: 'setInterval', message: 'домен не знает про таймеры' },
+        { name: 'fetch', message: 'домен не ходит в сеть' },
+      ],
+      'no-restricted-properties': [
+        'error',
+        {
+          object: 'Date',
+          property: 'now',
+          message: 'время в домен приходит аргументом (мс аудио-часов сценария)',
+        },
+        {
+          object: 'performance',
+          property: 'now',
+          message: 'время в домен приходит аргументом (мс аудио-часов сценария)',
+        },
+        {
+          object: 'Math',
+          property: 'random',
+          message: 'случайность в домене делает тесты непроверяемыми',
+        },
+      ],
     },
   },
   {
@@ -100,14 +139,25 @@ export default [
     },
   },
   {
-    // Адаптер — самодостаточная единица: только домен и утилиты.
+    // Адаптер — самодостаточная единица: домен, утилиты и общий аудио-движок.
+    // Других адаптеров адаптер не видит: «источник знает про источник» — это
+    // снова связность в коде вместо привязок.
     files: ['src/infrastructure/adapters/**'],
+    ignores: ['src/infrastructure/adapters/**/*.test.ts'],
     rules: {
       'no-restricted-imports': crossLayer([
         '~/application',
         '~/presentation',
-        '~/infrastructure/audio',
+        '~/infrastructure/adapters',
       ]),
+    },
+  },
+  {
+    // Тест адаптера имеет право импортировать сам адаптер — иначе его нечем
+    // проверить. Связность между РАЗНЫМИ адаптерами по-прежнему запрещена.
+    files: ['src/infrastructure/adapters/**/*.test.ts'],
+    rules: {
+      'no-restricted-imports': crossLayer(['~/application', '~/presentation']),
     },
   },
 

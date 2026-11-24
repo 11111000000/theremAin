@@ -1,0 +1,398 @@
+/**
+ * Захват микрофона на главном потоке: getUserMedia → анализатор → воркер.
+ *
+ * Что здесь и почему
+ * -------------------
+ * 1. `getUserMedia` — с выключенной браузерной обработкой: AGC выравнивает
+ *    громкость, шумоподавление режет верхний регистр, эхоподавление убирает
+ *    то, что приложение должно слышать само. С ними свист превращается в
+ *    ровный «псевдо-тон» без динамики, и высоту по нему не отличить от
+ *    шума.
+ * 2. `AnalyserNode` — окно 2048 отсчётов: этого хватает MPM на нижней
+ *    границе диапазона свиста и не даёт задержку, заметную на слух.
+ * 3. Воркер детекции высоты — MPM на 2048 отсчётах занимает единицы
+ *    миллисекунд; на главном потоке это конкурировало бы с планированием
+ *    звука. Буфер уходит в воркер без копирования (Transferable).
+ *
+ * Время кадра — `AudioContext.currentTime * 1000`, то есть миллисекунды
+ * аудио-часов сценария. `performance.now()` здесь не годится: квантование
+ * по сетке поплывёт относительно звука.
+ *
+ * Чего здесь нет: нот, параметров и сетки. Захват только измеряет; что с
+ * измерениями делать — решают привязки.
+ */
+
+import type { LevelFrame, PitchFrame } from '~/domain/audio/types';
+import { DEFAULT_CLARITY_GATE } from '~/domain/audio/tune';
+
+import {
+  ensureAudioContextRunning,
+  ensureMicAudioContext,
+} from './micAudioContext';
+import type { PitchRequest, PitchResponse } from './pitchCore';
+
+/** Размер окна анализатора по умолчанию. */
+export const DEFAULT_FFT_SIZE = 2048;
+
+/**
+ * Граница «верха» спектра: выше 4 кГц — шум и дыхание, а не свист.
+ */
+const HIGH_FREQ_THRESHOLD_HZ = 4000;
+
+/**
+ * Абсолютный порог шума спектра, дБ.
+ *
+ * Анализатор отдаёт уровни в дБ, и «пол» FFT (округление, шум квантования)
+ * лежит около −100 дБ. Если считать этот пол амплитудой, он распределён
+ * равномерно по всему диапазону и тянет центроид к середине Найквиста: удар
+ * читается как snare, а не как kick.
+ */
+const SPECTRUM_FLOOR_DB = -90;
+
+/**
+ * Динамический диапазон спектра, дБ.
+ *
+ * Тише пика на столько — шум, а не сигнал. Порог относительный, потому что
+ * абсолютный «пол тишины» зависит от громкости: при шёпоте тот же −90 дБ —
+ * это уже сигнал, и жёсткий порог съел бы его целиком.
+ */
+const SPECTRUM_DYNAMIC_RANGE_DB = 60;
+
+/**
+ * Сколько кадр высоты может ждать своего часа.
+ *
+ * Воркер отвечает за единицы миллисекунд, а кадры идут раз в 16–33 мс, так
+ * что нормальный ответ приходит на следующем же кадре. Если воркер
+ * подвис, «старая» высота должна исчезнуть, а не висеть на оси вечно.
+ */
+const PITCH_FRAME_MAX_AGE_MS = 100;
+
+/**
+ * Ограничения микрофона.
+ *
+ * Браузерная обработка выключена целиком: AGC съедает динамику свиста,
+ * шумоподавление вырезает верхний регистр, а эхоподавление убирает звук,
+ * который приложение обязано слышать. `channelCount: 1` — MPM работает с
+ * монофонным сигналом, а многоканальный вход только раздувает данные.
+ */
+const MIC_CONSTRAINTS: MediaStreamConstraints = {
+  audio: {
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: 1,
+  },
+  video: false,
+};
+
+/** Кадр, отданный потребителю захвата. */
+export type MicSample = {
+  /**
+   * Кадр высоты из воркера; null, если воркер ещё не ответил (или его ответ
+   * устарел). Высота приходит с задержкой в один кадр — это нормально: она
+   * измеряется в воркере, а кадр снимается на следующем тике. Своё время
+   * кадр несёт внутри (`timestampMs`), поэтому слушатель знает, насколько
+   * высота отстаёт.
+   */
+  readonly pitch: PitchFrame | null;
+  /** Кадр уровня, посчитанный на главном потоке. */
+  readonly level: LevelFrame;
+};
+
+export type MicCaptureOptions = {
+  readonly fftSize?: number;
+  readonly clarityThreshold?: number;
+  readonly onSample: (sample: MicSample) => void;
+  readonly onError?: (message: string) => void;
+};
+
+export type MicCaptureHandle = {
+  readonly stop: () => void;
+};
+
+/**
+ * RMS сигнала.
+ *
+ * Считается на главном потоке: детектору ударов уровень нужен сразу, а
+ * ждать ответа воркера нельзя — удар длится десятки миллисекунд.
+ */
+export const computeRms = (buffer: Float32Array): number => {
+  // Пустой буфер — это «сигнала нет», а не 0/0: без этой проверки RMS
+  // становится NaN, и NaN уезжает в параметр как «испорченный» звук.
+  if (buffer.length === 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < buffer.length; i += 1) {
+    const sample = buffer[i] ?? 0;
+    sum += sample * sample;
+  }
+  return Math.sqrt(sum / buffer.length);
+};
+
+/**
+ * Порог, ниже которого бины считаются нулевой амплитудой.
+ *
+ * Считается от пика: «пол» FFT не имеет абсолютного уровня, он всегда на
+ * 60+ дБ ниже сигнала, поэтому и отсекается относительно пика.
+ */
+const spectrumThresholdDb = (frequencyDataDb: Float32Array): number => {
+  let peakDb = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < frequencyDataDb.length; i += 1) {
+    const db = frequencyDataDb[i] ?? Number.NEGATIVE_INFINITY;
+    if (db > peakDb) peakDb = db;
+  }
+  if (!Number.isFinite(peakDb)) return SPECTRUM_FLOOR_DB;
+  return Math.max(SPECTRUM_FLOOR_DB, peakDb - SPECTRUM_DYNAMIC_RANGE_DB);
+};
+
+/**
+ * Линейная амплитуда бина из его уровня в дБ.
+ *
+ * `10^(дБ/20)` — обратное преобразование к децибелам по амплитуде. Без
+ * него «дБ» пришлось бы считать линейной величиной: −45 дБ выглядели бы
+ * почти так же громко, как −5 дБ, и верхний регистр тянул бы наравне с
+ * нижним (а в дБ-шкале разница 40 дБ — это разница в 100 раз по энергии).
+ */
+const dbToAmplitude = (db: number): number => 10 ** (db / 20);
+
+/**
+ * Спектральный центроид в Гц: «центр тяжести» спектра.
+ *
+ * По нему удар сортируется на kick/snare/hat: у барабана низ тяжёлый, у
+ * тарелки — верхний регистр. Считается по амплитудам (не по энергиям):
+ * центроид — это средняя взвешенная частота, а не средний квадрат.
+ *
+ * На входе — уровни бинов в дБ (`getFloatFrequencyData`); амплитуды
+ * считаются из них, а бины ниже порога шума отбрасываются.
+ */
+export const computeCentroidHz = (
+  frequencyDataDb: Float32Array,
+  sampleRate: number,
+  fftSize: number,
+): number => {
+  if (sampleRate <= 0 || fftSize <= 0) return 0;
+  const binWidthHz = sampleRate / fftSize;
+  const thresholdDb = spectrumThresholdDb(frequencyDataDb);
+  let weighted = 0;
+  let total = 0;
+  for (let i = 0; i < frequencyDataDb.length; i += 1) {
+    const db = frequencyDataDb[i] ?? Number.NEGATIVE_INFINITY;
+    if (db <= thresholdDb) continue;
+    const magnitude = dbToAmplitude(db);
+    weighted += i * binWidthHz * magnitude;
+    total += magnitude;
+  }
+  if (total <= 0) return 0;
+  return weighted / total;
+};
+
+/**
+ * Доля энергии спектра выше ~4 кГц (0…1).
+ *
+ * Свист даёт мало верхних частот, вдох и шорох — много. Это и есть признак
+ * «дыхания». Энергия считается как квадрат амплитуды: доля энергии —
+ * величина квадратичная, и в дБ-шкале она не сходится.
+ */
+export const computeHighFreqRatio = (
+  frequencyDataDb: Float32Array,
+  sampleRate: number,
+  fftSize: number,
+): number => {
+  if (sampleRate <= 0 || fftSize <= 0) return 0;
+  const binWidthHz = sampleRate / fftSize;
+  const thresholdDb = spectrumThresholdDb(frequencyDataDb);
+  let high = 0;
+  let total = 0;
+  for (let i = 0; i < frequencyDataDb.length; i += 1) {
+    const db = frequencyDataDb[i] ?? Number.NEGATIVE_INFINITY;
+    if (db <= thresholdDb) continue;
+    const magnitude = dbToAmplitude(db);
+    const energy = magnitude * magnitude;
+    total += energy;
+    if (i * binWidthHz >= HIGH_FREQ_THRESHOLD_HZ) high += energy;
+  }
+  if (total <= 0) return 0;
+  return high / total;
+};
+
+/**
+ * Запустить захват микрофона.
+ *
+ * Возвращает ручку управления; `stop()` убирает всё: дорожки микрофона,
+ * узлы графа, воркер, кадры RAF и аудио-контекст (контекст микрофона —
+ * наш, выходной контекст приложения он не трогает).
+ */
+export const startMicCapture = async (
+  options: MicCaptureOptions,
+): Promise<MicCaptureHandle> => {
+  const fftSize = options.fftSize ?? DEFAULT_FFT_SIZE;
+  const clarityThreshold = options.clarityThreshold ?? DEFAULT_CLARITY_GATE;
+
+  // Контекст забираем ДО первого await: к этому моменту он уже создан и
+  // запущен внутри действия пользователя (см. `micAudioContext`). Создать
+  // его здесь, после `await getUserMedia`, на iOS уже бесполезно — жест к
+  // тому моменту мёртв, и контекст останется suspended навсегда.
+  // `ensureMicAudioContext` берёт запасной, если он есть, и создаёт свой —
+  // иначе «запас» и «тот, кто забрал» разъедутся по разным веткам кода.
+  const ctx = ensureMicAudioContext();
+  if (ctx === null) {
+    throw new Error('браузер не дал создать аудио-контекст — микрофон недоступен');
+  }
+
+  let stream: MediaStream | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let analyser: AnalyserNode | null = null;
+  let worker: Worker | null = null;
+  let rafId: number | null = null;
+  let latestPitch: PitchFrame | null = null;
+  let stopped = false;
+
+  /**
+   * Убрать всё, что держит захват.
+   *
+   * Порядок важен: сначала кадры и воркер (иначе прилетает ответ на уже
+   * убитый воркер), потом узлы графа, потом дорожки микрофона — иначе у
+   * пользователя горит индикатор микрофона при уже мёртвом захвате.
+   */
+  const teardown = (): void => {
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    if (worker !== null) {
+      worker.onmessage = null;
+      worker.terminate();
+      worker = null;
+    }
+    if (source !== null) {
+      try {
+        source.disconnect();
+      } catch {
+        /* уже отключён */
+      }
+      source = null;
+    }
+    if (analyser !== null) {
+      try {
+        analyser.disconnect();
+      } catch {
+        /* уже отключён */
+      }
+      analyser = null;
+    }
+    if (stream !== null) {
+      for (const track of stream.getTracks()) track.stop();
+      stream = null;
+    }
+    latestPitch = null;
+    void ctx.close().catch(() => {
+      /* уже закрыт */
+    });
+  };
+
+  try {
+    if (typeof navigator === 'undefined' || typeof navigator.mediaDevices?.getUserMedia !== 'function') {
+      throw new Error('браузер не даёт доступ к микрофону (нет getUserMedia)');
+    }
+    stream = await navigator.mediaDevices.getUserMedia(MIC_CONSTRAINTS);
+
+    if (!(await ensureAudioContextRunning(ctx))) {
+      throw new Error(
+        'браузер не запустил аудио-контекст (iOS требует запуска из касания) — микрофон не слышно',
+      );
+    }
+
+    source = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = fftSize;
+    // Анализатор намеренно НЕ подключается к ctx.destination: иначе звук из
+    // колонок вернётся в микрофон и приложение услышит сам себя.
+    source.connect(analyser);
+
+    const sampleRate = ctx.sampleRate;
+
+    worker = new Worker(new URL('./pitchWorker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<PitchResponse>): void => {
+      const data = event.data;
+      if (data.type === 'frame') {
+        latestPitch = {
+          hz: data.hz,
+          clarity: data.clarity,
+          rms: data.rms,
+          timestampMs: data.timestampMs,
+        };
+      } else if (data.type === 'error') {
+        options.onError?.(data.message);
+      }
+    };
+    const configure: PitchRequest = {
+      type: 'configure',
+      fftSize,
+      sampleRate,
+      clarityThreshold,
+    };
+    worker.postMessage(configure);
+
+    const timeBuffer = new Float32Array(fftSize);
+    // Спектр берём в дБ (`getFloatFrequencyData`), а не в байтах: байты
+    // `getByteFrequencyData` — это нормализованная позиция в шкале
+    // [minDecibels…maxDecibels], то есть 70 дБ, растянутые в 0…1. В таком
+    // виде −45 дБ и −5 дБ отличаются вдвое, хотя по энергии — в сто раз.
+    const frequencyBuffer = new Float32Array(analyser.frequencyBinCount);
+
+    /** Высота, если воркер ответил недавно; иначе — её нет. */
+    const currentPitch = (): PitchFrame | null => {
+      if (latestPitch === null) return null;
+      const ageMs = ctx.currentTime * 1000 - latestPitch.timestampMs;
+      return ageMs <= PITCH_FRAME_MAX_AGE_MS ? latestPitch : null;
+    };
+
+    const tick = (): void => {
+      if (stopped || analyser === null) return;
+      analyser.getFloatTimeDomainData(timeBuffer);
+      const timestampMs = ctx.currentTime * 1000;
+      const rms = computeRms(timeBuffer);
+      analyser.getFloatFrequencyData(frequencyBuffer);
+
+      const level: LevelFrame = {
+        rms,
+        centroidHz: computeCentroidHz(frequencyBuffer, sampleRate, fftSize),
+        highFreqRatio: computeHighFreqRatio(frequencyBuffer, sampleRate, fftSize),
+        timestampMs,
+      };
+
+      if (worker !== null) {
+        // Копия для передачи: оригинал остаётся на главном потоке (по нему
+        // же посчитан RMS), а копия уходит в воркер без копирования.
+        const transfer = new Float32Array(timeBuffer);
+        try {
+          worker.postMessage(
+            {
+              type: 'sample',
+              buffer: transfer,
+              sampleRate,
+              timestampMs,
+            } satisfies PitchRequest,
+            [transfer.buffer as ArrayBuffer],
+          );
+        } catch {
+          /* буфер куда-то уже ушёл — кадр пропускаем, захват не роняем */
+        }
+      }
+
+      options.onSample({ pitch: currentPitch(), level });
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+  } catch (err) {
+    teardown();
+    throw err;
+  }
+
+  return {
+    stop: (): void => {
+      if (stopped) return;
+      stopped = true;
+      teardown();
+    },
+  };
+};

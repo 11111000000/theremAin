@@ -1,0 +1,393 @@
+/**
+ * Микрофонный адаптер: единственный источник «слуха» приложения.
+ *
+ * Что умеет адаптер
+ * -----------------
+ * Он НЕ знает, что делает музыкой. Он не знает ни про ноты, ни про параметры,
+ * ни про сетку — он только измеряет и отдаёт каналы:
+ *
+ *   `mic.pitch`       — ось: высота звука (свист → MIDI → 0…1)
+ *   `mic.level`       — ось: громкость
+ *   `mic.centroid`    — ось: «яркость» звука (низ ↔ верх спектра)
+ *   `mic.breath`      — ось: доля шума и дыхания
+ *   `mic.vibrato`     — ось: глубина вибрато (0…100 центов → 0…1)
+ *   `mic.vibratoRate` — ось: частота вибрато (0…12 Гц → 0…1)
+ *   `mic.hit`         — триггер: удар (то, чем стучат по ритму)
+ *   `mic.note`        — нота: замеренная высота с длительностью
+ *
+ * Что с этими каналами делать — решают привязки (`~/domain/binding`), а не этот
+ * файл. Сменить «микрофон ведёт высоту» на «камера ведёт высоту» — значит
+ * поменять привязку, а не код.
+ *
+ * Порядок запуска
+ * ---------------
+ * `start()` сначала СИНХРОННО готовит аудио-контекст и только потом спрашивает
+ * разрешение. Это не формальность: iOS (и Chrome для iOS) не даёт запустить
+ * `AudioContext` вне жеста пользователя. Если создать контекст после
+ * `await getUserMedia()`, он навсегда останется `suspended` — приложение будет
+ * слушать тишину и не покажет ни одной ошибки.
+ *
+ * Про молчание
+ * ------------
+ * Если в кадре нет высоты (шум, тишина, потеря трекинга), событие `mic.pitch`
+ * НЕ отправляется: привязка молчит, и параметр плавно возвращается к
+ * нейтрали. «Ноль» был бы ложью — микрофон не слышал высоту, он слышал шум.
+ * Уровень и яркость, наоборот, отправляются всегда: тишина — это честный ноль.
+ *
+ * Про двойную доставку
+ * --------------------
+ * Событие уходит ОДИН раз — через `ctx.emit`. Второго канала (подписок на
+ * события адаптера) нет намеренно: когда событие отдавалось и в шину, и
+ * подписчикам, один и тот же удар доезжал до приложения дважды, и привязка
+ * применяла его дважды.
+ */
+
+import { DEFAULT_ONSET_TUNE, feedOnsetFrame, initialOnsetDetectorState } from '~/domain/audio/onsetDetector';
+import type { OnsetDetectorState, OnsetDetectorTune } from '~/domain/audio/onsetDetector';
+import {
+  BREATH_WINDOW_FRAMES,
+  estimateBreath,
+  estimateVibrato,
+  normalizeCentroid,
+  normalizeLevel,
+} from '~/domain/audio/features';
+import type { VibratoSample } from '~/domain/audio/features';
+import { DEFAULT_PITCH_TUNE, closePitchNote, feedPitchFrame, initialPitchTrackerState } from '~/domain/audio/pitchTracker';
+import type { PitchTrackerState, PitchTrackerTune } from '~/domain/audio/pitchTracker';
+import type { LevelFrame, TrackedNote } from '~/domain/audio/types';
+import type {
+  AdapterContext,
+  AxisEvent,
+  Capability,
+  InputAdapter,
+  InputEvent,
+  NoteEvent,
+  TriggerEvent,
+} from '~/domain/bus/types';
+import { discardPrimedMicAudioContext, primeMicAudioContext } from '~/infrastructure/audio/micAudioContext';
+import { startMicCapture } from '~/infrastructure/audio/capture';
+import type { MicCaptureHandle } from '~/infrastructure/audio/capture';
+
+/** Настройки адаптера. */
+export type MicAdapterOptions = {
+  /** Идентификатор источника на шине. */
+  readonly sourceId?: string;
+  /** Настройки трекера высоты. */
+  readonly pitchTune?: PitchTrackerTune;
+  /** Настройки детектора ударов. */
+  readonly onsetTune?: OnsetDetectorTune;
+};
+
+/**
+ * Глубина вибрато, центы, соответствующая единице шкалы.
+ *
+ * 100 центов — примерно полу тон: глубже вибрато не воспринимается как
+ * вибрато, а мельче — не слышно.
+ */
+const VIBRATO_DEPTH_CENTS_FULL_SCALE = 100;
+
+/**
+ * Частота вибрато, Гц, соответствующая единице шкалы.
+ *
+ * 12 Гц — верхняя граница банка параметров (`voice.vibratoRate`, docs/INPUT-BUS.md
+ * §4): шкала оси и шкала параметра должны совпадать, иначе привязка
+ * «прикрутит» частоту к потолку.
+ */
+const VIBRATO_RATE_HZ_FULL_SCALE = 12;
+
+/**
+ * Окно истории вибрато, мс.
+ *
+ * Вибрато — 3…8 Гц, то есть период 125…330 мс; окно в секунду даёт 3…8
+ * полных колебаний: хватает и для глубины, и для частоты.
+ */
+const VIBRATO_WINDOW_MS = 1000;
+
+/**
+ * Потолок истории вибрато, кадры.
+ *
+ * Страховка от редкого опроса: при 10 кадрах в секунду окно в секунду — это
+ * 10 замеров, а при 120 — 120; верхняя граница не даёт истории расти
+ * бесконечно.
+ */
+const VIBRATO_MAX_FRAMES = 128;
+
+/**
+ * Перевод MIDI в шкалу 0…1.
+ *
+ * Границы берутся из настроек трекера (минимальная и максимальная частота),
+ * а не из фиксированных MIDI-чисел: тогда «микрофон не слышит выше 2500 Гц»
+ * и «высота не выходит за пределы шкалы» — одно и то же решение, а не два.
+ */
+export const pitchToUnit = (midi: number, tune: PitchTrackerTune): number => {
+  const lowest = 69 + 12 * Math.log2(tune.minHz / 440);
+  const highest = 69 + 12 * Math.log2(tune.maxHz / 440);
+  if (!Number.isFinite(highest) || highest <= lowest) return 0;
+  const unit = (midi - lowest) / (highest - lowest);
+  return Math.min(Math.max(unit, 0), 1);
+};
+
+const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
+
+/**
+ * Создать микрофонный адаптер.
+ *
+ * Адаптер ничего не запускает при создании: камера и микрофон по умолчанию
+ * выключены, разрешение спрашивается только по действию пользователя.
+ */
+export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
+  const sourceId = options?.sourceId ?? 'mic';
+  const pitchTune = options?.pitchTune ?? DEFAULT_PITCH_TUNE;
+  const onsetTune = options?.onsetTune ?? DEFAULT_ONSET_TUNE;
+
+  const capabilities: readonly Capability[] = [
+    { channel: 'mic.pitch', label: 'Высота звука', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'mic.level', label: 'Громкость', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'mic.centroid', label: 'Яркость звука', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'mic.breath', label: 'Дыхание и шум', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'mic.vibrato', label: 'Глубина вибрато', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'mic.vibratoRate', label: 'Частота вибрато', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'mic.hit', label: 'Удар', kind: 'trigger' },
+    // Нота — не ось: у неё есть начало и конец, а не только значение. В шине
+    // это отдельный вид события (`kind: 'note'`), но в описании канала для
+    // редактора привязок ближайший род — дискретный.
+    { channel: 'mic.note', label: 'Нота', kind: 'trigger' },
+  ];
+
+  let context: AdapterContext | null = null;
+  let capture: MicCaptureHandle | null = null;
+  let pitchState: PitchTrackerState = initialPitchTrackerState();
+  let onsetState: OnsetDetectorState = initialOnsetDetectorState();
+  let levelHistory: LevelFrame[] = [];
+  let vibratoHistory: VibratoSample[] = [];
+  /** Адаптер остановлен: поздние кадры не должны попадать на шину. */
+  let stopped = false;
+
+  /**
+   * Отправить событие.
+   *
+   * Единственный канал наружу — `ctx.emit`. Подписок на события адаптера нет:
+   * два канала означали бы двойное применение события.
+   */
+  const emit = (event: InputEvent): void => {
+    context?.emit(event);
+  };
+
+  const emitAxis = (
+    channel: string,
+    value: number,
+    tsMs: number,
+    confidence: number,
+  ): void => {
+    const event: AxisEvent = {
+      kind: 'axis',
+      source: sourceId,
+      channel,
+      value,
+      tsMs,
+      confidence,
+    };
+    emit(event);
+  };
+
+  const emitTrigger = (channel: string, strength: number, tsMs: number, label: string): void => {
+    const event: TriggerEvent = {
+      kind: 'trigger',
+      source: sourceId,
+      channel,
+      tsMs,
+      strength,
+      label,
+    };
+    emit(event);
+  };
+
+  /**
+   * Отдать замеренную ноту.
+   *
+   * `tsMs` — момент ОКОНЧАНИЯ ноты: событие описывает прозвучавшее целиком,
+   * и привязка к сетке должна знать, когда звук закончился, а не когда он
+   * начался.
+   */
+  const emitNote = (note: TrackedNote): void => {
+    const event: NoteEvent = {
+      kind: 'note',
+      source: sourceId,
+      channel: 'mic.note',
+      tsMs: note.startMs + note.durationMs,
+      midi: note.midi,
+      cents: note.cents,
+      startMs: note.startMs,
+      durationMs: note.durationMs,
+      vibratoCents: note.vibratoCents,
+    };
+    emit(event);
+  };
+
+  /**
+   * Обработать очередной кадр захвата.
+   *
+   * Один кадр — три разных измерения: высота (из воркера), уровень (считается
+   * на главном потоке) и удар (событие, а не значение).
+   */
+  const handleSample = (pitch: { readonly hz: number | null; readonly clarity: number; readonly rms: number; readonly timestampMs: number } | null, level: LevelFrame): void => {
+    // Кадр, пришедший после остановки, на шину не идёт: источник выключен,
+    // и его измерения больше не принадлежат приложению.
+    if (stopped) return;
+
+    levelHistory = [...levelHistory, level].slice(-BREATH_WINDOW_FRAMES);
+
+    // Уровень и яркость — измерения, они есть всегда, даже в тишине.
+    emitAxis(
+      'mic.level',
+      normalizeLevel(level.rms),
+      level.timestampMs,
+      1,
+    );
+    emitAxis(
+      'mic.centroid',
+      normalizeCentroid(level.centroidHz, onsetTune.centroidLowHz, onsetTune.centroidHighHz),
+      level.timestampMs,
+      1,
+    );
+    emitAxis(
+      'mic.breath',
+      estimateBreath(levelHistory),
+      level.timestampMs,
+      1,
+    );
+
+    // Удар: детектор смотрит на уровень, а не на высоту.
+    const onsetUpdate = feedOnsetFrame(level, onsetState, onsetTune);
+    onsetState = onsetUpdate.state;
+    if (onsetUpdate.onset !== null) {
+      emitTrigger(
+        'mic.hit',
+        onsetUpdate.onset.strength,
+        onsetUpdate.onset.atMs,
+        onsetUpdate.onset.kind,
+      );
+    }
+
+    // Высота: только когда трекер её выдал. Молчание — это «нет высоты»,
+    // а не «нулевая высота».
+    if (pitch !== null) {
+      const pitchUpdate = feedPitchFrame(pitch, pitchState, pitchTune);
+      pitchState = pitchUpdate.state;
+
+      // Готовая нота: трекер её закрыл — отдаём на шину. Закрытие ноты означает
+      // скачок высоты (октава) или обрыв сигнала, и история вибрато с этого
+      // момента чужая: считать скачок модуляцией нельзя.
+      if (pitchUpdate.note !== null) {
+        emitNote(pitchUpdate.note);
+        vibratoHistory = [];
+      }
+
+      if (pitchUpdate.smoothedMidi !== null) {
+        emitAxis(
+          'mic.pitch',
+          pitchToUnit(pitchUpdate.smoothedMidi, pitchTune),
+          pitch.timestampMs,
+          pitch.clarity,
+        );
+      }
+
+      // Вибрато меряется по сырой высоте: медиана и фильтр 1 € гасят ровно ту
+      // модуляцию, которую мы и хотим измерить (на 5 Гц фильтр 1 € срезает
+      // глубину вчетверо, медиана по 5 — наполовину при 30 Гц). Выбросы
+      // детектора при этом отсекаются (см. pitchTracker).
+      if (pitchUpdate.vibratoMidi !== null) {
+        vibratoHistory = [
+          ...vibratoHistory,
+          { midi: pitchUpdate.vibratoMidi, atMs: pitch.timestampMs },
+        ]
+          .filter((sample) => sample.atMs >= pitch.timestampMs - VIBRATO_WINDOW_MS)
+          .slice(-VIBRATO_MAX_FRAMES);
+        const vibrato = estimateVibrato(vibratoHistory);
+        emitAxis(
+          'mic.vibrato',
+          clamp01(vibrato.depthCents / VIBRATO_DEPTH_CENTS_FULL_SCALE),
+          pitch.timestampMs,
+          pitch.clarity,
+        );
+        emitAxis(
+          'mic.vibratoRate',
+          clamp01(vibrato.rateHz / VIBRATO_RATE_HZ_FULL_SCALE),
+          pitch.timestampMs,
+          pitch.clarity,
+        );
+      }
+    }
+  };
+
+  const stopCapture = (): void => {
+    capture?.stop();
+    capture = null;
+    pitchState = initialPitchTrackerState();
+    onsetState = initialOnsetDetectorState();
+    levelHistory = [];
+    vibratoHistory = [];
+  };
+
+  return {
+    id: sourceId,
+    title: 'Микрофон',
+    capabilities,
+
+    start: async (ctx: AdapterContext): Promise<void> => {
+      stopped = false;
+      context = ctx;
+
+      // Синхронно, до первого await: контекст должен быть создан и запущен
+      // внутри жеста пользователя, иначе на iOS он останется suspended.
+      primeMicAudioContext();
+
+      const granted = await ctx.requestPermission();
+      if (!granted) {
+        // Контекст создали, а звук так и не забрали: закрываем, чтобы не
+        // держать живой аудио-граф после отказа.
+        discardPrimedMicAudioContext();
+        ctx.log('Микрофон: доступ не выдан — источник выключен');
+        return;
+      }
+      if (stopped) {
+        // Пока ждали разрешения, адаптер остановили: контекст никто не
+        // заберёт — закрываем.
+        discardPrimedMicAudioContext();
+        return;
+      }
+
+      try {
+        capture = await startMicCapture({
+          // Порог clarity — тот же, что и в трекере: иначе воркер отбросит
+          // кадр, который трекер потом принял бы (или наоборот).
+          clarityThreshold: pitchTune.clarityGate,
+          onSample: (sample) => {
+            handleSample(sample.pitch, sample.level);
+          },
+          onError: (message) => {
+            ctx.log(`Микрофон: ${message}`);
+          },
+        });
+      } catch (err) {
+        capture = null;
+        ctx.log(`Микрофон: не удалось запустить захват — ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+
+    stop: (): void => {
+      if (stopped) return;
+      // Ноту закрываем явно: пока звучал, она могла не успеть «дозреть» до
+      // конца — иначе последняя нота потерялась бы молча.
+      pitchState = closePitchNote(pitchState, context?.nowMs() ?? 0);
+      // Отдаём ноту ДО сброса состояния трекера: `stopCapture` обнуляет
+      // трекер, и нота пропала бы вместе с ним.
+      for (const note of pitchState.ready) {
+        emitNote(note);
+      }
+      stopped = true;
+      context = null;
+      stopCapture();
+    },
+  };
+};

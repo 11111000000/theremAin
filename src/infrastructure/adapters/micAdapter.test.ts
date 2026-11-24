@@ -1,0 +1,264 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
+import type { PitchFrame, LevelFrame } from '~/domain/audio/types';
+import type { AdapterContext, InputEvent } from '~/domain/bus/types';
+import { createMicAdapter, pitchToUnit } from '~/infrastructure/adapters/micAdapter';
+import type { MicSample } from '~/infrastructure/audio/capture';
+
+/**
+ * Мок захвата: тест сам решает, когда приходит кадр.
+ *
+ * Захват — единственное место, где живёт браузер, поэтому в тесте адаптера
+ * его подменяем: иначе пришлось бы писать микрофон.
+ */
+const captureMock = vi.hoisted(() => ({
+  onSample: null as ((sample: MicSample) => void) | null,
+  stop: vi.fn(),
+  discard: vi.fn(),
+}));
+
+vi.mock('~/infrastructure/audio/capture', () => ({
+  startMicCapture: vi.fn(async (options: { onSample: (sample: MicSample) => void }) => {
+    captureMock.onSample = options.onSample;
+    return { stop: captureMock.stop };
+  }),
+}));
+
+vi.mock('~/infrastructure/audio/micAudioContext', () => ({
+  primeMicAudioContext: vi.fn(),
+  discardPrimedMicAudioContext: captureMock.discard,
+}));
+
+/** Кадр уровня: тихий фон, ударов не даёт. */
+const levelFrame = (timestampMs: number): LevelFrame => ({
+  rms: 0.01,
+  centroidHz: 300,
+  highFreqRatio: 0.01,
+  timestampMs,
+});
+
+/** Кадр высоты: уверенный, в пределах диапазона свиста. */
+const pitchFrame = (hz: number, timestampMs: number): PitchFrame => ({
+  hz,
+  clarity: 0.95,
+  rms: 0.1,
+  timestampMs,
+});
+
+/** Контекст адаптера: события собираются в массив — единственный путь наружу. */
+const createContext = (
+  events: InputEvent[],
+  options: { readonly granted?: boolean; readonly nowMs?: () => number } = {},
+): AdapterContext => ({
+  nowMs: options.nowMs ?? ((): number => 0),
+  emit: (event): void => {
+    events.push(event);
+  },
+  requestPermission: async (): Promise<boolean> => options.granted ?? true,
+  log: (): void => {},
+});
+
+/** События одного канала. */
+const eventsOf = (events: readonly InputEvent[], channel: string): InputEvent[] =>
+  events.filter((event) => event.channel === channel);
+
+describe('micAdapter — объявление каналов', () => {
+  it('объявляет оси, триггер и ноту', () => {
+    const adapter = createMicAdapter();
+    const channels = adapter.capabilities.map((c) => c.channel);
+
+    expect(channels).toContain('mic.pitch');
+    expect(channels).toContain('mic.level');
+    expect(channels).toContain('mic.centroid');
+    expect(channels).toContain('mic.breath');
+    expect(channels).toContain('mic.vibrato');
+    expect(channels).toContain('mic.vibratoRate');
+    expect(channels).toContain('mic.hit');
+    expect(channels).toContain('mic.note');
+
+    const hit = adapter.capabilities.find((c) => c.channel === 'mic.hit');
+    expect(hit?.kind).toBe('trigger');
+    const pitch = adapter.capabilities.find((c) => c.channel === 'mic.pitch');
+    expect(pitch?.kind).toBe('axis');
+  });
+
+  it('идентификатор источника по умолчанию — mic', () => {
+    expect(createMicAdapter().id).toBe('mic');
+    expect(createMicAdapter({ sourceId: 'mic2' }).id).toBe('mic2');
+  });
+});
+
+describe('micAdapter — шкала высоты', () => {
+  it('нижняя граница диапазона даёт ноль, верхняя — единицу', () => {
+    const lowest = 69 + 12 * Math.log2(DEFAULT_PITCH_TUNE.minHz / 440);
+    const highest = 69 + 12 * Math.log2(DEFAULT_PITCH_TUNE.maxHz / 440);
+
+    expect(pitchToUnit(lowest, DEFAULT_PITCH_TUNE)).toBeCloseTo(0, 6);
+    expect(pitchToUnit(highest, DEFAULT_PITCH_TUNE)).toBeCloseTo(1, 6);
+  });
+
+  it('середина диапазона даёт половину шкалы', () => {
+    const lowest = 69 + 12 * Math.log2(DEFAULT_PITCH_TUNE.minHz / 440);
+    const highest = 69 + 12 * Math.log2(DEFAULT_PITCH_TUNE.maxHz / 440);
+    const middle = (lowest + highest) / 2;
+
+    expect(pitchToUnit(middle, DEFAULT_PITCH_TUNE)).toBeCloseTo(0.5, 6);
+  });
+
+  it('значения вне диапазона обрезаются', () => {
+    expect(pitchToUnit(0, DEFAULT_PITCH_TUNE)).toBe(0);
+    expect(pitchToUnit(127, DEFAULT_PITCH_TUNE)).toBe(1);
+  });
+
+  it('вырожденный диапазон не даёт NaN', () => {
+    const broken = { ...DEFAULT_PITCH_TUNE, minHz: 1000, maxHz: 1000 };
+    expect(pitchToUnit(60, broken)).toBe(0);
+  });
+});
+
+describe('micAdapter — ноты доходят до шины', () => {
+  beforeEach(() => {
+    captureMock.onSample = null;
+    captureMock.stop.mockClear();
+    captureMock.discard.mockClear();
+  });
+
+  it('готовая нота приходит событием kind: note на канале mic.note', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
+    captureMock.onSample?.({ pitch: pitchFrame(880, 200), level: levelFrame(200) });
+
+    const notes = eventsOf(events, 'mic.note');
+    expect(notes).toHaveLength(1);
+    const note = notes[0];
+    if (note === undefined || note.kind !== 'note') throw new Error('ожидалась нота');
+    expect(note.kind).toBe('note');
+    expect(note.source).toBe('mic');
+    expect(note.midi).toBe(69);
+    expect(note.startMs).toBe(0);
+    expect(note.durationMs).toBe(200);
+    // Момент окончания — конец ноты, а не её начало.
+    expect(note.tsMs).toBe(200);
+  });
+
+  it('stop() отдаёт последнюю ноту, а не молчит', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events, { nowMs: (): number => 500 }));
+
+    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
+    expect(eventsOf(events, 'mic.note')).toHaveLength(0);
+
+    adapter.stop();
+
+    const notes = eventsOf(events, 'mic.note');
+    expect(notes).toHaveLength(1);
+    const note = notes[0];
+    if (note === undefined || note.kind !== 'note') throw new Error('ожидалась нота');
+    expect(note.midi).toBe(69);
+    expect(note.startMs).toBe(0);
+    expect(note.durationMs).toBe(500);
+  });
+
+  it('после stop() поздний кадр не доходит до шины', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
+    const before = events.length;
+
+    adapter.stop();
+    // Кадр, пришедший после остановки, — уже не наш.
+    captureMock.onSample?.({ pitch: pitchFrame(880, 300), level: levelFrame(300) });
+
+    expect(events.length).toBe(before);
+  });
+});
+
+describe('micAdapter — разрешение и остановка', () => {
+  beforeEach(() => {
+    captureMock.onSample = null;
+    captureMock.stop.mockClear();
+    captureMock.discard.mockClear();
+  });
+
+  it('отказ в разрешении не оставляет живой AudioContext', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events, { granted: false }));
+
+    expect(captureMock.discard).toHaveBeenCalled();
+    expect(events).toHaveLength(0);
+  });
+
+  it('событие уходит на шину ровно один раз', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
+    captureMock.onSample?.({ pitch: pitchFrame(440, 100), level: levelFrame(100) });
+
+    // Два кадра — два события уровня, а не четыре: второй путь доставки
+    // (подписка на события адаптера) убран намеренно.
+    expect(eventsOf(events, 'mic.level')).toHaveLength(2);
+  });
+});
+
+describe('micAdapter — вибрато', () => {
+  beforeEach(() => {
+    captureMock.onSample = null;
+    captureMock.stop.mockClear();
+    captureMock.discard.mockClear();
+  });
+
+  it('mic.vibrato и mic.vibratoRate отдаются при колебаниях высоты', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    // Синус 5 Гц амплитудой 0.3 MIDI (≈30 центов) на протяжении секунды.
+    for (let i = 0; i <= 50; i += 1) {
+      const atMs = i * 20;
+      const midi = 69 + 0.3 * Math.sin((2 * Math.PI * 5 * atMs) / 1000);
+      const hz = 440 * 2 ** ((midi - 69) / 12);
+      captureMock.onSample?.({ pitch: pitchFrame(hz, atMs), level: levelFrame(atMs) });
+    }
+
+    const depth = eventsOf(events, 'mic.vibrato');
+    const rate = eventsOf(events, 'mic.vibratoRate');
+    expect(depth.length).toBeGreaterThan(0);
+    expect(rate.length).toBeGreaterThan(0);
+
+    const lastDepth = depth[depth.length - 1];
+    const lastRate = rate[rate.length - 1];
+    if (lastDepth === undefined || lastDepth.kind !== 'axis') throw new Error('ожидалась ось глубины');
+    if (lastRate === undefined || lastRate.kind !== 'axis') throw new Error('ожидалась ось частоты');
+
+    expect(lastDepth.value).toBeGreaterThan(0);
+    // Частота 3…8 Гц в шкале 0…12 Гц.
+    expect(lastRate.value).toBeGreaterThan(3 / 12);
+    expect(lastRate.value).toBeLessThan(8 / 12);
+  });
+
+  it('ровный тон даёт нулевую глубину вибрато', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    for (let i = 0; i <= 50; i += 1) {
+      const atMs = i * 20;
+      captureMock.onSample?.({ pitch: pitchFrame(440, atMs), level: levelFrame(atMs) });
+    }
+
+    const depth = eventsOf(events, 'mic.vibrato');
+    const last = depth[depth.length - 1];
+    if (last === undefined || last.kind !== 'axis') throw new Error('ожидалась ось глубины');
+    expect(last.value).toBe(0);
+  });
+});
