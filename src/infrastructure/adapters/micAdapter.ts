@@ -7,6 +7,8 @@
  * ни про сетку — он только измеряет и отдаёт каналы:
  *
  *   `mic.pitch`       — ось: высота звука (свист → MIDI → 0…1)
+ *   `mic.pitchFast`   — ось: та же высота, но без медианы — для отклика
+ *                       голоса (FR-01: задержка меньше 60 мс)
  *   `mic.level`       — ось: громкость
  *   `mic.centroid`    — ось: «яркость» звука (низ ↔ верх спектра)
  *   `mic.breath`      — ось: доля шума и дыхания
@@ -165,6 +167,15 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
 
   const capabilities: readonly Capability[] = [
     { channel: 'mic.pitch', label: 'Высота звука', kind: 'axis', range: { min: 0, max: 1 } },
+    // Быстрая высота — отдельный канал, а не замена `mic.pitch`: индикатор
+    // ноты хочет ровную высоту, а голос — отклик (FR-01). Смешивать их в
+    // одной оси нельзя: у них разные требования к задержке.
+    {
+      channel: 'mic.pitchFast',
+      label: 'Высота звука (быстро)',
+      kind: 'axis',
+      range: { min: 0, max: 1 },
+    },
     { channel: 'mic.level', label: 'Громкость', kind: 'axis', range: { min: 0, max: 1 } },
     { channel: 'mic.centroid', label: 'Яркость звука', kind: 'axis', range: { min: 0, max: 1 } },
     { channel: 'mic.breath', label: 'Дыхание и шум', kind: 'axis', range: { min: 0, max: 1 } },
@@ -310,6 +321,18 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
         emitAxis(
           'mic.pitch',
           pitchToUnit(pitchUpdate.smoothedMidi, pitchTune),
+          pitch.timestampMs,
+          pitch.clarity,
+        );
+      }
+
+      // Быстрая высота: та же шкала, но без медианы по истории, поэтому она
+      // догоняет свист за десятки миллисекунд (FR-01). Голос привязывают к
+      // ней, индикатор ноты — к сглаженной.
+      if (pitchUpdate.fastMidi !== null) {
+        emitAxis(
+          'mic.pitchFast',
+          pitchToUnit(pitchUpdate.fastMidi, pitchTune),
           pitch.timestampMs,
           pitch.clarity,
         );

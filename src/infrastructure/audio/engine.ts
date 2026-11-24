@@ -1,0 +1,186 @@
+/**
+ * Звуковой движок: контекст, голос, шина и порт звука.
+ *
+ * Что это такое
+ * --------------
+ * Приложение не знает, как устроен звук: где фильтр, где генератор, где
+ * реверб. Оно знает одно — «у звука есть набор живых параметров, и их можно
+ * менять». Эта граница описана типом `SoundPort`
+ * (`src/domain/params/types.ts`), и движок — её единственная реализация.
+ *
+ * Поэтому здесь нет ни знаний о приложении, ни о привязках: движок умеет
+ * ровно две вещи — принять «параметр id = значение» и отдать время звуковых
+ * часов. Что привязать к высоте, решает привязка, а не движок.
+ *
+ * Раскладка
+ * ----------
+ *   voice.output → voiceMix (параметр `mix.voice`) → bus.input
+ *   bus.output → analyser → destination
+ *
+ * Молчание на старте
+ * ------------------
+ * Голос начинает с нулевой громкости: приложение открывает уровень через
+ * привязку (обычно — от звука микрофона). Иначе движок стартовал бы с
+ * постоянным тоном на частоте по умолчанию, ещё до того, как человек
+ * что-то сделал.
+ */
+
+import { createDefaultParamBank } from '~/domain/params/bank';
+import type { ParamId, SoundPort } from '~/domain/params/types';
+import { createMasterBus } from '~/infrastructure/audio/masterBus';
+import { rampTarget } from '~/infrastructure/audio/ramp';
+import { createSynthVoice } from '~/infrastructure/audio/synthVoice';
+
+/** Настройки движка. */
+export type AudioEngineOptions = {
+  /**
+   * Подсказка задержки контекста.
+   *
+   * `interactive` — минимум задержки: для живого инструмента это важнее
+   * экономии батареи.
+   */
+  readonly latencyHint?: AudioContextLatencyCategory;
+};
+
+/** Звуковой движок. */
+export type AudioEngine = {
+  /** Порт звука: единственное, что приложение знает о звуке. */
+  readonly port: SoundPort;
+  /** Текущее время звуковых часов, мс. */
+  readonly nowMs: () => number;
+  /** Запустить контекст; false — если он не поднялся. */
+  readonly resume: () => Promise<boolean>;
+  /** Остановить голос и шину и закрыть контекст. */
+  readonly close: () => void;
+  /** Анализатор самопрослушивания. */
+  readonly analyser: AnalyserNode;
+};
+
+/**
+ * Конструктор AudioContext с учётом устаревшего префикса WebKit.
+ *
+ * Отдельная копия от микрофонного контекста: у них разный жизненный цикл
+ * (микрофон живёт минуты, воспроизведение — всю сессию), и делить один
+ * модуль на два разных дела значит получить модуль, который делает и то и
+ * другое.
+ */
+const audioContextCtor = (): typeof AudioContext | null => {
+  if (typeof AudioContext !== 'undefined') return AudioContext;
+  const legacy = (globalThis as unknown as {
+    readonly webkitAudioContext?: typeof AudioContext;
+  }).webkitAudioContext;
+  return legacy ?? null;
+};
+
+/**
+ * Создать звуковой движок.
+ *
+ * Возвращает `null`, если звука в этой среде нет: без конструктора
+ * `AudioContext` (старый браузер, среда без Web Audio) приложение должно
+ * продолжить работать без звука, а не упасть.
+ */
+export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | null => {
+  const Ctor = audioContextCtor();
+  if (Ctor === null) return null;
+
+  let ctx: AudioContext;
+  try {
+    ctx = new Ctor({ latencyHint: options?.latencyHint ?? 'interactive' });
+  } catch {
+    return null;
+  }
+
+  const bank = createDefaultParamBank();
+  const bus = createMasterBus(ctx, ctx.destination);
+
+  // Уровень голоса — отдельно от шины: «сколько голоса в миксе» и «сколько
+  // всего звука» — разные вещи, и их крутят разные привязки.
+  const voiceMix = ctx.createGain();
+  voiceMix.gain.value = bank.get('mix.voice')?.default ?? 1;
+  const voice = createSynthVoice(ctx, voiceMix);
+  voiceMix.connect(bus.input);
+
+  /** Время рампы параметра: из банка, чтобы звук шёл так, как описано. */
+  const rampMsOf = (id: ParamId): number => bank.get(id)?.rampMs ?? 0;
+
+  const applyParam = (id: ParamId, value: number): void => {
+    // Неизвестный параметр и «не число» — не ошибка движка: приложение
+    // может прислать что угодно, а звук от этого не должен падать.
+    if (!Number.isFinite(value)) return;
+    switch (id) {
+      case 'voice.pitch':
+        voice.setPitch(value, rampMsOf(id));
+        return;
+      case 'voice.timbre':
+        voice.setTimbre(value, rampMsOf(id));
+        return;
+      case 'voice.level':
+        voice.setLevel(value, rampMsOf(id));
+        return;
+      case 'voice.vibratoDepth':
+        voice.setVibratoDepth(value, rampMsOf(id));
+        return;
+      case 'voice.vibratoRate':
+        voice.setVibratoRate(value, rampMsOf(id));
+        return;
+      case 'voice.noise':
+        voice.setNoise(value, rampMsOf(id));
+        return;
+      case 'tone.cutoff':
+        voice.setCutoff(value, rampMsOf(id));
+        return;
+      case 'tone.resonance':
+        voice.setResonance(value, rampMsOf(id));
+        return;
+      case 'space.pan':
+        bus.setPan(value);
+        return;
+      case 'space.reverb':
+        bus.setReverb(value);
+        return;
+      case 'space.width':
+        bus.setWidth(value);
+        return;
+      case 'space.delayTime':
+        bus.setDelayTime(value);
+        return;
+      case 'space.delayFeedback':
+        bus.setDelayFeedback(value);
+        return;
+      case 'mix.voice':
+        rampTarget(voiceMix.gain, value, rampMsOf(id), ctx.currentTime);
+        return;
+      default:
+        // Параметра, который движок не умеет, не существует: приложение
+        // присылает весь банк, а крутить «насыщение» пока некому.
+        return;
+    }
+  };
+
+  const nowMs = (): number => ctx.currentTime * 1000;
+
+  const resume = async (): Promise<boolean> => {
+    try {
+      await ctx.resume();
+    } catch {
+      return false;
+    }
+    return ctx.state === 'running';
+  };
+
+  const close = (): void => {
+    voice.stop();
+    bus.stop();
+    void ctx.close().catch(() => {
+      /* уже закрыт */
+    });
+  };
+
+  return {
+    port: { nowMs, applyParam },
+    nowMs,
+    resume,
+    close,
+    analyser: bus.analyser,
+  };
+};
