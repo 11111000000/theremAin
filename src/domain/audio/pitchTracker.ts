@@ -15,6 +15,7 @@
  */
 
 import type { PitchFrame, TrackedNote } from '~/domain/audio/types';
+import { DEFAULT_CLARITY_GATE } from '~/domain/audio/tune';
 import { medianWindow as medianOfWindow } from '~/domain/util/median';
 import { filterOneEuro, initialOneEuroState } from '~/domain/util/oneEuro';
 import type { OneEuroState } from '~/domain/util/oneEuro';
@@ -43,7 +44,7 @@ export type PitchTrackerTune = {
  */
 export const DEFAULT_PITCH_TUNE: PitchTrackerTune = {
   silenceGate: 0.012,
-  clarityGate: 0.85,
+  clarityGate: DEFAULT_CLARITY_GATE,
   minHz: 150,
   maxHz: 2500,
   minNoteMs: 80,

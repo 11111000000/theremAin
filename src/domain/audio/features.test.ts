@@ -6,6 +6,7 @@ import {
   normalizeCentroid,
   normalizeLevel,
 } from '~/domain/audio/features';
+import type { VibratoSample } from '~/domain/audio/features';
 import type { LevelFrame } from '~/domain/audio/types';
 
 const level = (rms: number, highFreqRatio: number, atMs = 0): LevelFrame => ({
@@ -15,21 +16,79 @@ const level = (rms: number, highFreqRatio: number, atMs = 0): LevelFrame => ({
   timestampMs: atMs,
 });
 
+/**
+ * Синтетическое вибрато: синус известной частоты в MIDI.
+ *
+ * Тесты не должны зависеть от микрофона: сигнал собирается руками, а
+ * «запись» не воспроизводится из-за разных устройств и комнат.
+ */
+const vibrato = (
+  hz: number,
+  amplitudeMidi: number,
+  frames: number,
+  stepMs: number,
+): VibratoSample[] => {
+  const samples: VibratoSample[] = [];
+  for (let i = 0; i <= frames; i += 1) {
+    const atMs = i * stepMs;
+    const midi = 60 + amplitudeMidi * Math.sin((2 * Math.PI * hz * atMs) / 1000);
+    samples.push({ midi, atMs });
+  }
+  return samples;
+};
+
 describe('estimateVibrato', () => {
-  it('ровный тон даёт ноль', () => {
-    expect(estimateVibrato([60, 60, 60, 60])).toBe(0);
+  it('ровный тон даёт ноль глубины и ноль частоты', () => {
+    const flat: VibratoSample[] = [
+      { midi: 60, atMs: 0 },
+      { midi: 60, atMs: 100 },
+      { midi: 60, atMs: 200 },
+      { midi: 60, atMs: 300 },
+      { midi: 60, atMs: 400 },
+    ];
+
+    const estimate = estimateVibrato(flat);
+    expect(estimate.depthCents).toBe(0);
+    expect(estimate.rateHz).toBe(0);
   });
 
-  it('дрожащий тон даёт ненулевой разброс в центах', () => {
-    const vibrato = estimateVibrato([60, 60.5, 60, 60.5]);
-
-    expect(vibrato).toBeGreaterThan(0);
-    expect(vibrato).toBeCloseTo(25, 6);
+  it('пустая и короткая история дают ноль', () => {
+    expect(estimateVibrato([])).toEqual({ depthCents: 0, rateHz: 0 });
+    expect(estimateVibrato([{ midi: 61.5, atMs: 0 }])).toEqual({ depthCents: 0, rateHz: 0 });
+    // История короче окна в 300 мс: частоту оценивать не по чему.
+    expect(estimateVibrato(vibrato(5, 0.3, 5, 20))).toEqual({ depthCents: 0, rateHz: 0 });
   });
 
-  it('пустая и одноточечная история дают ноль', () => {
-    expect(estimateVibrato([])).toBe(0);
-    expect(estimateVibrato([61.5])).toBe(0);
+  it('синус 5 Гц даёт частоту около 5 Гц', () => {
+    // 51 замер с шагом 20 мс — ровно секунда, в ней 5 полных колебаний:
+    // пять переходов снизу вверх → 5 Гц.
+    const estimate = estimateVibrato(vibrato(5, 0.3, 50, 20));
+
+    expect(estimate.rateHz).toBeGreaterThan(4.5);
+    expect(estimate.rateHz).toBeLessThan(5.5);
+  });
+
+  it('синус 3 Гц даёт частоту около 3 Гц', () => {
+    const estimate = estimateVibrato(vibrato(3, 0.3, 100, 20));
+
+    expect(estimate.rateHz).toBeGreaterThan(2.8);
+    expect(estimate.rateHz).toBeLessThan(3.4);
+  });
+
+  it('глубина синуса считается в центах', () => {
+    // Амплитуда 0.3 MIDI = ±30 центов; разброс (стандартное отклонение)
+    // синуса при 10 замерах на период — 0.3·0.707 ≈ 0.212 MIDI = 21.2 цента.
+    const estimate = estimateVibrato(vibrato(5, 0.3, 50, 20));
+
+    expect(estimate.depthCents).toBeGreaterThan(20.5);
+    expect(estimate.depthCents).toBeLessThan(21.5);
+  });
+
+  it('частота вне правдоподобного диапазона не выдаётся', () => {
+    // 20 Гц — это не вибрато, а шум детектора.
+    const estimate = estimateVibrato(vibrato(20, 0.3, 50, 20));
+
+    expect(estimate.rateHz).toBe(0);
   });
 });
 
