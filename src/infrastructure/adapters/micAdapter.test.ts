@@ -5,8 +5,6 @@ import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
 import type { PitchFrame, LevelFrame } from '~/domain/audio/types';
 import type { AdapterContext, InputEvent } from '~/domain/bus/types';
 import { createMicAdapter, pitchToUnit } from '~/infrastructure/adapters/micAdapter';
-import type { MicSample } from '~/infrastructure/audio/capture';
-
 /**
  * Мок захвата: тест сам решает, когда приходит кадр.
  *
@@ -14,14 +12,19 @@ import type { MicSample } from '~/infrastructure/audio/capture';
  * его подменяем: иначе пришлось бы писать микрофон.
  */
 const captureMock = vi.hoisted(() => ({
-  onSample: null as ((sample: MicSample) => void) | null,
+  onLevel: null as ((level: LevelFrame) => void) | null,
+  onPitch: null as ((pitch: PitchFrame) => void) | null,
   stop: vi.fn(),
   discard: vi.fn(),
 }));
 
 vi.mock('~/infrastructure/audio/capture', () => ({
-  startMicCapture: vi.fn(async (options: { onSample: (sample: MicSample) => void }) => {
-    captureMock.onSample = options.onSample;
+  startMicCapture: vi.fn(async (options: {
+    onLevel: (level: LevelFrame) => void;
+    onPitch: (pitch: PitchFrame) => void;
+  }) => {
+    captureMock.onLevel = options.onLevel;
+    captureMock.onPitch = options.onPitch;
     return { stop: captureMock.stop };
   }),
 }));
@@ -138,7 +141,8 @@ describe('micAdapter — шкала высоты', () => {
 
 describe('micAdapter — ноты доходят до шины', () => {
   beforeEach(() => {
-    captureMock.onSample = null;
+    captureMock.onLevel = null;
+    captureMock.onPitch = null;
     captureMock.stop.mockClear();
     captureMock.discard.mockClear();
   });
@@ -148,8 +152,10 @@ describe('micAdapter — ноты доходят до шины', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events));
 
-    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
-    captureMock.onSample?.({ pitch: pitchFrame(880, 200), level: levelFrame(200) });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onPitch?.(pitchFrame(440, 0));
+    captureMock.onLevel?.(levelFrame(200));
+    captureMock.onPitch?.(pitchFrame(880, 200));
 
     const notes = eventsOf(events, 'mic.note');
     expect(notes).toHaveLength(1);
@@ -169,7 +175,8 @@ describe('micAdapter — ноты доходят до шины', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events, { nowMs: (): number => 500 }));
 
-    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onPitch?.(pitchFrame(440, 0));
     expect(eventsOf(events, 'mic.note')).toHaveLength(0);
 
     adapter.stop();
@@ -188,12 +195,14 @@ describe('micAdapter — ноты доходят до шины', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events));
 
-    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onPitch?.(pitchFrame(440, 0));
     const before = events.length;
 
     adapter.stop();
     // Кадр, пришедший после остановки, — уже не наш.
-    captureMock.onSample?.({ pitch: pitchFrame(880, 300), level: levelFrame(300) });
+    captureMock.onLevel?.(levelFrame(300));
+    captureMock.onPitch?.(pitchFrame(880, 300));
 
     expect(events.length).toBe(before);
   });
@@ -201,7 +210,8 @@ describe('micAdapter — ноты доходят до шины', () => {
 
 describe('micAdapter — потеря высоты', () => {
   beforeEach(() => {
-    captureMock.onSample = null;
+    captureMock.onLevel = null;
+    captureMock.onPitch = null;
     captureMock.stop.mockClear();
     captureMock.discard.mockClear();
   });
@@ -212,7 +222,8 @@ describe('micAdapter — потеря высоты', () => {
     await adapter.start(createContext(events));
 
     // Кадр без частоты: трекер его отверг.
-    captureMock.onSample?.({ pitch: { ...pitchFrame(440, 0), hz: null }, level: levelFrame(0) });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onPitch?.({ ...pitchFrame(440, 0), hz: null });
 
     const pitch = eventsOf(events, 'mic.pitch');
     expect(pitch).toHaveLength(1);
@@ -226,7 +237,8 @@ describe('micAdapter — потеря высоты', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events));
 
-    captureMock.onSample?.({ pitch: null, level: levelFrame(120) });
+    captureMock.onLevel?.(levelFrame(120));
+    captureMock.onPitch?.({ hz: null, clarity: 0, rms: 0, timestampMs: 120 });
 
     const pitch = eventsOf(events, 'mic.pitch');
     expect(pitch).toHaveLength(1);
@@ -241,8 +253,10 @@ describe('micAdapter — потеря высоты', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events));
 
-    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
-    captureMock.onSample?.({ pitch: { ...pitchFrame(440, 100), hz: null }, level: levelFrame(100) });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onPitch?.(pitchFrame(440, 0));
+    captureMock.onLevel?.(levelFrame(100));
+    captureMock.onPitch?.({ ...pitchFrame(440, 100), hz: null });
 
     const pitch = eventsOf(events, 'mic.pitch');
     const last = pitch[pitch.length - 1];
@@ -253,7 +267,8 @@ describe('micAdapter — потеря высоты', () => {
 
 describe('micAdapter — разрешение и остановка', () => {
   beforeEach(() => {
-    captureMock.onSample = null;
+    captureMock.onLevel = null;
+    captureMock.onPitch = null;
     captureMock.stop.mockClear();
     captureMock.discard.mockClear();
   });
@@ -272,8 +287,10 @@ describe('micAdapter — разрешение и остановка', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events));
 
-    captureMock.onSample?.({ pitch: pitchFrame(440, 0), level: levelFrame(0) });
-    captureMock.onSample?.({ pitch: pitchFrame(440, 100), level: levelFrame(100) });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onPitch?.(pitchFrame(440, 0));
+    captureMock.onLevel?.(levelFrame(100));
+    captureMock.onPitch?.(pitchFrame(440, 100));
 
     // Два кадра — два события уровня, а не четыре: второй путь доставки
     // (подписка на события адаптера) убран намеренно.
@@ -283,7 +300,8 @@ describe('micAdapter — разрешение и остановка', () => {
 
 describe('micAdapter — вибрато', () => {
   beforeEach(() => {
-    captureMock.onSample = null;
+    captureMock.onLevel = null;
+    captureMock.onPitch = null;
     captureMock.stop.mockClear();
     captureMock.discard.mockClear();
   });
@@ -298,7 +316,8 @@ describe('micAdapter — вибрато', () => {
       const atMs = i * 20;
       const midi = 69 + 0.3 * Math.sin((2 * Math.PI * 5 * atMs) / 1000);
       const hz = 440 * 2 ** ((midi - 69) / 12);
-      captureMock.onSample?.({ pitch: pitchFrame(hz, atMs), level: levelFrame(atMs) });
+      captureMock.onLevel?.(levelFrame(atMs));
+      captureMock.onPitch?.(pitchFrame(hz, atMs));
     }
 
     const depth = eventsOf(events, 'mic.vibrato');
@@ -328,7 +347,8 @@ describe('micAdapter — вибрато', () => {
 
     for (let i = 0; i <= 50; i += 1) {
       const atMs = i * 20;
-      captureMock.onSample?.({ pitch: pitchFrame(440, atMs), level: levelFrame(atMs) });
+      captureMock.onLevel?.(levelFrame(atMs));
+      captureMock.onPitch?.(pitchFrame(440, atMs));
     }
 
     const depth = eventsOf(events, 'mic.vibrato');
@@ -340,7 +360,8 @@ describe('micAdapter — вибрато', () => {
 
 describe('micAdapter — быстрая высота', () => {
   beforeEach(() => {
-    captureMock.onSample = null;
+    captureMock.onLevel = null;
+    captureMock.onPitch = null;
     captureMock.stop.mockClear();
     captureMock.discard.mockClear();
   });
@@ -363,7 +384,8 @@ describe('micAdapter — быстрая высота', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events));
 
-    captureMock.onSample?.({ pitch: pitchFrame(440, 120), level: levelFrame(120) });
+    captureMock.onLevel?.(levelFrame(120));
+    captureMock.onPitch?.(pitchFrame(440, 120));
 
     const fast = eventsOf(events, 'mic.pitchFast');
     expect(fast).toHaveLength(1);
@@ -382,7 +404,8 @@ describe('micAdapter — быстрая высота', () => {
     const adapter = createMicAdapter();
     await adapter.start(createContext(events));
 
-    captureMock.onSample?.({ pitch: { ...pitchFrame(440, 0), hz: null }, level: levelFrame(0) });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onPitch?.({ ...pitchFrame(440, 0), hz: null });
 
     expect(eventsOf(events, 'mic.pitchFast')).toHaveLength(0);
   });

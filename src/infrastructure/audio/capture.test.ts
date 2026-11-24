@@ -135,7 +135,9 @@ describe('capture — измерения кадра', () => {
   it('без браузера захват не стартует, а падает понятной ошибкой', async () => {
     // В Node нет ни AudioContext, ни getUserMedia — захват обязан честно
     // сказать об этом, а не тихо «слушать» пустоту.
-    await expect(startMicCapture({ onSample: () => {} })).rejects.toThrow();
+    await expect(
+      startMicCapture({ onLevel: () => {}, onPitch: () => {} }),
+    ).rejects.toThrow();
   });
 });
 
