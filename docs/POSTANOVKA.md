@@ -191,7 +191,7 @@ export type PitchFrame = {
   readonly timestampMs: number;
 };
 
-export type OnsetKind = 'kick' | 'snare' | 'hat' | 'click';
+export type OnsetKind = 'kick' | 'snare' | 'hat' | 'click' | 'self';
 
 export type OnsetEvent = {
   readonly atMs: number;         // время в аудио-часах сценария
@@ -221,9 +221,19 @@ export type ControlEvent =
 
 // domain/grid/types.ts
 export type GridSpec = {
-  readonly stepsPerBeat: 4;   // 1/16
-  readonly bars: number;
-  readonly swing: number;     // 0..0.6
+  readonly bpm: number;            // темп
+  readonly beatsPerBar: number;    // 4 — размер 4/4
+  readonly subdivision: number;    // 4 — шестнадцатые (шагов на долю)
+  readonly swing: number;          // 0..0.6
+  readonly offsetMs: number;       // фазовый сдвиг сетки
+};
+
+export type GridStep = {
+  readonly index: number;          // сквозной номер шага (может быть отрицательным)
+  readonly timeMs: number;
+  readonly bar: number;
+  readonly beat: number;
+  readonly step: number;
 };
 
 export type ScheduledHit = {
@@ -238,14 +248,17 @@ export type TimingVerdict = 'early' | 'tight' | 'late' | 'off';
 export type TapScore = {
   readonly verdict: TimingVerdict;
   readonly deltaMs: number;    // >0 — опоздание, <0 — спешка
-  readonly step: number;
 };
 
 export type TimingReport = {
-  readonly hits: number;
-  readonly matched: number;      // сколько легло в сетку
+  readonly hits: number;         // попадания (|Δ| ≤ 70 мс)
+  readonly matched: number;      // сколько легло в сетку (|Δ| ≤ 100 мс)
+  readonly total: number;
+  readonly hitRate: number;      // доля попаданий, 0..1
   readonly meanAbsDeltaMs: number;
   readonly p90AbsDeltaMs: number;
+  readonly bestStreak: number;   // лучшая серия попаданий подряд
+  readonly byVerdict: Record<TimingVerdict, number>;
 };
 
 // domain/bus/types.ts — источники
@@ -262,7 +275,11 @@ export type InputEvent =
   | { readonly kind: 'axis'; readonly source: SourceId; readonly channel: string;
       readonly value: number; readonly tsMs: number; readonly confidence: number }
   | { readonly kind: 'trigger'; readonly source: SourceId; readonly channel: string;
-      readonly tsMs: number; readonly strength: number };
+      readonly tsMs: number; readonly strength: number }
+  | { readonly kind: 'note'; readonly source: SourceId; readonly channel: string;
+      readonly tsMs: number; readonly midi: number; readonly cents: number;
+      readonly startMs: number; readonly durationMs: number;
+      readonly vibratoCents: number };
 
 export interface InputAdapter {
   readonly id: SourceId;
@@ -270,7 +287,9 @@ export interface InputAdapter {
   readonly capabilities: readonly Capability[];
   start(ctx: AdapterContext): void | Promise<void>;
   stop(): void;
-  onEvent(cb: (e: InputEvent) => void): void;
+  // Подписки на события адаптера нет намеренно: событие уходит ОДНИМ
+  // каналом — через ctx.emit. Второй канал означал бы, что одно и то же
+  // событие доезжает до приложения дважды.
 }
 
 // domain/params/types.ts — что крутим у звука
@@ -329,28 +348,46 @@ export type Binding = {
 ### 8.2. Удары (нащёкивание → ритм)
 
 Детект транзиентов переносится из wavecode (`domain/audio/transient.ts`) с его
-проверенными порогами: `rmsFluxDb` 6, `minTransMs` 50, `centroidLowHz` 200,
+проверенными порогами: `rmsFluxDb` 6, `centroidLowHz` 200,
 `centroidHighHz` 2000, `silenceDb` −55. Классификация по спектро-центроиду:
-< 200 Гц → kick, > 2000 Гц → hat, между — snare/click по середине.
+< 200 Гц → kick, > 2000 Гц → hat, между — snare/click по середине. Сила удара
+на классификацию не влияет: тихий низкий удар — это всё равно kick, а click —
+это тембр, а не громкость.
 
 Дополнительно (специфика этого проекта):
 
+- **Флюкс по соседнему кадру**: рост уровня между соседними кадрами, а не
+  против одного отсчёта, взятого N мс назад. Отсчёт «300 мс назад» попадал то
+  на предыдущий удар (флюкс ≈ 0 — удары терялись на быстрых интервалах: 2 из
+  8 при интервале 150 мс), то на крутой спад (флюкс положительный — удары
+  удваивались: 17 срабатываний на 8 ударов). Соседний кадр даёт +28 дБ на
+  атаке и −1.7 дБ на спаде: атака видна, спад — нет.
 - **Рефрактер 120 мс** вместо 50: палец, стукнувший по столу, даёт двойной
   фронт; 120 мс убирают «дребезг», но не съедают быстрые шестнадцатые.
-- **Скользящий порог шума**: базовый `silenceDb` + 3 дБ над измеренным фоном
-  комнаты (калибровка за 2 секунды тишины при старте).
+- **Скользящий порог шума**: `max(silenceDb, фон комнаты + 3 дБ)`. Фон
+  оценивается непрерывно — нижним хвостом распределения уровней (20 % самых
+  тихих замеров) за последнюю секунду, а не один раз при старте: комната
+  меняется (кондиционер, трафик), и устаревшая калибровка врёт. Первые пять
+  кадров (~100 мс) скользящей оценки ещё нет, и порог там абсолютный
+  `silenceDb`. Ручная калибровка по кнопке и шумомер — M7.
 - **Отбраковка «своего» звука**: любой удар, чья энергия совпадает с
   воспроизведённым приложением событием (совпадение по времени ±25 мс и по
-  спектру), помечается как `self` и не попадает в ритм.
+  спектру), помечается как `self` и не попадает в ритм. Механизм живёт в
+  домене (`noteSelfSound`); приложение отметит свои звуки, когда появится
+  звуковой выход (M1) — пока играть нечего, помечать нечего.
 
 ### 8.3. Квантование и темп
 
-- Сетка: `stepsPerBeat` 4 (1/16), swing 0…0.6 (сдвиг нечётных долей).
+- Сетка: темп (BPM), размер такта, `subdivision` 4 (1/16), свинг 0…0.6 (сдвиг
+  нечётных шагов), фазовый сдвиг `offsetMs`.
 - Квантование: ближайшая доля; если |Δ| > 100 мс — удар считается «вне сетки»
   (мимо), но всё равно играется в своём месте (фан-дубль), чтобы не ломать
   ощущение «я постучал — и вот это прозвучало».
-- Темп: адаптивный — медиана межударных интервалов по последним 8 ударам →
-  BPM; сглаживание медианой, чтобы темп не «прыгал» от одиночных промахов.
+- Темп: адаптивный — медиана межударных интервалов по последним 8 интервалам
+  (то есть по девяти последним ударам) → BPM; сглаживание медианой, чтобы темп
+  не «прыгал» от одиночных промахов. Интервалы короче 100 мс отбраковываются
+  как дребезг: детектор ударов не ловит два удара ближе 120 мс (рефрактер,
+  §8.2), поэтому 125 мс (шестнадцатая при 120 BPM) — законный ритм.
 - Swing применяется к нечётным шагам: `stepTime = beat * (step + swing) / stepsPerBeat`.
 
 ### 8.4. Оценка попадания
@@ -358,6 +395,10 @@ export type Binding = {
 - Для каждого удара Δt = `atMs` − `gridTime(step)`.
 - Вердикт: |Δ| ≤ 35 мс → `tight`, ≤ 70 мс → `early`/`late`, > 70 мс → `off`.
 - Отчёт: попаданий %, средняя ошибка, p90 ошибки, «лучшая серия».
+- Два разных счёта рядом: **попадания** (`hits`) — точность, |Δ| ≤ 70 мс;
+  **попадание в сетку** (`matched`) — |Δ| ≤ 100 мс, то есть удар лёг рядом с
+  шагом. Удар на 90 мс «мимо по точности», но «в сетке» — это разные вещи, и
+  сводить их в одно число значило бы врать в одну из сторон.
 - **Ритм-оценка отдельно от оценки нот**: «попал в ноту» и «попал в ритм» —
   разные навыки, сводим их в один экран, но не в одно число.
 
@@ -462,9 +503,9 @@ theremAin/
     │   ├── bus/                types: InputAdapter, InputEvent, Capability
     │   ├── binding/            types, transform, resolve (конфликты приоритетов)
     │   ├── params/             types: ParamSpec, ParamBank
-    │   ├── audio/              types, pitchTracker, onsetDetector, features,
-    │   │                       noteSegmenter
-    │   ├── grid/               types, quantize, swing
+    │   ├── audio/              types, tune, pitchTracker (сегментация нот),
+    │   │                       onsetDetector, features, noiseFloor
+    │   ├── grid/               types, quantize
     │   ├── timing/             types, grade, tempo
     │   └── control/            types, liveParams, neutral
     ├── infrastructure/
@@ -563,8 +604,8 @@ theremAin/
 
 | Этап | Что делает | Выход |
 |---|---|---|
-| **M0** Каркас | репозиторий, tsconfig, линтер, доменные типы (bus/binding/params), тест-раннер, пустой аудио-граф | проверки зелёные, страница открывается |
-| **M1** Термен-голос | микрофон → pitch → синтез голоса, индикатор ноты | FR-01, FR-02 |
+| **M0** Каркас и ядро | репозиторий, tsconfig, линтер (границы слоёв), доменные типы (bus/binding/params), аудио-домен (высота, удары, признаки, уровень шума), сетка и время (квант, темп, оценка попадания), движок привязок, инфраструктура микрофона (захват, воркер высоты, адаптер с каналами) | проверки зелёные, страница открывается |
+| **M1** Термен-голос | синтез голоса от высоты (периодическая волна → фильтры), индикатор ноты, шина в приложении | FR-01, FR-02 |
 | **M2** Ритм | детектор ударов → сетка → луп + оверлей промахов | FR-03…FR-05 |
 | **M3** Шина | `InputBus` + `BindingEngine` + `ParamBank`; адаптеры: касание, клавиатура, датчики устройства; редактор привязок; профили | FR-07, FR-14…FR-18, FR-20, FR-21 |
 | **M4** Камера | MediaPipe: руки, лицо, тело — лениво, по кнопке | FR-08, FR-16 |

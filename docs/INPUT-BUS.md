@@ -80,6 +80,17 @@ export type InputEvent =
       readonly channel: string;
       readonly tsMs: number;
       readonly strength: number;   // 0..1 (сила удара, громкость щипка)
+    }
+  | {
+      readonly kind: 'note';
+      readonly source: SourceId;
+      readonly channel: string;
+      readonly tsMs: number;       // момент окончания ноты
+      readonly midi: number;
+      readonly cents: number;      // отклонение от опорной частоты
+      readonly startMs: number;
+      readonly durationMs: number;
+      readonly vibratoCents: number;// разброс центов за ноту
     };
 
 export interface InputAdapter {
@@ -90,7 +101,10 @@ export interface InputAdapter {
   /** Запросить разрешения и начать отдавать события. */
   start(ctx: AdapterContext): void | Promise<void>;
   stop(): void;
-  onEvent(cb: (e: InputEvent) => void): void;
+  // Подписки на события адаптера нет намеренно: событие уходит ОДНИМ
+  // каналом — через ctx.emit. Когда каналов было два (шина + подписка), одно
+  // и то же событие доезжало до приложения дважды, и привязка применяла его
+  // дважды.
 }
 
 export interface AdapterContext {
@@ -205,6 +219,10 @@ export type Binding = {
 5. **Отсутствующий источник не считается нулём.** Если камера выключена,
    привязка молчит, а параметр удерживает последнее значение и плавно
    возвращается к нейтрали.
+6. **Ноты не маппируются в ось.** Нота приходит отдельным событием
+   (`kind: 'note'`) со своей длительностью; ею пользуется приложение (оценка
+   «попал/мимо», воспроизведение высоты), а не привязка к параметру. Иначе
+   нота превратилась бы в «текущую громкость» и потеряла смысл.
 
 ## 6. Каталог адаптеров
 
@@ -214,7 +232,7 @@ export type Binding = {
 
 | Адаптер | Что отдаёт | API | Доступность | Этап |
 |---|---|---|---|---|
-| **Микрофон** | высота (`mic.pitch`), громкость (`mic.level`), тембр (`mic.centroid`), удары (`mic.hit.*`), вибрато (`mic.vibrato`), шум/дыхание (`mic.breath`) | `getUserMedia` + `AnalyserNode` + `pitchy` (MPM) | везде, нужен HTTPS | M1 |
+| **Микрофон** | высота (`mic.pitch`), громкость (`mic.level`), тембр (`mic.centroid`), удары (`mic.hit`), нота (`mic.note`), вибрато (`mic.vibrato` — глубина, `mic.vibratoRate` — частота), шум/дыхание (`mic.breath`) | `getUserMedia` + `AnalyserNode` + `pitchy` (MPM) | везде, нужен HTTPS | M1 |
 | **Камера** | ладони: высота, ширина, глубина, щипок, раскрытость; лицо: наклон, взгляд; тело: смещение плеч | `getUserMedia` + `@mediapipe/tasks-vision` (HandLandmarker, FaceLandmarker, PoseLandmarker) | везде, где есть камера; wasm и модель — локально, грузится лениво | M4 |
 | **Движение устройства** | наклон (`motion.tilt`), поворот (`motion.yaw`), встряхивание (`motion.shake`), ускорение (`motion.accel`) | `DeviceOrientationEvent` (Chrome 7+, Firefox 6+, Safari 17+, iOS Safari 4.2+) | везде; `requestPermission()` — iOS Safari 14.5+ и Chrome 152+, в Firefox/desktop Safari её нет | M3 |
 | **Касание и мышь** | позиция, скорость, давление, мультитач | `PointerEvent` | везде | M3 |

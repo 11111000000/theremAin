@@ -18,6 +18,12 @@
 
 Границы проверяет линтер (`eslint.config.js`), не договорённость.
 
+**Правило чистоты домена** тоже проверяется линтером: в `src/domain/**`
+запрещены `Date.now()`, `performance.now()`, `Math.random()`, браузерные
+глобалы (`window`, `document`, `navigator`, `AudioContext`, …) и `console`.
+Время в домен приходит аргументом (мс аудио-часов сценария) — иначе два
+прогона дали бы разный результат, и квантование «плыло» бы.
+
 **Правило адаптеров:** конкретный адаптер импортирует только реестр —
 `src/application/registry.ts`. UI редактора привязок тоже видит адаптеров
 через реестр, по описаниям каналов, а не по реализации.
@@ -32,9 +38,11 @@ domain/
 ├── audio/types.ts              PitchFrame, OnsetEvent, OnsetKind
 ├── audio/pitchTracker.ts       сегментация нот + сглаживание (перенос из wavecode)
 ├── audio/onsetDetector.ts      перенос domain/audio/transient.ts + скользящий порог
+├── audio/noiseFloor.ts         оценка уровня шума (нижний хвост распределения)
+├── audio/tune.ts               общие пороги домена (clarity)
 ├── audio/features.ts           вибрато, дыхание, тембр (центроид)
 ├── audio/noteMath.ts           MIDI↔Hz, cents
-├── grid/types.ts               GridSpec, ScheduledHit
+├── grid/types.ts               GridSpec, GridStep, QuantizeResult
 ├── grid/quantize.ts            удар → шаг сетки, swing
 ├── timing/types.ts             TimingVerdict, TapScore, TimingReport
 ├── timing/grade.ts             дельта, вердикт, отчёт
@@ -52,7 +60,9 @@ infrastructure/
 ├── adapters/keysAdapter.ts        клавиатура, скорость набора
 ├── adapters/gamepadAdapter.ts     оси и кнопки геймпада
 ├── adapters/midiAdapter.ts        MIDI-вход
-├── audio/MicCapture.ts         getUserMedia → Analyser → RAF
+├── audio/capture.ts            getUserMedia → Analyser → RAF, спектр в дБ
+├── audio/micAudioContext.ts    контекст микрофона: prime/discard (iOS)
+├── audio/pitchCore.ts          сторона воркера: pitchy MPM, порог clarity
 ├── audio/pitchWorker.ts        pitchy MPM в воркере (перенос из wavecode)
 ├── audio/synthVoice.ts         термен-голос: periodic wave → фильтры → gain
 ├── audio/percussion.ts         kick/snare/hat по типу онсета
