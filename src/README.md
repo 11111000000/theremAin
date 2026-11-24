@@ -87,7 +87,6 @@ application/
 ├── freeMode.ts loopMode.ts conductorMode.ts parrotMode.ts duetMode.ts
 └── calibration.ts
 presentation/
-├── store.ts                    микро-реактивность (~40 строк, без фреймворка)   ← уже есть
 ├── hud.ts                      индикатор: нота, уровень, кнопка, журнал         ← уже есть
 ├── overlay.ts                  сетка с подсветкой долей и промахов
 ├── bindings.ts                 редактор привязок: источник → параметр
