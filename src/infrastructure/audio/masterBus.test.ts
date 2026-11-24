@@ -6,7 +6,10 @@ import {
   MockAudioContext,
   asAudioNode,
   fedFrom,
+  fedIntoOutput,
   feedingInto,
+  feedingIntoInput,
+  incomingConnections,
   isConnected,
   lastCall,
   nodesOfKind,
@@ -42,6 +45,106 @@ const setup = () => {
   const ctx = mock as unknown as AudioContext;
   const bus = createMasterBus(ctx, asAudioNode(mock.destination));
   return { mock, ctx, bus };
+};
+
+/**
+ * Линейная комбинация каналов: сигнал = `left`·L + `right`·R.
+ *
+ * Так описывается любой линейный участок графа: суммирование входов и
+ * умножение на коэффициент. Мид/сайд-матрица — тоже линейный участок, и
+ * её можно посчитать целиком, а не «на глаз посмотреть, куда что подключено».
+ */
+type Channels = {
+  readonly left: number;
+  readonly right: number;
+};
+
+const ZERO: Channels = { left: 0, right: 0 };
+
+const addChannels = (a: Channels, b: Channels): Channels => ({
+  left: a.left + b.left,
+  right: a.right + b.right,
+});
+
+/**
+ * Коэффициент узла с учётом последней рампы.
+ *
+ * Рампа ведёт параметр к целевому значению, поэтому для проверки матрицы
+ * берётся цель рампы, а не текущее значение: иначе после `setWidth` пришлось
+ * бы ждать, пока параметр «доедет». У узлов без `gain` коэффициент равен 1.
+ */
+const effectiveGain = (node: MockAudioNode): number => {
+  const param = node.params['gain'];
+  if (param === undefined) return 1;
+  const call = lastCall(param);
+  return call === undefined ? param.value : call.value;
+};
+
+/**
+ * Сигнал, который источник отдаёт в указанный выход.
+ *
+ * Считается по записанной моком топологии: узел складывает свои входы, а
+ * `gain` умножает сумму на свой коэффициент. Сплиттер — особый случай: его
+ * выходы и есть каналы (0 — левый, 1 — правый).
+ */
+const signalOf = (
+  mock: MockAudioContext,
+  source: MockAudioNode,
+  output: number,
+  path: ReadonlySet<MockAudioNode>,
+): Channels => {
+  if (source.kind === 'splitter') {
+    return output === 0 ? { left: 1, right: 0 } : { left: 0, right: 1 };
+  }
+  // Петля: в ветке ширины её быть не должно, но обход не должен зависать.
+  if (path.has(source)) return ZERO;
+  const next = new Set(path);
+  next.add(source);
+  const sum = coefficientsOf(mock, source, next);
+  const gain = effectiveGain(source);
+  return { left: sum.left * gain, right: sum.right * gain };
+};
+
+/** Коэффициенты сигнала узла по входам L и R. */
+const coefficientsOf = (
+  mock: MockAudioContext,
+  node: MockAudioNode,
+  path: ReadonlySet<MockAudioNode> = new Set(),
+): Channels =>
+  incomingConnections(mock, node).reduce<Channels>(
+    (acc, { source, output }) => addChannels(acc, signalOf(mock, source, output, path)),
+    ZERO,
+  );
+
+/** Единственный узел в списке; отсутствие — ошибка теста. */
+const onlyNode = (nodes: MockAudioNode[], what: string): MockAudioNode => {
+  const found = nodes[0];
+  if (found === undefined) throw new Error(`не найден ${what}`);
+  return found;
+};
+
+/**
+ * Каналы на выходе шины для входа (L, R).
+ *
+ * Вход merger'а 0 — левый канал, вход 1 — правый; коэффициенты берутся из
+ * той топологии, которую записал мок. Поэтому проверка честная: если
+ * восстановление собрано неверно (например, `mid` ушёл влево, а `side` —
+ * вправо), числа сойдутся не с теми, что ожидает музыка.
+ */
+const render = (mock: MockAudioContext, left: number, right: number): Channels => {
+  const merger = only(mock, 'merger');
+  const outLeft = coefficientsOf(mock, onlyNode(feedingIntoInput(mock, merger, 0), 'левая сумма'));
+  const outRight = coefficientsOf(mock, onlyNode(feedingIntoInput(mock, merger, 1), 'правая сумма'));
+  return {
+    left: outLeft.left * left + outLeft.right * right,
+    right: outRight.left * left + outRight.right * right,
+  };
+};
+
+/** Сравнить каналы с допуском на ошибки счёта. */
+const expectChannels = (actual: Channels, expected: Channels): void => {
+  expect(actual.left).toBeCloseTo(expected.left, 6);
+  expect(actual.right).toBeCloseTo(expected.right, 6);
 };
 
 describe('createMasterBus — граф', () => {
@@ -164,13 +267,31 @@ describe('createMasterBus — панорама', () => {
 });
 
 describe('createMasterBus — ширина стерео', () => {
-  /** Усиление бокового канала: в нём живёт ширина. */
+  /**
+   * Усиление бокового сигнала: в нём живёт ширина.
+   *
+   * Ищем по структуре, а не по знаку коэффициента: боковой сигнал отличается
+   * от среднего тем, что собирается из разности каналов — в него сходятся
+   * две отдельные ветки, каждая из своего канала сплиттера.
+   */
   const sideGain = (mock: MockAudioContext): MockAudioNode => {
-    // Боковой канал — тот, что с отрицательным усилением: из него вычитается
-    // разность, и он не может быть средним.
-    const negative = nodesOfKind(mock, 'gain').find((node) => paramOf(node, 'gain').value < 0);
-    if (negative === undefined) throw new Error('не найден боковой канал');
-    const sideSum = fed(negative)[0];
+    const splitter = only(mock, 'splitter');
+    const fromLeft = fedIntoOutput(splitter, 0);
+    const fromRight = fedIntoOutput(splitter, 1);
+    // Средний сигнал приходит из обоих каналов, боковой — из одного.
+    const midSum = fromLeft.find((node) => fromRight.includes(node));
+    if (midSum === undefined) throw new Error('не найден сумматор среднего канала');
+    const sideLeft = fromLeft.find((node) => node !== midSum);
+    const sideRight = fromRight.find((node) => node !== midSum);
+    if (sideLeft === undefined || sideRight === undefined) {
+      throw new Error('не найдены ветки бокового канала');
+    }
+    // Сумма бокового канала — та, в которую приходят обе ветки. Именно
+    // «приходят», а не «подключены к»: к веткам подключён ещё и сплиттер.
+    const sideSum = mock.nodes.find((node) => {
+      const sources = incomingConnections(mock, node).map((connection) => connection.source);
+      return sources.includes(sideLeft) && sources.includes(sideRight);
+    });
     if (sideSum === undefined) throw new Error('не найдена сумма бокового канала');
     const side = fed(sideSum)[0];
     if (side === undefined) throw new Error('не найден усилитель бокового канала');
@@ -212,6 +333,79 @@ describe('createMasterBus — ширина стерео', () => {
     bus.setWidth(1);
 
     expect(paramOf(mid, 'gain').value).toBe(1);
+  });
+});
+
+/**
+ * Восстановление mid/side: проверка числами.
+ *
+ * Мерджер не смешивает каналы — каждый его вход попадает в свой канал
+ * выхода. Поэтому «собрать mid/side» недостаточно: важно, что именно
+ * пришло в левый канал, а что — в правый. Проверка идёт по топологии,
+ * записанной моком: коэффициенты берутся из графа, а не из намерения.
+ */
+describe('createMasterBus — восстановление mid/side', () => {
+  it('при исходной ширине стерео-картинка не меняется', () => {
+    const { mock, bus } = setup();
+
+    bus.setWidth(0.5);
+
+    // w = 1: outL = mid − side = L, outR = mid + side = R.
+    expectChannels(render(mock, 1, 1), { left: 1, right: 1 });
+    expectChannels(render(mock, 1, 0), { left: 1, right: 0 });
+    expectChannels(render(mock, 0, 1), { left: 0, right: 1 });
+  });
+
+  it('моно-источник слышен в обоих каналах', () => {
+    const { mock, bus } = setup();
+
+    bus.setWidth(0.5);
+
+    // Голос — моно: L = R. Раньше `side` уходил в правый канал, а `mid` — в
+    // левый, и инструмент звучал только в одном наушнике.
+    expectChannels(render(mock, 1, 1), { left: 1, right: 1 });
+  });
+
+  it('нулевая ширина — моно: каналы совпадают', () => {
+    const { mock, bus } = setup();
+
+    bus.setWidth(0);
+
+    // w = 0: outL = outR = mid = (L + R) / 2.
+    expectChannels(render(mock, 1, 1), { left: 1, right: 1 });
+    expectChannels(render(mock, 1, 0), { left: 0.5, right: 0.5 });
+    expectChannels(render(mock, 0, 1), { left: 0.5, right: 0.5 });
+  });
+
+  it('полная ширина — боковой сигнал вдвое сильнее исходного', () => {
+    const { mock, bus } = setup();
+
+    bus.setWidth(1);
+
+    // w = 2: outL = mid − 2·side = 1.5L − 0.5R, outR = mid + 2·side = 1.5R − 0.5L.
+    expectChannels(render(mock, 1, 0), { left: 1.5, right: -0.5 });
+    expectChannels(render(mock, 0, 1), { left: -0.5, right: 1.5 });
+    expectChannels(render(mock, 1, 1), { left: 1, right: 1 });
+  });
+
+  it('сумма каналов не меняется: ширина двигает картинку, а не громкость', () => {
+    const { mock, bus } = setup();
+
+    for (const width of [0, 0.5, 1]) {
+      bus.setWidth(width);
+      const out = render(mock, 1, 0);
+      expect(out.left + out.right).toBeCloseTo(1, 6);
+    }
+  });
+
+  it('левый канал мерджера — левая сумма, правый — правая', () => {
+    const { mock } = setup();
+    const merger = only(mock, 'merger');
+
+    // Индексы входов важны: у merger'а вход 0 — это левый канал.
+    expect(feedingIntoInput(mock, merger, 0)).toHaveLength(1);
+    expect(feedingIntoInput(mock, merger, 1)).toHaveLength(1);
+    expect(feedingIntoInput(mock, merger, 0)[0]).not.toBe(feedingIntoInput(mock, merger, 1)[0]);
   });
 });
 
