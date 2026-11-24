@@ -47,7 +47,12 @@ export type AxisEvent = {
   readonly confidence: number;
 };
 
-/** Дискретное событие канала. */
+/**
+ * Дискретное событие канала.
+ *
+ * Триггер — это момент с силой: «тут что-то ударили». У него нет ни начала,
+ * ни конца, только метка времени и сила.
+ */
 export type TriggerEvent = {
   readonly kind: 'trigger';
   readonly source: SourceId;
@@ -59,7 +64,31 @@ export type TriggerEvent = {
   readonly label?: string;
 };
 
-export type InputEvent = AxisEvent | TriggerEvent;
+/**
+ * Событие ноты: замеренная нота целиком.
+ *
+ * Отдельный вид события, а не триггер, потому что у ноты есть длительность:
+ * триггер — это «тут ударили», нота — это «звучало от X до Y, вот такая
+ * высота». Пока нота не доходит до шины, трекер высоты в домене работает
+ * вхолостую, а оценка «попал/мимо» лишена опоры.
+ */
+export type NoteEvent = {
+  readonly kind: 'note';
+  readonly source: SourceId;
+  readonly channel: string;
+  /** Момент окончания ноты, мс аудио-часов сценария. */
+  readonly tsMs: number;
+  /** Высота в MIDI. */
+  readonly midi: number;
+  /** Отклонение от опорной частоты, центы. */
+  readonly cents: number;
+  readonly startMs: number;
+  readonly durationMs: number;
+  /** Стандартное отклонение центов за ноту: 0 — ровный тон, >30 — вибрато. */
+  readonly vibratoCents: number;
+};
+
+export type InputEvent = AxisEvent | TriggerEvent | NoteEvent;
 
 /** Что адаптеру даёт приложение. */
 export interface AdapterContext {
@@ -74,6 +103,11 @@ export interface AdapterContext {
 /**
  * Источник входа. Единственное, что он умеет, — отдавать события и
  * объявлять свои каналы.
+ *
+ * События уходят ОДНИМ способом — через `ctx.emit`. Второго канала
+ * (подписки на события адаптера) здесь намеренно нет: когда событие
+ * отдавалось и в шину, и подписчикам, один и тот же удар доезжал до
+ * приложения дважды, и привязка применяла его дважды.
  */
 export interface InputAdapter {
   readonly id: SourceId;
@@ -83,5 +117,4 @@ export interface InputAdapter {
   /** Запросить разрешения и начать отдавать события. */
   start(ctx: AdapterContext): void | Promise<void>;
   stop(): void;
-  onEvent(cb: (e: InputEvent) => void): void;
 }
