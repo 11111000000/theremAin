@@ -15,6 +15,9 @@ import type { ActionBinding, Binding, Transform } from '~/domain/binding/types';
 import { defaultTransform } from '~/domain/binding/types';
 import type { Capability, ChannelScale, InputAdapter, SourceId } from '~/domain/bus/types';
 import { createMicAdapter } from '~/infrastructure/adapters/micAdapter';
+import { createMotionAdapter } from '~/infrastructure/adapters/motionAdapter';
+import { createKeysAdapter } from '~/infrastructure/adapters/keysAdapter';
+import { createPointerAdapter } from '~/infrastructure/adapters/pointerAdapter';
 
 export type Registry = {
   /** Источники входа: их сессия запускает и останавливает. */
@@ -147,7 +150,12 @@ const defaultActionBindings = (source: SourceId): readonly ActionBinding[] => [
  * на месте (сделать «профиль») нельзя, не разрушив общий.
  */
 export const createRegistry = (): Registry => {
-  const adapters: readonly InputAdapter[] = [createMicAdapter()];
+  const adapters: readonly InputAdapter[] = [
+    createMicAdapter(),
+    createPointerAdapter(),
+    createKeysAdapter(),
+    createMotionAdapter(),
+  ];
 
   const capabilities: readonly Capability[] = adapters.flatMap(
     (adapter) => adapter.capabilities,
@@ -173,12 +181,12 @@ export const createRegistry = (): Registry => {
 
   const axisScale = (channel: string): ChannelScale | undefined => scales.get(channel);
 
-  const bindings: readonly Binding[] = adapters.flatMap((adapter) =>
-    defaultBindings(adapter.id),
-  );
-  const actionBindings: readonly ActionBinding[] = adapters.flatMap((adapter) =>
-    defaultActionBindings(adapter.id),
-  );
+  // Профиль «Свист» — микрофонный (docs/POSTANOVKA.md §15, вопрос 2):
+  // новые источники только объявляют каналы, и привязки к ним игрок
+  // создаёт сам в редакторе (M3). Привязывать их «по умолчанию» значило
+  // бы размывать связь «моё движение → звук».
+  const bindings: readonly Binding[] = defaultBindings('mic');
+  const actionBindings: readonly ActionBinding[] = defaultActionBindings('mic');
 
   return { adapters, capabilities, axisRange, axisScale, bindings, actionBindings };
 };
