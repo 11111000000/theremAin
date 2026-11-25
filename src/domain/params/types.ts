@@ -11,6 +11,15 @@
 
 export type ParamId = string;
 
+/**
+ * Идентификатор действия звука.
+ *
+ * Действия — это триггеры, а не параметры: у удара нет «значения громкости
+ * оси», у него есть момент и сила. Триггеры не маппируются в ось
+ * (docs/INPUT-BUS.md §5, п. 4) — они вызывают действие по имени.
+ */
+export type ActionId = 'percussion.hit';
+
 export type ParamGroup = 'voice' | 'tone' | 'space' | 'time' | 'mix' | 'pattern';
 
 /** Описание одного живого параметра. */
@@ -60,4 +69,13 @@ export interface SoundPort {
    * @param value значение в диапазоне параметра
    */
   readonly applyParam: (id: ParamId, value: number) => void;
+  /**
+   * Вызвать действие звука.
+   *
+   * @param action   идентификатор действия из списка выше
+   * @param strength сила события, 0…1
+   * @param atMs     когда действие должно произойти, мс аудио-часов; без
+   *                 значения — сейчас
+   */
+  readonly trigger: (action: ActionId, strength: number, atMs?: number) => void;
 }

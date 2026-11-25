@@ -15,6 +15,7 @@
  * Раскладка
  * ----------
  *   voice.output → voiceMix (параметр `mix.voice`) → bus.input
+ *   percussion.output → percussionMix (параметр `mix.percussion`) → bus.input
  *   bus.output → analyser → destination
  *
  * Молчание на старте
@@ -26,8 +27,9 @@
  */
 
 import { createDefaultParamBank } from '~/domain/params/bank';
-import type { ParamId, SoundPort } from '~/domain/params/types';
+import type { ActionId, ParamId, SoundPort } from '~/domain/params/types';
 import { createMasterBus } from '~/infrastructure/audio/masterBus';
+import { createPercussionVoice } from '~/infrastructure/audio/percussion';
 import { rampTarget } from '~/infrastructure/audio/ramp';
 import { createSynthVoice } from '~/infrastructure/audio/synthVoice';
 
@@ -100,6 +102,15 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   const voice = createSynthVoice(ctx, voiceMix);
   voiceMix.connect(bus.input);
 
+  // Перкуссия — такой же инструмент с собственным уровнем в миксе, как
+  // голос: «сколько ударов в общем звуке» и «сколько голоса» крутят разные
+  // привязки.
+  const percussionMix = ctx.createGain();
+  percussionMix.gain.value = bank.get('mix.percussion')?.default ?? 1;
+  const percussion = createPercussionVoice(ctx);
+  percussion.output.connect(percussionMix);
+  percussionMix.connect(bus.input);
+
   /** Время рампы параметра: из банка, чтобы звук шёл так, как описано. */
   const rampMsOf = (id: ParamId): number => bank.get(id)?.rampMs ?? 0;
 
@@ -150,6 +161,9 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
       case 'mix.voice':
         rampTarget(voiceMix.gain, value, rampMsOf(id), ctx.currentTime);
         return;
+      case 'mix.percussion':
+        rampTarget(percussionMix.gain, value, rampMsOf(id), ctx.currentTime);
+        return;
       default:
         // Параметра, который движок не умеет, не существует: приложение
         // присылает весь банк, а крутить «насыщение» пока некому.
@@ -158,6 +172,15 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   };
 
   const nowMs = (): number => ctx.currentTime * 1000;
+
+  /** Действия звука: триггеры приходят по имени, а не через параметры. */
+  const trigger = (action: ActionId, strength: number, atMs?: number): void => {
+    if (action !== 'percussion.hit') return;
+    // Сила бракуется так же, как значение параметра: битое событие не
+    // должно ронять звук.
+    if (!Number.isFinite(strength)) return;
+    percussion.hit(strength, atMs);
+  };
 
   const resume = async (): Promise<boolean> => {
     try {
@@ -170,6 +193,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
 
   const close = (): void => {
     voice.stop();
+    percussion.stop();
     bus.stop();
     void ctx.close().catch(() => {
       /* уже закрыт */
@@ -177,7 +201,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   };
 
   return {
-    port: { nowMs, applyParam },
+    port: { nowMs, applyParam, trigger },
     nowMs,
     resume,
     close,

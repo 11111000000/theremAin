@@ -32,6 +32,7 @@ import type { SoundPort } from '~/domain/params/types';
 import { createAudioEngine } from '~/infrastructure/audio/engine';
 import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
+import { createRhythmOverlay } from '~/presentation/overlay';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
 let engine: AudioEngine | null = null;
@@ -46,6 +47,9 @@ const port: SoundPort = {
   nowMs: () => engine?.nowMs() ?? 0,
   applyParam: (id, value) => {
     engine?.port.applyParam(id, value);
+  },
+  trigger: (action, strength, atMs) => {
+    engine?.port.trigger(action, strength, atMs);
   },
 };
 
@@ -89,10 +93,12 @@ const hud = createHud({
   },
 });
 
+const rhythmOverlay = createRhythmOverlay({ session });
+
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(hud.element, problem);
+  root.append(hud.element, rhythmOverlay.element, problem);
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }

@@ -11,7 +11,7 @@
  */
 
 import type { AxisRange } from '~/domain/binding/transform';
-import type { Binding, Transform } from '~/domain/binding/types';
+import type { ActionBinding, Binding, Transform } from '~/domain/binding/types';
 import { defaultTransform } from '~/domain/binding/types';
 import type { Capability, ChannelScale, InputAdapter, SourceId } from '~/domain/bus/types';
 import { createMicAdapter } from '~/infrastructure/adapters/micAdapter';
@@ -39,6 +39,8 @@ export type Registry = {
   readonly axisScale: (channel: string) => ChannelScale | undefined;
   /** Привязки по умолчанию: «что на что влияет» в первом запуске. */
   readonly bindings: readonly Binding[];
+  /** Привязки действий: «какой триггер что вызывает». */
+  readonly actionBindings: readonly ActionBinding[];
 };
 
 /**
@@ -56,6 +58,14 @@ const PITCH_PRIORITY = 10;
  * Они дополняют высоту (тембр, дыхание, вибрато), но не перебивают её.
  */
 const DEFAULT_PRIORITY = 5;
+
+/**
+ * Приоритет привязки удара.
+ *
+ * Микрофон — основной ритм-инструмент первого запуска: нащёкивание и
+ * хлопок в профиле «Свист» (docs/INPUT-BUS.md §9) — это и есть ритм.
+ */
+const HIT_PRIORITY = 10;
 
 /**
  * Трансформация привязки высоты.
@@ -92,6 +102,21 @@ const makeBinding = (
   priority,
 });
 
+/** Привязка действия по умолчанию: триггер источника → действие звука. */
+const makeActionBinding = (
+  source: SourceId,
+  channel: string,
+  action: ActionBinding['action'],
+  priority: number,
+): ActionBinding => ({
+  id: `${source}.${channel}=>${action}`,
+  source,
+  channel,
+  action,
+  enabled: true,
+  priority,
+});
+
 /**
  * Привязки по умолчанию — профиль «Свист» (docs/INPUT-BUS.md §9).
  *
@@ -105,6 +130,14 @@ const defaultBindings = (source: SourceId): readonly Binding[] => [
   makeBinding(source, 'mic.breath', 'voice.noise', DEFAULT_PRIORITY, defaultTransform),
   makeBinding(source, 'mic.vibrato', 'voice.vibratoDepth', DEFAULT_PRIORITY, defaultTransform),
   makeBinding(source, 'mic.vibratoRate', 'voice.vibratoRate', DEFAULT_PRIORITY, defaultTransform),
+];
+
+/**
+ * Привязки действий по умолчанию — тоже профиль «Свист»: нащёкивание и
+ * хлопок (канал `mic.hit`) бьют в перкуссию.
+ */
+const defaultActionBindings = (source: SourceId): readonly ActionBinding[] => [
+  makeActionBinding(source, 'mic.hit', 'percussion.hit', HIT_PRIORITY),
 ];
 
 /**
@@ -143,6 +176,9 @@ export const createRegistry = (): Registry => {
   const bindings: readonly Binding[] = adapters.flatMap((adapter) =>
     defaultBindings(adapter.id),
   );
+  const actionBindings: readonly ActionBinding[] = adapters.flatMap((adapter) =>
+    defaultActionBindings(adapter.id),
+  );
 
-  return { adapters, capabilities, axisRange, axisScale, bindings };
+  return { adapters, capabilities, axisRange, axisScale, bindings, actionBindings };
 };

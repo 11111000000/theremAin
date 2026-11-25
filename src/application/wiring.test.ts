@@ -6,8 +6,8 @@ import { createSession } from '~/application/session';
 import type { Session } from '~/application/session';
 import { noteName } from '~/domain/audio/noteMath';
 import { VOICE_PITCH_MAX_MIDI, VOICE_PITCH_MIN_MIDI, createDefaultParamBank } from '~/domain/params/bank';
-import type { ParamId, SoundPort } from '~/domain/params/types';
-import type { AxisEvent } from '~/domain/bus/types';
+import type { ActionId, ParamId, SoundPort } from '~/domain/params/types';
+import type { AxisEvent, TriggerEvent } from '~/domain/bus/types';
 
 /**
  * Интеграция M1: ось микрофона → привязка → значение параметра → звук.
@@ -18,14 +18,23 @@ import type { AxisEvent } from '~/domain/bus/types';
  */
 
 /** Порт звука, который только запоминает вызовы. */
-const createSpyPort = (): { readonly port: SoundPort; readonly calls: { id: ParamId; value: number }[] } => {
+const createSpyPort = (): {
+  readonly port: SoundPort;
+  readonly calls: { id: ParamId; value: number }[];
+  readonly triggers: { readonly action: ActionId; readonly strength: number; readonly atMs: number | undefined }[];
+} => {
   const calls: { id: ParamId; value: number }[] = [];
+  const triggers: { action: ActionId; strength: number; atMs: number | undefined }[] = [];
   return {
     calls,
+    triggers,
     port: {
       nowMs: () => 0,
       applyParam: (id, value) => {
         calls.push({ id, value });
+      },
+      trigger: (action, strength, atMs) => {
+        triggers.push({ action, strength, atMs });
       },
     },
   };
@@ -55,6 +64,7 @@ const createSpySession = (): {
   readonly session: Session;
   readonly registry: Registry;
   readonly calls: { id: ParamId; value: number }[];
+  readonly triggers: { readonly action: ActionId; readonly strength: number; readonly atMs: number | undefined }[];
 } => {
   const spy = createSpyPort();
   const registry = createRegistry();
@@ -62,8 +72,11 @@ const createSpySession = (): {
     registry,
     port: spy.port,
     params: createDefaultParamBank(),
+    // Планировщик лупа — заглушка: этот тест про маршрут события, а не про
+    // таймеры.
+    createLoopScheduler: () => ({ start: () => undefined, stop: () => undefined }),
   });
-  return { session, registry, calls: spy.calls };
+  return { session, registry, calls: spy.calls, triggers: spy.triggers };
 };
 
 describe('M1: от свиста до параметра', () => {
@@ -169,5 +182,26 @@ describe('M1: индикатор ноты', () => {
     expect(closed[0]?.vibratoCents).toBe(12);
     // Индикатор показывает текущую высоту, а не последнюю закрытую ноту.
     expect(session.state().note).toBeNull();
+  });
+
+  it('удар микрофона бьёт в перкуссию и ложится в луп', () => {
+    const { session, calls, triggers } = createSpySession();
+
+    const hit: TriggerEvent = {
+      kind: 'trigger',
+      source: 'mic',
+      channel: 'mic.hit',
+      tsMs: 300,
+      strength: 0.9,
+    };
+    session.handleEvent(hit);
+
+    expect(triggers).toEqual([{ action: 'percussion.hit', strength: 0.9, atMs: 0 }]);
+
+    // Параметры удара не трогает: удар — действие, а не «громкость».
+    expect(calls.filter((call) => call.id.startsWith('voice.'))).toEqual([]);
+    const rhythm = session.state().rhythm;
+    expect(rhythm.pattern.hits).toHaveLength(1);
+    expect(rhythm.lastHit?.verdict).toBe('late');
   });
 });

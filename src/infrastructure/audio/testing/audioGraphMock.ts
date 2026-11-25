@@ -134,6 +134,12 @@ export class MockAudioNode {
   started = false;
   /** Остановлен ли источник. */
   stopped = false;
+  /** Момент запуска источника, с. */
+  startWhen: number | null = null;
+  /** Момент остановки источника, с. */
+  stopWhen: number | null = null;
+  /** Обработчик окончания источника (как onended у Web Audio). */
+  onended: (() => void) | null = null;
   /** Последняя заданная волна осциллятора. */
   wave: MockPeriodicWave | null = null;
   /** Сколько раз осциллятору задавали волну: по счёту видно, кто «свежий». */
@@ -176,12 +182,14 @@ export class MockAudioNode {
     this.connections.length = 0;
   }
 
-  start(): void {
+  start(when?: number): void {
     this.started = true;
+    this.startWhen = when ?? null;
   }
 
-  stop(): void {
+  stop(when?: number): void {
     this.stopped = true;
+    this.stopWhen = when ?? null;
   }
 
   setPeriodicWave(wave: MockPeriodicWave): void {
