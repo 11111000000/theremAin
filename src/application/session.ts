@@ -29,6 +29,7 @@ import { createBindingEngine } from '~/domain/binding/engine';
 import { routeActions } from '~/domain/binding/actions';
 import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
 import type { AdapterContext, AxisEvent, InputEvent, TriggerEvent } from '~/domain/bus/types';
+import type { ActionBinding, Binding } from '~/domain/binding/types';
 import type { GridSpec } from '~/domain/grid/types';
 import { emptyLoop, hitsInRange, recordHit } from '~/domain/pattern/loop';
 import type { LoopPattern } from '~/domain/pattern/types';
@@ -130,6 +131,14 @@ export type Session = {
   readonly start: () => Promise<void>;
   readonly stop: () => void;
   readonly handleEvent: (event: InputEvent) => void;
+  /**
+   * Заменить привязки на лету (FR-14).
+   *
+   * Редактор привязок вызывает это при каждом изменении: источник
+   * перезапускать не нужно, оси продолжают приходить, параметры продолжают
+   * звучать — меняется только «что на что».
+   */
+  readonly setBindings: (bindings: readonly Binding[], actionBindings?: readonly ActionBinding[]) => void;
   readonly state: () => SessionState;
   readonly subscribe: (listener: (state: SessionState) => void) => () => void;
 };
@@ -243,7 +252,9 @@ export const createSession = (deps: {
   const { registry, port, params } = deps;
   const scheduler = deps.scheduler ?? defaultScheduler;
   const createLoopScheduler = deps.createLoopScheduler ?? createStepScheduler;
-  const engine = createBindingEngine(registry.bindings, params);
+  let engine = createBindingEngine(registry.bindings, params);
+  /** Действующие привязки осей: реестр — только начальное значение. */
+  let actionBindings: readonly ActionBinding[] = registry.actionBindings;
 
   let mode: SessionMode = 'idle';
   const channels = new Map<string, number>();
@@ -415,7 +426,7 @@ export const createSession = (deps: {
    * ложится в свой шаг и с этого момента повторяется.
    */
   const handleTrigger = (event: TriggerEvent): void => {
-    const actions = routeActions(registry.actionBindings, event);
+    const actions = routeActions(actionBindings, event);
     if (actions.length === 0) return;
 
     for (const action of actions) {
@@ -487,6 +498,12 @@ export const createSession = (deps: {
       handleTrigger(event);
       return;
     }
+  };
+
+  const setBindings = (bindings: readonly Binding[], nextActionBindings?: readonly ActionBinding[]): void => {
+    engine = createBindingEngine(bindings, params);
+    if (nextActionBindings !== undefined) actionBindings = nextActionBindings;
+    publishNow();
   };
 
   const start = async (): Promise<void> => {
@@ -586,6 +603,7 @@ export const createSession = (deps: {
     start,
     stop,
     handleEvent,
+    setBindings,
     // Живой снимок, а не последний опубликованный: публикация склеивается в
     // кадр, и читать состояние «как есть» полезнее, чем ждать кадра.
     state: () => snapshot(),

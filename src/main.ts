@@ -27,12 +27,21 @@
  */
 import { createRegistry } from '~/application/registry';
 import { createSession } from '~/application/session';
+import {
+  exportProfile,
+  importProfile,
+  loadActiveProfileName,
+  loadProfiles,
+  saveActiveProfileName,
+  saveProfiles,
+} from '~/application/profiles';
 import { DEFAULT_PARAM_SPECS, createDefaultParamBank } from '~/domain/params/bank';
 import type { SoundPort } from '~/domain/params/types';
 import { createAudioEngine } from '~/infrastructure/audio/engine';
 import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
 import { createRhythmOverlay } from '~/presentation/overlay';
+import { createBindingsEditor } from '~/presentation/bindings';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
 let engine: AudioEngine | null = null;
@@ -56,6 +65,19 @@ const port: SoundPort = {
 const registry = createRegistry();
 const params = createDefaultParamBank();
 const session = createSession({ registry, port, params });
+
+/**
+ * Восстановить активный профиль: перезагрузка страницы не должна сбрасывать
+ * «что на что» (FR-20). Битый или отсутствующий профиль — старт с профилем
+ * «Свист» из реестра, а не ошибка.
+ */
+const activeName = loadActiveProfileName();
+const activeProfile = activeName === null
+  ? undefined
+  : loadProfiles().find((profile) => profile.name === activeName);
+if (activeProfile !== undefined) {
+  session.setBindings(activeProfile.bindings, activeProfile.actionBindings);
+}
 
 /**
  * Сообщение о неудаче, которую пользователь должен увидеть.
@@ -95,10 +117,24 @@ const hud = createHud({
 
 const rhythmOverlay = createRhythmOverlay({ session });
 
+const bindingsEditor = createBindingsEditor({
+  session,
+  registry,
+  params,
+  profiles: {
+    load: loadProfiles,
+    save: saveProfiles,
+    active: loadActiveProfileName,
+    setActive: saveActiveProfileName,
+    exportJson: exportProfile,
+    importJson: importProfile,
+  },
+});
+
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(hud.element, rhythmOverlay.element, problem);
+  root.append(hud.element, rhythmOverlay.element, bindingsEditor.element, problem);
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }
