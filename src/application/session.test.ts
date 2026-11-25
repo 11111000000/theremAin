@@ -930,3 +930,64 @@ describe('сессия: ритм', () => {
     expect(session.state().rhythm.pattern.hits).toHaveLength(1);
   });
 });
+
+describe('сессия: живая перепривязка', () => {
+  /** Привязка действия «удар заглушки → перкуссия» (как в ритм-тестах). */
+  const hitBinding = (enabled = true): ActionBinding => ({
+    id: 'test.test.hit=>percussion.hit',
+    source: 'test',
+    channel: 'test.hit',
+    action: 'percussion.hit',
+    enabled,
+    priority: 10,
+  });
+
+  /** Планировщик лупа вручную: окна выдаёт тест, а не таймер. */
+  const makeLoopScheduler = (): LoopSchedulerFactory => {
+    let onWindow: (fromMs: number, toMs: number) => void = () => undefined;
+    return (options) => {
+      onWindow = options.onWindow;
+      return {
+        start: () => onWindow(0, 0),
+        stop: () => undefined,
+      };
+    };
+  };
+
+  it('setBindings меняет «что на что» без перезапуска', () => {
+    const adapter = makeAdapter();
+    const { port, calls } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [binding('test.axis', 'voice.level')]),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    session.handleEvent(axisEvent('test.axis', 1));
+    expect(calls).toEqual([['voice.level', 1]]);
+
+    session.setBindings([binding('test.axis', 'voice.vibratoDepth')]);
+    calls.length = 0;
+    session.handleEvent(axisEvent('test.axis', 1));
+    expect(calls).toEqual([['voice.vibratoDepth', 1]]);
+  });
+
+  it('setBindings заменяет и привязки действий', () => {
+    const adapter = makeAdapter();
+    const { port, triggers } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    session.handleEvent(triggerEvent());
+    expect(triggers).toHaveLength(1);
+
+    session.setBindings([], []);
+    triggers.length = 0;
+    session.handleEvent(triggerEvent());
+    expect(triggers).toEqual([]);
+  });
+});
