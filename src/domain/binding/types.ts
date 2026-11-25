@@ -10,7 +10,7 @@
  */
 
 import type { SourceId } from '~/domain/bus/types';
-import type { ParamId } from '~/domain/params/types';
+import type { ActionId, ParamId } from '~/domain/params/types';
 
 export type Curve = 'linear' | 'exp' | 'log';
 
@@ -38,6 +38,24 @@ export type Binding = {
    * Приоритет при конфликте: несколько привязок на один параметр — побеждает
    * высший приоритет; при равенстве значения суммируются с клипом.
    */
+  readonly priority: number;
+};
+
+/**
+ * Связь «триггер источника → действие звука».
+ *
+ * Триггер нельзя привязать к параметру: удар — это не «громкость», а
+ * событие (docs/INPUT-BUS.md §5, п. 4). Поэтому у триггерных привязок
+ * отдельный тип и отдельная цель — действие. Правило то же: соответствие
+ * «источник → действие» живёт здесь, а не в коде режима.
+ */
+export type ActionBinding = {
+  readonly id: string;
+  readonly source: SourceId;
+  readonly channel: string;
+  readonly action: ActionId;
+  readonly enabled: boolean;
+  /** Приоритет: несколько источников на одно действие — побеждает высший. */
   readonly priority: number;
 };
 

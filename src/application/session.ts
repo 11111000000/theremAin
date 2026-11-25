@@ -1,10 +1,10 @@
 /**
  * Сессия: режимы и оркестрация.
  *
- * Сессия — точка, где события шины превращаются в значения живых параметров:
- * событие → движок привязок → порт звука. Она не знает, что такое «высота»
- * или «уровень» в частном смысле: она держит карту каналов по именам, а что
- * показывать — решает интерфейс.
+ * Сессия — точка, где события шины превращаются в звук: ось → движок
+ * привязок → параметр, триггер → привязка действия → удар. Она не знает,
+ * что такое «высота» или «уровень» в частном смысле: она держит карту
+ * каналов по именам, а что показывать — решает интерфейс.
  *
  * Здесь нет ни DOM, ни Web Audio-объектов: звук доступен только через порт
  * (`SoundPort`), а разрешение на микрофон — через `navigator.mediaDevices`,
@@ -26,10 +26,18 @@
  */
 
 import { createBindingEngine } from '~/domain/binding/engine';
+import { routeActions } from '~/domain/binding/actions';
 import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
-import type { AdapterContext, AxisEvent, InputEvent } from '~/domain/bus/types';
+import type { AdapterContext, AxisEvent, InputEvent, TriggerEvent } from '~/domain/bus/types';
+import type { GridSpec } from '~/domain/grid/types';
+import { emptyLoop, hitsInRange, recordHit } from '~/domain/pattern/loop';
+import type { LoopPattern } from '~/domain/pattern/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
+import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
+import type { TimingReport, TimingVerdict } from '~/domain/timing/types';
 import type { Registry } from '~/application/registry';
+import { createStepScheduler } from '~/infrastructure/audio/scheduler';
+import type { StepScheduler } from '~/infrastructure/audio/scheduler';
 
 /** Нота, которую приложение держит на руках: для индикатора. */
 export type SessionNote = {
@@ -61,6 +69,22 @@ export type ClosedNote = {
  */
 export type SessionMode = 'idle' | 'starting' | 'listening';
 
+/** Вердикт последнего удара: для оверлея ритма. */
+export type SessionHit = {
+  readonly verdict: TimingVerdict;
+  readonly deltaMs: number;
+};
+
+/** Ритм-состояние сессии: луп, последний удар и отчёт по точности. */
+export type SessionRhythm = {
+  /** Луп: сетка, длина и записанные удары. */
+  readonly pattern: LoopPattern;
+  /** Последний удар: как лёг относительно сетки. */
+  readonly lastHit: SessionHit | null;
+  /** Отчёт по всем ударам сессии. */
+  readonly report: TimingReport;
+};
+
 /** Состояние сессии: всё, что нужно интерфейсу, и ничего лишнего. */
 export type SessionState = {
   readonly mode: SessionMode;
@@ -74,6 +98,8 @@ export type SessionState = {
   readonly log: readonly string[];
   /** Значения параметров, применённых к звуку. */
   readonly params: ReadonlyMap<ParamId, number>;
+  /** Ритм: луп и точность ударов. */
+  readonly rhythm: SessionRhythm;
 };
 
 /**
@@ -87,6 +113,18 @@ export type SessionState = {
 export type SessionScheduler = {
   readonly schedule: (task: () => void) => void;
 };
+
+/**
+ * Фабрика планировщика лупа.
+ *
+ * Отдельный тип, а не конкретный класс: сессия знает только «кто-то
+ * спрашивает окна по аудио-часам» — реализация (интервал, воркер, тест)
+ * её не касается.
+ */
+export type LoopSchedulerFactory = (options: {
+  readonly nowMs: () => number;
+  readonly onWindow: (fromMs: number, toMs: number) => void;
+}) => StepScheduler;
 
 export type Session = {
   readonly start: () => Promise<void>;
@@ -111,6 +149,29 @@ const LOG_LIMIT = 50;
  * ритма (M2): без предела он рос бы всю сессию.
  */
 const NOTES_LIMIT = 20;
+
+/**
+ * Сколько смещений ударов помнить.
+ *
+ * Отчёт по точности живёт по последним ударам: ритм меняется, и удары
+ * полугодовой давности только размывают «p90 ошибки».
+ */
+const HIT_DELTAS_LIMIT = 64;
+
+/** Долей в такте: сетка 4/4 — умолчание, заявленное постановкой. */
+const BEATS_PER_BAR = 4;
+
+/** Шагов на долю: 1/16 — сетка FR-05. */
+const SUBDIVISION = 4;
+
+/** Резервный темп, BPM: для параметра, которого нет в банке. */
+const FALLBACK_BPM = 120;
+
+/** Резервный свинг: без параметра сетка ровная. */
+const FALLBACK_SWING = 0;
+
+/** Резервная длина лупа, тактов: для параметра, которого нет в банке. */
+const FALLBACK_BARS = 2;
 
 /**
  * Кадр по умолчанию, мс.
@@ -177,9 +238,11 @@ export const createSession = (deps: {
   readonly port: SoundPort;
   readonly params: ParamBank;
   readonly scheduler?: SessionScheduler;
+  readonly createLoopScheduler?: LoopSchedulerFactory;
 }): Session => {
   const { registry, port, params } = deps;
   const scheduler = deps.scheduler ?? defaultScheduler;
+  const createLoopScheduler = deps.createLoopScheduler ?? createStepScheduler;
   const engine = createBindingEngine(registry.bindings, params);
 
   let mode: SessionMode = 'idle';
@@ -188,6 +251,10 @@ export const createSession = (deps: {
   const log: string[] = [];
   const notes: ClosedNote[] = [];
   let note: SessionNote | null = null;
+  /** Смещения последних ударов: из них собирается отчёт точности. */
+  const hitDeltas: number[] = [];
+  let lastHit: SessionHit | null = null;
+  let report: TimingReport = buildTimingReport(hitDeltas);
   const listeners = new Set<(state: SessionState) => void>();
   /** Публикация уже запланирована: следующая не нужна. */
   let publishScheduled = false;
@@ -201,6 +268,38 @@ export const createSession = (deps: {
   /** Запуск, который ещё идёт: его надо дождаться перед следующим. */
   let pendingStart: Promise<void> | null = null;
 
+  /** Значение параметра: применённое, из банка или резерв. */
+  const paramOr = (id: ParamId, fallback: number): number => {
+    const appliedValue = applied.get(id);
+    if (appliedValue !== undefined && Number.isFinite(appliedValue)) return appliedValue;
+    return params.get(id)?.default ?? fallback;
+  };
+
+  /**
+   * Сетка лупа из текущих параметров.
+   *
+   * Темп, свинг и длина — живые параметры: когда их начнут привязывать
+   * (редактор привязок, M3), луп подхватит новые значения на следующем
+   * ударе. Сетка 4/4 и шаг 1/16 — константы FR-05, а не параметры.
+   */
+  function currentGrid(): GridSpec {
+    return {
+      bpm: paramOr('time.tempo', FALLBACK_BPM),
+      beatsPerBar: BEATS_PER_BAR,
+      subdivision: SUBDIVISION,
+      swing: paramOr('time.swing', FALLBACK_SWING),
+      offsetMs: 0,
+    };
+  }
+
+  /** Длина лупа в тактах: из параметра `pattern.length`. */
+  function loopBars(): number {
+    return Math.trunc(paramOr('pattern.length', FALLBACK_BARS));
+  }
+
+  /** Луп сессии: пустой, на текущие темп и длину. */
+  let pattern: LoopPattern = emptyLoop(loopBars(), currentGrid());
+
   const snapshot = (): SessionState => ({
     mode,
     channels: new Map(channels),
@@ -208,6 +307,7 @@ export const createSession = (deps: {
     notes: [...notes],
     log: [...log],
     params: new Map(applied),
+    rhythm: { pattern, lastHit, report },
   });
 
   let current = snapshot();
@@ -265,6 +365,86 @@ export const createSession = (deps: {
     note = { midi, name: noteName(midi), cents: centsFromMidi(midi) };
   };
 
+  /**
+   * Заполнить окно планировщика ударами лупа.
+   *
+   * Планировщик спрашивает окно по аудио-часам; сессия знает паттерн и
+   * отдаёт каждый шаг в его время. Пока сессия не слушает, окно пусто:
+   * луп без источника — это воспроизведение, а сессия — инструмент, а не
+   * плеер.
+   */
+  const scheduleLoopWindow = (fromMs: number, toMs: number): void => {
+    if (mode !== 'listening') return;
+    for (const hit of hitsInRange(pattern, fromMs, toMs)) {
+      port.trigger('percussion.hit', hit.strength, hit.timeMs);
+    }
+  };
+
+  const loopScheduler = createLoopScheduler({
+    nowMs: () => port.nowMs(),
+    onWindow: scheduleLoopWindow,
+  });
+  /** Запущен ли планировщик лупа. */
+  let loopRunning = false;
+
+  /**
+   * Запустить планировщик лупа с первым ударом.
+   *
+   * Пустому лупу незачем тикать: пока человек не стучал, окна всегда
+   * пусты. Запуск по первому удару, а не по старту сессии, оставляет
+   * «просто поговорить в микрофон» без лишнего таймера.
+   */
+  const ensureLoopRunning = (): void => {
+    if (loopRunning) return;
+    loopRunning = true;
+    loopScheduler.start();
+  };
+
+  /** Остановить планировщик лупа. */
+  const stopLoop = (): void => {
+    if (!loopRunning) return;
+    loopRunning = false;
+    loopScheduler.stop();
+  };
+
+  /**
+   * Триггер: привязка действия решает, что сделать.
+   *
+   * Живой удар звучит сразу («фан-дубль», docs/POSTANOVKA.md §8.3): связь
+   * «я постучал — и вот это прозвучало» важнее идеальной сетки. В луп удар
+   * ложится в свой шаг и с этого момента повторяется.
+   */
+  const handleTrigger = (event: TriggerEvent): void => {
+    const actions = routeActions(registry.actionBindings, event);
+    if (actions.length === 0) return;
+
+    for (const action of actions) {
+      if (action !== 'percussion.hit') continue;
+
+      port.trigger(action, event.strength, port.nowMs());
+
+      const recorded = recordHit(
+        { grid: currentGrid(), bars: loopBars(), hits: pattern.hits },
+        event.tsMs,
+        event.strength,
+      );
+      if (recorded === null) continue;
+      pattern = recorded.pattern;
+      ensureLoopRunning();
+      lastHit = {
+        verdict: gradeTap(recorded.deltaMs).verdict,
+        deltaMs: recorded.deltaMs,
+      };
+      hitDeltas.push(recorded.deltaMs);
+      if (hitDeltas.length > HIT_DELTAS_LIMIT) {
+        hitDeltas.splice(0, hitDeltas.length - HIT_DELTAS_LIMIT);
+      }
+      report = buildTimingReport(hitDeltas);
+    }
+
+    publishNow();
+  };
+
   const handleEvent = (event: InputEvent): void => {
     if (event.kind === 'axis') {
       channels.set(event.channel, event.value);
@@ -303,9 +483,10 @@ export const createSession = (deps: {
       return;
     }
 
-    // Триггер в M1 ничего не делает: ритм — M2. Но он и не должен ронять
-    // сессию: удар приходит по каждому кадру, и падение на нём остановило бы
-    // весь инструмент.
+    if (event.kind === 'trigger') {
+      handleTrigger(event);
+      return;
+    }
   };
 
   const start = async (): Promise<void> => {
@@ -375,6 +556,10 @@ export const createSession = (deps: {
     // Старт, который ещё идёт, отменяется: когда он дойдёт до конца, сессия
     // не должна перейти в «слушает» — источника уже нет.
     startEpoch += 1;
+
+    // Планировщик останавливается первым: его окна наполняют будущее звуком,
+    // и держать их после остановки — значит доигрывать луп без источника.
+    stopLoop();
 
     for (const adapter of registry.adapters) {
       try {

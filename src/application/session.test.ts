@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createRegistry } from '~/application/registry';
 import type { Registry } from '~/application/registry';
 import { createSession } from '~/application/session';
-import type { SessionScheduler } from '~/application/session';
+import type { LoopSchedulerFactory, SessionScheduler } from '~/application/session';
 import { noteName } from '~/domain/audio/noteMath';
-import type { Binding } from '~/domain/binding/types';
+import type { ActionBinding, Binding } from '~/domain/binding/types';
 import { defaultTransform } from '~/domain/binding/types';
 import type {
   AdapterContext,
@@ -23,15 +23,26 @@ const identityTransform = { ...defaultTransform, deadzone: 0 };
 /** Порядок вызовов `applyParam`: [id, value]. */
 type AppliedCall = readonly [ParamId, number];
 
-const makePort = (): { readonly port: SoundPort; readonly calls: AppliedCall[] } => {
+/** Порядок вызовов `trigger`: [action, strength, at]. */
+type TriggerCall = readonly [string, number, number | undefined];
+
+const makePort = (): {
+  readonly port: SoundPort;
+  readonly calls: AppliedCall[];
+  readonly triggers: TriggerCall[];
+} => {
   const calls: AppliedCall[] = [];
+  const triggers: TriggerCall[] = [];
   const port: SoundPort = {
     nowMs: () => 1234,
     applyParam: (id, value) => {
       calls.push([id, value]);
     },
+    trigger: (action, strength, atMs) => {
+      triggers.push([action, strength, atMs]);
+    },
   };
-  return { port, calls };
+  return { port, calls, triggers };
 };
 
 /**
@@ -95,12 +106,14 @@ const makeRegistry = (
   bindings: readonly Binding[],
   ranges: Readonly<Record<string, { readonly min: number; readonly max: number }>> = {},
   scales: Readonly<Record<string, ChannelScale>> = {},
+  actionBindings: readonly ActionBinding[] = [],
 ): Registry => ({
   adapters,
   capabilities: adapters.flatMap((adapter) => adapter.capabilities),
   axisRange: (channel) => ranges[channel],
   axisScale: (channel) => scales[channel],
   bindings,
+  actionBindings,
 });
 
 const binding = (
@@ -744,5 +757,176 @@ describe('сессия: ось микрофона по-настоящему', ()
     session.handleEvent(axisEvent('mic.pitch', 0, 'mic', 0));
 
     expect(session.state().note).toBeNull();
+  });
+});
+
+describe('сессия: ритм', () => {
+  /** Привязка действия «удар заглушки → перкуссия». */
+  const hitBinding = (enabled = true): ActionBinding => ({
+    id: 'test.test.hit=>percussion.hit',
+    source: 'test',
+    channel: 'test.hit',
+    action: 'percussion.hit',
+    enabled,
+    priority: 10,
+  });
+
+  /**
+   * Планировщик лупа вручную: окна выдаёт тест, а не таймер.
+   *
+   * Настоящие таймеры в юнит-тесте — это зависимость от реального времени:
+   * окно проверяется вызовом, а не ожиданием.
+   */
+  const makeLoopScheduler = (): {
+    readonly factory: LoopSchedulerFactory;
+    readonly fire: (fromMs: number, toMs: number) => void;
+    readonly starts: () => number;
+    readonly stops: () => number;
+  } => {
+    let onWindow: (fromMs: number, toMs: number) => void = () => undefined;
+    let starts = 0;
+    let stops = 0;
+    return {
+      factory: (options) => {
+        onWindow = options.onWindow;
+        return {
+          start: () => {
+            starts += 1;
+          },
+          stop: () => {
+            stops += 1;
+          },
+        };
+      },
+      fire: (fromMs, toMs) => {
+        onWindow(fromMs, toMs);
+      },
+      starts: () => starts,
+      stops: () => stops,
+    };
+  };
+
+  it('удар звучит сразу и записывается в луп', () => {
+    const adapter = makeAdapter();
+    const { port, triggers } = makePort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    session.handleEvent(triggerEvent());
+
+    // Живой удар — «фан-дубль»: звучит в момент события, а не в свой шаг.
+    expect(triggers).toEqual([['percussion.hit', 0.8, 1234]]);
+    // 300 мс при 120 BPM (шаг 125 мс) — ближайший шаг 2 (250 мс).
+    expect(session.state().rhythm.pattern.hits).toEqual([{ step: 2, strength: 0.8 }]);
+    expect(session.state().rhythm.lastHit).toEqual({ verdict: 'late', deltaMs: 50 });
+    expect(loop.starts()).toBe(1);
+  });
+
+  it('отчёт точности накапливается по ударам', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler().factory,
+    });
+
+    session.handleEvent(triggerEvent());
+    session.handleEvent({ ...triggerEvent(), tsMs: 262 });
+
+    const rhythm = session.state().rhythm;
+    // Второй удар лёг в тот же шаг: на доле один голос, а не два.
+    expect(rhythm.pattern.hits).toHaveLength(1);
+    expect(rhythm.report.total).toBe(2);
+    expect(rhythm.report.hits).toBe(2);
+    expect(rhythm.report.byVerdict.late).toBe(1);
+    expect(rhythm.report.byVerdict.tight).toBe(1);
+  });
+
+  it('отключённая привязка действия не звучит и не пишет луп', () => {
+    const adapter = makeAdapter();
+    const { port, triggers } = makePort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding(false)]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    session.handleEvent(triggerEvent());
+
+    expect(triggers).toEqual([]);
+    expect(session.state().rhythm.pattern.hits).toEqual([]);
+    expect(loop.starts()).toBe(0);
+  });
+
+  it('планировщик проигрывает записанный луп в окне', async () => {
+    const adapter = makeAdapter();
+    const { port, triggers } = makePort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    session.handleEvent(triggerEvent());
+    triggers.length = 0;
+
+    // Луп: 2 такта × 16 шагов × 125 мс = 4000 мс. Удар шага 2 (250 мс)
+    // повторяется на 4250 мс — окно [4150, 4350) должно его сыграть.
+    loop.fire(4150, 4350);
+    expect(triggers).toEqual([['percussion.hit', 0.8, 4250]]);
+  });
+
+  it('остановка сессии глушит планировщик лупа', async () => {
+    const adapter = makeAdapter();
+    const { port, triggers } = makePort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    session.handleEvent(triggerEvent());
+    session.stop();
+    triggers.length = 0;
+
+    loop.fire(4150, 4350);
+    expect(triggers).toEqual([]);
+    expect(loop.stops()).toBe(1);
+  });
+
+  it('настоящий реестр ведёт mic.hit в перкуссию', () => {
+    const { port, triggers } = makePort();
+    const session = createSession({
+      registry: createRegistry(),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler().factory,
+    });
+
+    session.handleEvent({
+      kind: 'trigger',
+      source: 'mic',
+      channel: 'mic.hit',
+      tsMs: 300,
+      strength: 0.8,
+    });
+
+    expect(triggers).toEqual([['percussion.hit', 0.8, 1234]]);
+    expect(session.state().rhythm.pattern.hits).toHaveLength(1);
   });
 });

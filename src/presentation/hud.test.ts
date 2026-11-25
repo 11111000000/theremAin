@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import type { SessionNote, SessionState } from '~/application/session';
+import type { SessionRhythm } from '~/application/session';
+import { emptyLoop } from '~/domain/pattern/loop';
+import { buildTimingReport } from '~/domain/timing/grade';
 import { hudView } from '~/presentation/hud';
 
 /** Типографский минус: в тесте он записан кодом, чтобы не потеряться при копировании. */
@@ -13,6 +16,13 @@ const makeNote = (overrides: Partial<SessionNote> = {}): SessionNote => ({
   ...overrides,
 });
 
+const makeRhythm = (overrides: Partial<SessionRhythm> = {}): SessionRhythm => ({
+  pattern: emptyLoop(2),
+  lastHit: null,
+  report: buildTimingReport([]),
+  ...overrides,
+});
+
 const makeState = (overrides: Partial<SessionState> = {}): SessionState => ({
   mode: 'idle',
   channels: new Map<string, number>(),
@@ -20,6 +30,7 @@ const makeState = (overrides: Partial<SessionState> = {}): SessionState => ({
   notes: [],
   log: [],
   params: new Map<string, number>(),
+  rhythm: makeRhythm(),
   ...overrides,
 });
 
