@@ -30,6 +30,7 @@ const makeState = (overrides: Partial<SessionState> = {}): SessionState => ({
   notes: [],
   log: [],
   params: new Map<string, number>(),
+  sources: new Map<string, boolean>(),
   rhythm: makeRhythm(),
   ...overrides,
 });

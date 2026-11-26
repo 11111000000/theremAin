@@ -149,6 +149,14 @@ export interface InputAdapter {
   readonly id: SourceId;
   readonly title: string;
   readonly capabilities: readonly Capability[];
+  /**
+   * Запускать ли источник вместе с сессией.
+   *
+   * Камера запрашивает заметное разрешение и по умолчанию выключена
+   * (docs/POSTANOVKA.md §10): её включает отдельная кнопка через
+   * `session.startSource`. Не указано — источник стартует с сессией.
+   */
+  readonly autoStart?: boolean;
 
   /** Запросить разрешения и начать отдавать события. */
   start(ctx: AdapterContext): void | Promise<void>;

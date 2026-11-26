@@ -27,7 +27,9 @@ const crossLayer = (patterns) => [
 
 export default [
   {
-    ignores: ['dist/**', 'node_modules/**', 'coverage/**'],
+    // public — локальные активы MediaPipe (wasm и модель): сгенерированный
+    // код, линтеру не подчиняется и линтеру не нужен.
+    ignores: ['dist/**', 'node_modules/**', 'coverage/**', 'public/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

@@ -131,10 +131,32 @@ const bindingsEditor = createBindingsEditor({
   },
 });
 
+/**
+ * Кнопка камеры: отдельная от микрофона, потому что разрешение на видео —
+ * отдельное согласие (docs/POSTANOVKA.md §10). Начало помечено в
+ * `startSource` → жест пользователя → iOS не откажет в камере.
+ */
+const cameraButton = document.createElement('button');
+cameraButton.className = 'hud__button';
+cameraButton.type = 'button';
+cameraButton.textContent = 'Включить камеру';
+cameraButton.addEventListener('click', () => {
+  if (session.state().sources.get('camera') ?? false) {
+    session.stopSource('camera');
+  } else {
+    void session.startSource('camera');
+  }
+});
+session.subscribe((state) => {
+  cameraButton.textContent = (state.sources.get('camera') ?? false)
+    ? 'Выключить камеру'
+    : 'Включить камеру';
+});
+
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(hud.element, rhythmOverlay.element, bindingsEditor.element, problem);
+  root.append(hud.element, cameraButton, rhythmOverlay.element, bindingsEditor.element, problem);
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }
