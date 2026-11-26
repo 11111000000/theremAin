@@ -44,6 +44,8 @@ import { createHud } from '~/presentation/hud';
 import { createRhythmOverlay } from '~/presentation/overlay';
 import { createParrotPanel } from '~/presentation/parrot';
 import { createBindingsEditor } from '~/presentation/bindings';
+import { createSourceButtons } from '~/presentation/sourceButtons';
+import { pulseHaptic } from '~/infrastructure/haptics';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
 let engine: AudioEngine | null = null;
@@ -61,6 +63,9 @@ const port: SoundPort = {
   },
   trigger: (action, strength, atMs) => {
     engine?.port.trigger(action, strength, atMs);
+    // Тактильное подтверждение удара: пульс синхронен звуку, потому что
+    // стоит в том же вызове триггера (M6).
+    if (action === 'percussion.hit') pulseHaptic(strength);
   },
 };
 
@@ -138,31 +143,27 @@ const bindingsEditor = createBindingsEditor({
 });
 
 /**
- * Кнопка камеры: отдельная от микрофона, потому что разрешение на видео —
- * отдельное согласие (docs/POSTANOVKA.md §10). Начало помечено в
- * `startSource` → жест пользователя → iOS не откажет в камере.
+ * Кнопки ручных источников (камера, MIDI): разрешение — отдельное согласие,
+ * поэтому старт только по явному жесту (docs/POSTANOVKA.md §10). Список
+ * собирается из реестра — новый «ручной» источник появляется сам.
  */
-const cameraButton = document.createElement('button');
-cameraButton.className = 'hud__button';
-cameraButton.type = 'button';
-cameraButton.textContent = 'Включить камеру';
-cameraButton.addEventListener('click', () => {
-  if (session.state().sources.get('camera') ?? false) {
-    session.stopSource('camera');
-  } else {
-    void session.startSource('camera');
-  }
-});
-session.subscribe((state) => {
-  cameraButton.textContent = (state.sources.get('camera') ?? false)
-    ? 'Выключить камеру'
-    : 'Включить камеру';
-});
+const sourceButtons = createSourceButtons({ session, registry });
 
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(hud.element, cameraButton, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element, problem);
+  root.append(hud.element, sourceButtons.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element, problem);
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
+}
+
+/**
+ * Service worker: офлайн-режим (FR-10). Навигация — network-first (деплой
+ * не должен вечно отдавать старый index), хешированные ассеты —
+ * cache-first: имя с хешем меняется вместе с содержимым.
+ */
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {
+    /* офлайн-режим не завёлся — приложение всё равно работает */
+  });
 }

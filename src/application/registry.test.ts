@@ -33,6 +33,8 @@ describe('реестр адаптеров и привязок', () => {
       'keys',
       'motion',
       'camera',
+      'pad',
+      'midi',
     ]);
   });
 

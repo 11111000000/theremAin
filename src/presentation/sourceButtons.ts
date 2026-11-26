@@ -1,0 +1,72 @@
+/**
+ * Кнопки источников «по кнопке» (камера, MIDI).
+ *
+ * Источники с `autoStart: false` сессией не запускаются: им нужен явный
+ * жест с объяснением, что будет видно/услышано. Кнопки собираются из
+ * реестра — новый «ручной» источник появляется сам, без правки main.
+ */
+
+import type { Registry } from '~/application/registry';
+import type { Session } from '~/application/session';
+
+/** Подпись кнопки источника. */
+export const sourceButtonLabel = (title: string, started: boolean): string =>
+  started ? `Выключить: ${title}` : `Включить: ${title}`;
+
+export type SourceButtonsOptions = {
+  readonly session: Session;
+  readonly registry: Registry;
+};
+
+export type SourceButtons = {
+  readonly element: HTMLElement;
+  readonly destroy: () => void;
+};
+
+const BUTTON_CLASS = 'hud__button';
+
+/** Создать блок кнопок ручных источников. */
+export const createSourceButtons = (options: SourceButtonsOptions): SourceButtons => {
+  const { session, registry } = options;
+  const root = document.createElement('div');
+  root.className = 'sources';
+
+  const manual = registry.adapters.filter((adapter) => adapter.autoStart === false);
+  const buttons = new Map<string, HTMLButtonElement>();
+
+  for (const adapter of manual) {
+    const button = document.createElement('button');
+    button.className = BUTTON_CLASS;
+    button.type = 'button';
+    button.textContent = sourceButtonLabel(adapter.title, false);
+    button.addEventListener('click', () => {
+      const started = session.state().sources.get(adapter.id) ?? false;
+      if (started) {
+        session.stopSource(adapter.id);
+      } else {
+        void session.startSource(adapter.id);
+      }
+    });
+    buttons.set(adapter.id, button);
+    root.append(button);
+  }
+
+  const render = (state: { readonly sources: ReadonlyMap<string, boolean> }): void => {
+    for (const adapter of manual) {
+      const button = buttons.get(adapter.id);
+      if (button === undefined) continue;
+      button.textContent = sourceButtonLabel(adapter.title, state.sources.get(adapter.id) ?? false);
+    }
+  };
+
+  const unsubscribe = session.subscribe(render);
+  render(session.state());
+
+  return {
+    element: root,
+    destroy: () => {
+      unsubscribe();
+      root.replaceChildren();
+    },
+  };
+};
