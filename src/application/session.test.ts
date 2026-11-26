@@ -991,3 +991,43 @@ describe('сессия: живая перепривязка', () => {
     expect(triggers).toEqual([]);
   });
 });
+
+describe('сессия: доставка ударов в «Повторяй»', () => {
+  /** Привязка действия «удар заглушки → перкуссия» (как в ритм-тестах). */
+  const hitBinding = (enabled = true): ActionBinding => ({
+    id: 'test.test.hit=>percussion.hit',
+    source: 'test',
+    channel: 'test.hit',
+    action: 'percussion.hit',
+    enabled,
+    priority: 10,
+  });
+
+  /** Планировщик лупа вручную: окна выдаёт тест, а не таймер. */
+  const makeLoopScheduler = (): LoopSchedulerFactory => (options) => ({
+    start: () => options.onWindow(0, 0),
+    stop: () => undefined,
+  });
+
+  it('перкуссионный триггер доходит до режима, оси — нет', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const hits: { timeMs: number; strength: number }[] = [];
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+      parrot: {
+        handleHit: (timeMs, strength) => {
+          hits.push({ timeMs, strength });
+        },
+      },
+    });
+
+    session.handleEvent(triggerEvent());
+    session.handleEvent(axisEvent('test.axis', 1));
+
+    expect(hits).toEqual([{ timeMs: 300, strength: 0.8 }]);
+  });
+});

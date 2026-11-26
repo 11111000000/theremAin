@@ -26,6 +26,7 @@
  * импортов — и ошибку в нём по-прежнему видно только сборщику.
  */
 import { createRegistry } from '~/application/registry';
+import { createParrotMode } from '~/application/parrotMode';
 import { createSession } from '~/application/session';
 import {
   exportProfile,
@@ -41,6 +42,7 @@ import { createAudioEngine } from '~/infrastructure/audio/engine';
 import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
 import { createRhythmOverlay } from '~/presentation/overlay';
+import { createParrotPanel } from '~/presentation/parrot';
 import { createBindingsEditor } from '~/presentation/bindings';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
@@ -64,7 +66,10 @@ const port: SoundPort = {
 
 const registry = createRegistry();
 const params = createDefaultParamBank();
-const session = createSession({ registry, port, params });
+// Режим «Повторяй»: тот же отложенный порт (звука ещё нет — это нормально,
+// режим просто не сможет играть демо до первого включения микрофона).
+const parrot = createParrotMode({ port });
+const session = createSession({ registry, port, params, parrot });
 
 /**
  * Восстановить активный профиль: перезагрузка страницы не должна сбрасывать
@@ -115,6 +120,7 @@ const hud = createHud({
   },
 });
 
+const parrotPanel = createParrotPanel({ parrot });
 const rhythmOverlay = createRhythmOverlay({ session });
 
 const bindingsEditor = createBindingsEditor({
@@ -156,7 +162,7 @@ session.subscribe((state) => {
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(hud.element, cameraButton, rhythmOverlay.element, bindingsEditor.element, problem);
+  root.append(hud.element, cameraButton, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element, problem);
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }
