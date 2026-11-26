@@ -19,6 +19,8 @@ import { createMotionAdapter } from '~/infrastructure/adapters/motionAdapter';
 import { createKeysAdapter } from '~/infrastructure/adapters/keysAdapter';
 import { createPointerAdapter } from '~/infrastructure/adapters/pointerAdapter';
 import { createCameraAdapter } from '~/infrastructure/adapters/cameraAdapter';
+import { createGamepadAdapter } from '~/infrastructure/adapters/gamepadAdapter';
+import { createMidiAdapter } from '~/infrastructure/adapters/midiAdapter';
 
 export type Registry = {
   /** Источники входа: их сессия запускает и останавливает. */
@@ -157,6 +159,8 @@ export const createRegistry = (): Registry => {
     createKeysAdapter(),
     createMotionAdapter(),
     createCameraAdapter(),
+    createGamepadAdapter(),
+    createMidiAdapter(),
   ];
 
   const capabilities: readonly Capability[] = adapters.flatMap(
