@@ -99,6 +99,8 @@ export type SessionState = {
   readonly log: readonly string[];
   /** Значения параметров, применённых к звуку. */
   readonly params: ReadonlyMap<ParamId, number>;
+  /** Какие источники сейчас запущены (id → запущен). */
+  readonly sources: ReadonlyMap<string, boolean>;
   /** Ритм: луп и точность ударов. */
   readonly rhythm: SessionRhythm;
 };
@@ -130,6 +132,15 @@ export type LoopSchedulerFactory = (options: {
 export type Session = {
   readonly start: () => Promise<void>;
   readonly stop: () => void;
+  /**
+   * Запустить один источник по кнопке (камера, FR-08).
+   *
+   * Источники с `autoStart: false` сессией не запускаются: им нужен
+   * явный жест пользователя с объяснением, что будет видно.
+   */
+  readonly startSource: (sourceId: string) => Promise<void>;
+  /** Остановить один источник; неизвестный id — пустой номер. */
+  readonly stopSource: (sourceId: string) => void;
   readonly handleEvent: (event: InputEvent) => void;
   /**
    * Заменить привязки на лету (FR-14).
@@ -257,6 +268,8 @@ export const createSession = (deps: {
   let actionBindings: readonly ActionBinding[] = registry.actionBindings;
 
   let mode: SessionMode = 'idle';
+  /** Запущенные источники: включённые по кнопке — тоже здесь. */
+  const startedSources = new Set<string>();
   const channels = new Map<string, number>();
   const applied = new Map<ParamId, number>();
   const log: string[] = [];
@@ -318,6 +331,9 @@ export const createSession = (deps: {
     notes: [...notes],
     log: [...log],
     params: new Map(applied),
+    sources: new Map(
+      registry.adapters.map((adapter) => [adapter.id, startedSources.has(adapter.id)]),
+    ),
     rhythm: { pattern, lastHit, report },
   });
 
@@ -519,18 +535,7 @@ export const createSession = (deps: {
     startEpoch += 1;
     const epoch = startEpoch;
 
-    const ctx: AdapterContext = {
-      // Время — из звуковых часов: два разных счётчика в одном приложении
-      // означают, что событие пришло «не вовремя» относительно звука.
-      nowMs: () => port.nowMs(),
-      emit: (event) => {
-        handleEvent(event);
-      },
-      requestPermission: requestMicrophonePermission,
-      log: (message) => {
-        appendLog(message);
-      },
-    };
+    const ctx = adapterContext();
 
     const run = async (): Promise<void> => {
       // Предыдущий запуск, если он ещё идёт, надо дождаться: два входа в
@@ -543,6 +548,10 @@ export const createSession = (deps: {
           appendLog('Запуск отменён: сессия выключена до конца старта');
           return;
         }
+        // Камера и другие «по кнопке» — не здесь: сессия стартует только
+        // источники, которые играют сразу (docs/POSTANOVKA.md §10).
+        if (adapter.autoStart === false) continue;
+        if (startedSources.has(adapter.id)) continue;
         try {
           await adapter.start(ctx);
         } catch (error) {
@@ -551,11 +560,13 @@ export const createSession = (deps: {
           appendLog(`Источник «${adapter.title}»: не удалось запустить — ${errorText(error)}`);
         }
         if (epoch !== startEpoch) {
-          // Пока шёл запуск, сессию остановили: дальше запускать нечего, и
-          // «слушает» она больше не станет.
+          // Пока шёл запуск, сессию остановили: stop() уже закрыл все
+          // источники (в том числе этот, если он успел запуститься), и в
+          // учёт запущенных записывать его нельзя.
           appendLog('Запуск отменён: сессия выключена до конца старта');
           return;
         }
+        startedSources.add(adapter.id);
       }
 
       if (epoch !== startEpoch) return;
@@ -566,7 +577,51 @@ export const createSession = (deps: {
     const started = run();
     pendingStart = started;
     await started;
-    if (pendingStart === started) pendingStart = null;
+      if (pendingStart === started) pendingStart = null;
+  };
+
+  /**
+   * Контекст адаптеров один на сессию: события и время общие. Запрос
+   * разрешения здесь — микрофонный, потому что микрофон — единственный
+   * автостартовый источник, которому оно нужно.
+   */
+  const adapterContext = (): AdapterContext => ({
+    // Время — из звуковых часов: два разных счётчика в одном приложении
+    // означают, что событие пришло «не вовремя» относительно звука.
+    nowMs: () => port.nowMs(),
+    emit: (event) => {
+      handleEvent(event);
+    },
+    requestPermission: requestMicrophonePermission,
+    log: (message) => {
+      appendLog(message);
+    },
+  });
+
+  const startSource = async (sourceId: string): Promise<void> => {
+    const adapter = registry.adapters.find((candidate) => candidate.id === sourceId);
+    if (adapter === undefined) return;
+    if (startedSources.has(sourceId)) return;
+
+    try {
+      await adapter.start(adapterContext());
+      startedSources.add(sourceId);
+    } catch (error) {
+      appendLog(`Источник «${adapter.title}»: не удалось запустить — ${errorText(error)}`);
+    }
+    publishNow();
+  };
+
+  const stopSource = (sourceId: string): void => {
+    const adapter = registry.adapters.find((candidate) => candidate.id === sourceId);
+    if (adapter === undefined || !startedSources.has(sourceId)) return;
+    try {
+      adapter.stop();
+    } catch (error) {
+      appendLog(`Источник «${adapter.title}»: не удалось остановить — ${errorText(error)}`);
+    }
+    startedSources.delete(sourceId);
+    publishNow();
   };
 
   const stop = (): void => {
@@ -580,11 +635,14 @@ export const createSession = (deps: {
 
     for (const adapter of registry.adapters) {
       try {
-        adapter.stop();
+        if (startedSources.has(adapter.id) || adapter.autoStart !== false) {
+          adapter.stop();
+        }
       } catch (error) {
         appendLog(`Источник «${adapter.title}»: не удалось остановить — ${errorText(error)}`);
       }
     }
+    startedSources.clear();
     mode = 'idle';
     // Ноты нет: источник выключен, а застывшая нота вводила бы в
     // заблуждение («инструмент помнит последнее, что играли»).
@@ -602,6 +660,8 @@ export const createSession = (deps: {
   return {
     start,
     stop,
+    startSource,
+    stopSource,
     handleEvent,
     setBindings,
     // Живой снимок, а не последний опубликованный: публикация склеивается в

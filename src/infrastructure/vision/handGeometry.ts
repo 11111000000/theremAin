@@ -1,0 +1,130 @@
+/**
+ * Геометрия руки: landmarks MediaPipe → музыкальные измерения.
+ *
+ * Чистые функции без Web API: на входе точки, на выходе числа 0…1. Так
+ * вся математика («что такое высота ладони») проверяется тестами на
+ * синтетических руках, а адаптер остаётся тонкой обёрткой над камерой.
+ *
+ * Почему 2D, а не z: глубина у MediaPipe шумнее самих координат кадра, и
+ * «глубина ладони» честнее меряется видимый размер кисти — ближе рука,
+ * крупнее кисть. z используется только как tie-breaker, по сути — не
+ * используется вовсе.
+ */
+
+/** Точка landmark: доли кадра (x, y) и условная глубина (z). */
+export type HandPoint = {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+};
+
+/** Измерения одной руки: всё в шкале 0…1. */
+export type HandMeasurements = {
+  /** Высота ладони: 0 — рука внизу кадра, 1 — вверху. */
+  readonly height: number;
+  /** Видимый размер кисти: 0 — далеко, 1 — вплотную к камере. */
+  readonly depth: number;
+  /** Раскрытость: 0 — кулак, 1 — раскрытая ладонь. */
+  readonly openness: number;
+  /** Дистанция щипка, нормированная размером кисти: 0 — сомкнута. */
+  readonly pinchDistance: number;
+};
+
+// Индексы landmarks MediaPipe Hands (docs/INPUT-BUS.md §7).
+const WRIST = 0;
+const THUMB_TIP = 4;
+const INDEX_TIP = 8;
+const INDEX_MCP = 5;
+const MIDDLE_MCP = 9;
+const RING_MCP = 13;
+const PINKY_MCP = 17;
+const MIDDLE_TIP = 12;
+const RING_TIP = 16;
+const PINKY_TIP = 20;
+
+/** Вершины ладони: запястье и основания пальцев — центр и размер кисти. */
+const PALM: readonly number[] = [WRIST, INDEX_MCP, MIDDLE_MCP, RING_MCP, PINKY_MCP];
+
+/** Кончики пальцев (без большого): раскрытость — по ним. */
+const FINGER_TIPS: readonly number[] = [INDEX_TIP, MIDDLE_TIP, RING_TIP, PINKY_TIP];
+
+/** Y поднятой ладони, доли кадра: выше — уже за краем комфортной зоны. */
+const HEIGHT_TOP_Y = 0.15;
+
+/** Y опущенной ладони, доли кадра. */
+const HEIGHT_BOTTOM_Y = 0.85;
+
+/** Видимый размер кисти «рука далеко», доли ширины кадра. */
+const DEPTH_MIN = 0.08;
+
+/** Видимый размер кисти «рука у камеры», доли ширины кадра. */
+const DEPTH_MAX = 0.28;
+
+/** Отношение кончик-запястье к кисти у кулака. */
+const OPENNESS_FIST = 0.9;
+
+/** Отношение кончик-запястье к кисти у раскрытой ладони. */
+const OPENNESS_OPEN = 1.7;
+
+const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
+
+const distance2D = (a: HandPoint, b: HandPoint): number => Math.hypot(a.x - b.x, a.y - b.y);
+
+const point = (landmarks: readonly HandPoint[], index: number): HandPoint => {
+  const found = landmarks[index];
+  if (found === undefined) {
+    // Битый набор landmarks — не исключение, а «руки нет»: адаптер
+    // истолкует null как отсутствие руки, не уронив цикл камеры.
+    throw new RangeError(`landmark ${index} отсутствует`);
+  }
+  return found;
+};
+
+/**
+ * Измерить руку по её landmarks.
+ *
+ * Нечисловые координаты и битый набор — null: у испорченного кадра нет
+ * измерений, и подставлять вместо них нули значило бы дёргать параметры.
+ */
+export const measureHand = (
+  landmarks: readonly HandPoint[],
+): HandMeasurements | null => {
+  if (landmarks.length < 21) return null;
+
+  const finite = landmarks.every(
+    (point) => Number.isFinite(point.x) && Number.isFinite(point.y),
+  );
+  if (!finite) return null;
+
+  try {
+    const wrist = point(landmarks, WRIST);
+    const middleMcp = point(landmarks, MIDDLE_MCP);
+    const thumbTip = point(landmarks, THUMB_TIP);
+    const indexTip = point(landmarks, INDEX_TIP);
+
+    // Размер кисти — базовая единица всех нормировок: он не зависит от
+    // разрешения камеры и позиции в кадре.
+    const handSize = distance2D(wrist, middleMcp);
+    if (handSize <= 0) return null;
+
+    let palmY = 0;
+    for (const index of PALM) palmY += point(landmarks, index).y;
+    palmY /= PALM.length;
+
+    let tipsSpan = 0;
+    for (const index of FINGER_TIPS) {
+      tipsSpan += distance2D(wrist, point(landmarks, index));
+    }
+    tipsSpan /= FINGER_TIPS.length;
+
+    return {
+      // Линейная карта palmY: TOP → 1 (рука вверху), BOTTOM → 0.
+      height: clamp01((HEIGHT_BOTTOM_Y - palmY) / (HEIGHT_BOTTOM_Y - HEIGHT_TOP_Y)),
+      depth: clamp01((handSize - DEPTH_MIN) / (DEPTH_MAX - DEPTH_MIN)),
+      openness: clamp01((tipsSpan / handSize - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
+      pinchDistance: distance2D(thumbTip, indexTip) / handSize,
+    };
+  } catch {
+    return null;
+  }
+};

@@ -25,6 +25,7 @@ const makeState = (rhythm: SessionRhythm): SessionState => ({
   notes: [],
   log: [],
   params: new Map<string, number>(),
+  sources: new Map<string, boolean>(),
   rhythm,
 });
 

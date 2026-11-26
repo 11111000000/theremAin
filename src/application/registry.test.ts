@@ -27,7 +27,13 @@ const EXPECTED_BINDINGS: readonly {
 describe('реестр адаптеров и привязок', () => {
   it('объявляет источники по умолчанию: микрофон, касание, клавиатура, движение', () => {
     const registry = createRegistry();
-    expect(registry.adapters.map((adapter) => adapter.id)).toEqual(['mic', 'pointer', 'keys', 'motion']);
+    expect(registry.adapters.map((adapter) => adapter.id)).toEqual([
+      'mic',
+      'pointer',
+      'keys',
+      'motion',
+      'camera',
+    ]);
   });
 
   it('собирает каналы всех адаптеров в один список', () => {
@@ -39,6 +45,8 @@ describe('реестр адаптеров и привязок', () => {
     expect(channels).toContain('pointer.x');
     expect(channels).toContain('keys.key');
     expect(channels).toContain('motion.tilt');
+    expect(channels).toContain('hand.height');
+    expect(channels).toContain('hand.pinch');
   });
 
   it('привязки по умолчанию совпадают с ожидаемыми', () => {
