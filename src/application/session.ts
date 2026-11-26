@@ -259,6 +259,13 @@ export const createSession = (deps: {
   readonly params: ParamBank;
   readonly scheduler?: SessionScheduler;
   readonly createLoopScheduler?: LoopSchedulerFactory;
+  /**
+   * Приёмник ударов для режима «Повторяй»: сессия доставляет туда каждый
+   * перкуссионный триггер, а режим сам игнорирует чужие фазы.
+   */
+  readonly parrot?: {
+    readonly handleHit: (timeMs: number, strength: number) => void;
+  };
 }): Session => {
   const { registry, port, params } = deps;
   const scheduler = deps.scheduler ?? defaultScheduler;
@@ -468,6 +475,9 @@ export const createSession = (deps: {
       }
       report = buildTimingReport(hitDeltas);
     }
+
+    // Режим «Повторяй» получает тот же удар: игнорирует чужие фазы сам.
+    deps.parrot?.handleHit(event.tsMs, event.strength);
 
     publishNow();
   };
