@@ -124,7 +124,30 @@ export type NoteEvent = {
   readonly vibratoCents: number;
 };
 
-export type InputEvent = AxisEvent | TriggerEvent | NoteEvent;
+/** Точка в пространстве кадра: доли кадра и глубина. */
+export type Point3 = {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+};
+
+/**
+ * Событие точек: геометрия кадра (скелет руки, контуры).
+ *
+ * Отдельный вид события, а не ось: точек много, они не «значение», а
+ * рисунок. Привязки их не крутят (движок привязок берёт только оси), но
+ * интерфейс рисует — без этого камера работает вслепую.
+ */
+export type PointsEvent = {
+  readonly kind: 'points';
+  readonly source: SourceId;
+  readonly channel: string;
+  /** Мс аудио-часов сценария. */
+  readonly tsMs: number;
+  readonly points: readonly Point3[];
+};
+
+export type InputEvent = AxisEvent | TriggerEvent | NoteEvent | PointsEvent;
 
 /** Что адаптеру даёт приложение. */
 export interface AdapterContext {

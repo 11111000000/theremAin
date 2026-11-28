@@ -768,6 +768,83 @@ describe('сессия: ось микрофона по-настоящему', ()
   });
 });
 
+describe('сессия: запись лупа и геометрия', () => {
+  /** Привязка действия «удар заглушки → перкуссия». */
+  const hitBinding = (enabled = true): ActionBinding => ({
+    id: 'test.test.hit=>percussion.hit',
+    source: 'test',
+    channel: 'test.hit',
+    action: 'percussion.hit',
+    enabled,
+    priority: 10,
+  });
+
+  /** Планировщик лупа вручную: окна выдаёт тест, а не таймер. */
+  const makeLoopScheduler = (): LoopSchedulerFactory => (options) => ({
+    start: () => options.onWindow(0, 0),
+    stop: () => undefined,
+  });
+
+  it('запись выключается и удары перестают попадать в луп', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    session.handleEvent(triggerEvent());
+    expect(session.state().rhythm.pattern.hits).toHaveLength(1);
+
+    session.setRecording(false);
+    expect(session.state().rhythm.recording).toBe(false);
+    session.handleEvent({ ...triggerEvent(), tsMs: 500 });
+    expect(session.state().rhythm.pattern.hits).toHaveLength(1);
+
+    // Включили запись снова — удар снова попадает в луп (другая доля).
+    session.setRecording(true);
+    session.handleEvent({ ...triggerEvent(), tsMs: 700 });
+    expect(session.state().rhythm.pattern.hits).toHaveLength(2);
+  });
+
+  it('событие точек попадает в состояние для отрисовки', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    session.handleEvent({
+      kind: 'points',
+      source: 'camera',
+      channel: 'hand.points',
+      tsMs: 100,
+      points: [{ x: 0.1, y: 0.2, z: 0 }],
+    });
+
+    expect(session.state().points.get('hand.points')).toHaveLength(1);
+  });
+
+  it('бегунок лупа живёт в пределах цикла', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    const playhead = session.state().rhythm.playheadMs;
+    expect(playhead).toBeGreaterThanOrEqual(0);
+    // Порт отдаёт 1234 мс; период лупа — 32 шага по 125 мс = 4000 мс.
+    expect(playhead).toBeLessThan(4000);
+  });
+});
+
 describe('сессия: ритм', () => {
   /** Привязка действия «удар заглушки → перкуссия». */
   const hitBinding = (enabled = true): ActionBinding => ({

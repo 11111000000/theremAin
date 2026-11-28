@@ -28,11 +28,12 @@
 import { createBindingEngine } from '~/domain/binding/engine';
 import { routeActions } from '~/domain/binding/actions';
 import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
-import type { AdapterContext, AxisEvent, InputEvent, TriggerEvent } from '~/domain/bus/types';
+import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from '~/domain/bus/types';
 import type { ActionBinding, Binding } from '~/domain/binding/types';
+import { stepDurationMs } from '~/domain/grid/quantize';
 import type { GridSpec } from '~/domain/grid/types';
 import { bassNotesInRange } from '~/domain/bass/line';
-import { emptyLoop, hitsInRange, recordHit } from '~/domain/pattern/loop';
+import { emptyLoop, hitsInRange, recordHit, stepsInLoop } from '~/domain/pattern/loop';
 import type { LoopPattern } from '~/domain/pattern/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
 import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
@@ -90,6 +91,21 @@ export type SessionRhythm = {
    * иначе темп слышен только ушами и настраивается вслепую.
    */
   readonly tempoBpm: number;
+  /**
+   * Идёт ли запись ударов в луп.
+   *
+   * Запись — отдельное действие человека, а не побочный эффект игры:
+   * выключенная запись оставляет луп как есть, но новые удары в него не
+   * попадают.
+   */
+  readonly recording: boolean;
+  /**
+   * Бегунок лупа: где сейчас цикл, мс от его начала.
+   *
+   * Число нужно интерфейсу, чтобы показать, где в записи мы находимся;
+   * само по себе оно ничего не значит для звука.
+   */
+  readonly playheadMs: number;
 };
 
 /** Состояние сессии: всё, что нужно интерфейсу, и ничего лишнего. */
@@ -109,6 +125,13 @@ export type SessionState = {
   readonly sources: ReadonlyMap<string, boolean>;
   /** Ритм: луп и точность ударов. */
   readonly rhythm: SessionRhythm;
+  /**
+   * Последние точки по каналам геометрии (скелет руки и прочее).
+   *
+   * Нужны интерфейсу, чтобы нарисовать, что видит камера: без этого
+   * источник работает, но человек не понимает, что именно он делает.
+   */
+  readonly points: ReadonlyMap<string, readonly Point3[]>;
 };
 
 /**
@@ -163,6 +186,8 @@ export type Session = {
    * перезагрузки страницы.
    */
   readonly clearLoop: () => void;
+  /** Включить или выключить запись ударов в луп. */
+  readonly setRecording: (armed: boolean) => void;
   readonly state: () => SessionState;
   readonly subscribe: (listener: (state: SessionState) => void) => () => void;
 };
@@ -299,6 +324,10 @@ export const createSession = (deps: {
   const hitDeltas: number[] = [];
   let lastHit: SessionHit | null = null;
   let report: TimingReport = buildTimingReport(hitDeltas);
+  /** Запись ударов в луп включена по умолчанию: луп должен наполняться сам. */
+  let recording = true;
+  /** Последние точки геометрии по каналам (скелет руки). */
+  const points = new Map<string, readonly Point3[]>();
   const listeners = new Set<(state: SessionState) => void>();
   /** Публикация уже запланирована: следующая не нужна. */
   let publishScheduled = false;
@@ -344,6 +373,20 @@ export const createSession = (deps: {
   /** Луп сессии: пустой, на текущие темп и длину. */
   let pattern: LoopPattern = emptyLoop(loopBars(), currentGrid());
 
+  /**
+   * Где сейчас бегунок лупа, мс от начала цикла.
+   *
+   * Цикл бесконечен, поэтому позиция — остаток от деления на период лупа.
+   * Пустой луп (шагов нет) даёт 0: бегунку нечего показывать.
+   */
+  const playheadMs = (): number => {
+    const periodMs = stepsInLoop(pattern) * stepDurationMs(pattern.grid);
+    if (!Number.isFinite(periodMs) || periodMs <= 0) return 0;
+    const now = port.nowMs();
+    if (!Number.isFinite(now)) return 0;
+    return ((now % periodMs) + periodMs) % periodMs;
+  };
+
   const snapshot = (): SessionState => ({
     mode,
     channels: new Map(channels),
@@ -354,7 +397,15 @@ export const createSession = (deps: {
     sources: new Map(
       registry.adapters.map((adapter) => [adapter.id, startedSources.has(adapter.id)]),
     ),
-    rhythm: { pattern, lastHit, report, tempoBpm: paramOr('time.tempo', FALLBACK_BPM) },
+    rhythm: {
+      pattern,
+      lastHit,
+      report,
+      tempoBpm: paramOr('time.tempo', FALLBACK_BPM),
+      recording,
+      playheadMs: playheadMs(),
+    },
+    points: new Map(points),
   });
 
   let current = snapshot();
@@ -477,6 +528,10 @@ export const createSession = (deps: {
 
       port.trigger(action, event.strength, port.nowMs());
 
+      if (!recording) {
+        // Запись выключена: удар звучит, но в луп не попадает.
+        continue;
+      }
       const recorded = recordHit(
         { grid: currentGrid(), bars: loopBars(), hits: pattern.hits },
         event.tsMs,
@@ -540,6 +595,14 @@ export const createSession = (deps: {
       return;
     }
 
+    if (event.kind === 'points') {
+      // Геометрия — для интерфейса: скелет руки на экране. Привязки её не
+      // крутят, поэтому состояние параметров не меняется.
+      points.set(event.channel, event.points);
+      publishSoon();
+      return;
+    }
+
     if (event.kind === 'trigger') {
       handleTrigger(event);
       return;
@@ -551,6 +614,11 @@ export const createSession = (deps: {
     lastHit = null;
     hitDeltas.length = 0;
     report = buildTimingReport(hitDeltas);
+    publishNow();
+  };
+
+  const setRecording = (armed: boolean): void => {
+    recording = armed;
     publishNow();
   };
 
@@ -710,6 +778,7 @@ export const createSession = (deps: {
     startSource,
     stopSource,
     clearLoop,
+    setRecording,
     handleEvent,
     setBindings,
     // Живой снимок, а не последний опубликованный: публикация склеивается в

@@ -57,6 +57,144 @@
         padding: 0.1rem 0.35rem;
         border-radius: 4px;
       }
+      .patch {
+        display: grid;
+        gap: 0.2rem;
+        width: 100%;
+        max-width: 46rem;
+        margin-top: 0.4rem;
+      }
+      .patch__row {
+        display: grid;
+        grid-template-columns: minmax(6rem, 10rem) 1rem minmax(6rem, 10rem) 1fr;
+        align-items: center;
+        gap: 0.3rem;
+        font-size: 0.72rem;
+        color: var(--muted-foreground);
+      }
+      .patch__row--action .patch__from {
+        color: #d4574a;
+      }
+      .patch__from,
+      .patch__to {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .patch__arrow {
+        opacity: 0.6;
+      }
+      .patch__track {
+        height: 0.3rem;
+        border-radius: 999px;
+        background: #26241e;
+        overflow: hidden;
+      }
+      .patch__fill {
+        display: block;
+        height: 100%;
+        width: 0%;
+        background: var(--foreground);
+        opacity: 0.8;
+      }
+      .stage {
+        display: grid;
+        justify-items: center;
+        gap: 0.5rem;
+        margin-top: 1.4rem;
+      }
+      .stage__canvas {
+        width: 100%;
+        max-width: 46rem;
+        height: auto;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: #14130f;
+      }
+      .stage__controls {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        justify-content: center;
+      }
+      .stage__button {
+        font: inherit;
+        font-size: 0.9rem;
+        color: var(--foreground);
+        background: #1e1c17;
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        padding: 0.4rem 1.1rem;
+        cursor: pointer;
+      }
+      .stage__button--recording {
+        border-color: #d4574a;
+        color: #e08b80;
+      }
+      .stage__caption {
+        color: var(--muted-foreground);
+        font-size: 0.8rem;
+        font-variant-numeric: tabular-nums;
+      }
+      .camera {
+        display: grid;
+        justify-items: center;
+        gap: 0.4rem;
+        margin-top: 1.2rem;
+      }
+      .camera__title {
+        color: var(--muted-foreground);
+        font-size: 0.8rem;
+      }
+      .camera__video {
+        position: relative;
+        width: min(15rem, 70vw);
+        aspect-ratio: 4 / 3;
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        overflow: hidden;
+        background: #0f0e0c;
+      }
+      .camera__video video {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        /* fill, а не cover: канвас со скелетом должен совпадать с кадром
+           пиксель в пиксель, иначе точки «уедут» от пальцев. */
+        object-fit: fill;
+        opacity: 0.55;
+      }
+      .camera__overlay {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .camera__metrics {
+        display: grid;
+        gap: 0.25rem;
+        width: min(15rem, 70vw);
+      }
+      .camera__metric {
+        display: grid;
+        grid-template-columns: 5.5rem 1fr;
+        align-items: center;
+        gap: 0.4rem;
+        font-size: 0.7rem;
+        color: var(--muted-foreground);
+      }
+      .camera__metricTrack {
+        height: 0.3rem;
+        border-radius: 999px;
+        background: #26241e;
+        overflow: hidden;
+      }
+      .camera__metricFill {
+        height: 100%;
+        width: 0%;
+        background: var(--foreground);
+      }
       .hud {
         display: grid;
         justify-items: center;
