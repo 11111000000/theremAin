@@ -41,11 +41,17 @@ import type { PitchRequest, PitchResponse } from './pitchCore';
  * Признакам задержка не важна — удар длится десятки миллисекунд, и промедление
  * на кадр (16.7 мс) тут ничего не решает. Зато им важна ширина бина: при 2048
  * отсчётах и 44.1 кГц бин — 21.5 Гц, и по спектро-центроиду удары надёжно
- * делятся на kick/snare/hat. При 1024 бин был бы 43 Гц — вдвое грубее, и
- * границы классификации (200 Гц и 2000 Гц) попадали бы прямо на края бинов.
- * Поэтому признаки живут на своём, широком окне.
+ * делятся на kick/snare/hat. При 1024 бин был бы 43 Гц — вдвое грубее
+ * (ошибка квантования центроида ±10.8 Гц вместо ±21.5 Гц), и удар у самой
+ * границы классификации (200 Гц и 2000 Гц) стал бы неразличим с ударом
+ * «через биновый интервал». Поэтому признаки живут на своём, широком окне.
+ *
+ * Имя — `FEATURE_FFT_SIZE`, а не `DEFAULT_FFT_SIZE`: в соседнем модуле
+ * (`pitchCore.ts`) есть одноимённая константа с ДРУГИМ значением (1024, окно
+ * высоты), и одинаковые имена в двух модулях инфраструктуры — это ловушка для
+ * импорта: ошибка в пути даёт подмену окна вдвое без всякой ошибки в коде.
  */
-export const DEFAULT_FFT_SIZE = 2048;
+export const FEATURE_FFT_SIZE = 2048;
 
 /**
  * Окно анализатора высоты, отсчётов.
@@ -303,7 +309,7 @@ export const computeHighFreqRatio = (
 export const startMicCapture = async (
   options: MicCaptureOptions,
 ): Promise<MicCaptureHandle> => {
-  const fftSize = options.fftSize ?? DEFAULT_FFT_SIZE;
+  const fftSize = options.fftSize ?? FEATURE_FFT_SIZE;
   const pitchFftSize = options.pitchFftSize ?? PITCH_FFT_SIZE;
   const clarityThreshold = options.clarityThreshold ?? DEFAULT_CLARITY_GATE;
 
@@ -457,47 +463,57 @@ export const startMicCapture = async (
     const sample = (): void => {
       if (stopped || featureAnalyser === null || pitchAnalyser === null) return;
 
-      // Высоту читаем и отдаём в воркер ПЕРВОЙ: она на критическом пути
-      // FR-01, и всё, что происходит между чтением буфера и отдачей кадра, —
-      // это миллисекунды задержки. Воркер считает высоту параллельно с тем, как
-      // главный поток считает признаки, поэтому тяжёлый расчёт спектра (2048
-      // отсчёта) не стоит между буфером и детектором.
-      pitchAnalyser.getFloatTimeDomainData(pitchTimeBuffer);
-      const timestampMs = ctx.currentTime * 1000;
-      lastTickAtMs = timestampMs;
+      // Ошибка одного кадра не должна убивать поток кадров. Раньше исключение
+      // из `sample()` вылетало наружу, и цепочка `requestAnimationFrame`
+      // обрывалась навсегда: дальше не шёл ни уровень, ни удар, а страховочный
+      // таймер продолжал сыпать необработанные ошибки в консоль. Отказ такой
+      // трудно заметить — особенно сейчас, когда высота уходит в воркер до
+      // тяжёлого расчёта спектра и потому переживает сбой уровня.
+      try {
+        // Высоту читаем и отдаём в воркер ПЕРВОЙ: она на критическом пути
+        // FR-01, и всё, что происходит между чтением буфера и отдачей кадра, —
+        // это миллисекунды задержки. Воркер считает высоту параллельно с тем, как
+        // главный поток считает признаки, поэтому тяжёлый расчёт спектра (2048
+        // отсчёта) не стоит между буфером и детектором.
+        pitchAnalyser.getFloatTimeDomainData(pitchTimeBuffer);
+        const timestampMs = ctx.currentTime * 1000;
+        lastTickAtMs = timestampMs;
 
-      if (worker !== null) {
-        // Копия для передачи: оригинал остаётся на главном потоке (по нему
-        // же посчитан RMS), а копия уходит в воркер без копирования.
-        const transfer = new Float32Array(pitchTimeBuffer);
-        try {
-          worker.postMessage(
-            {
-              type: 'sample',
-              buffer: transfer,
-              sampleRate,
-              timestampMs,
-            } satisfies PitchRequest,
-            [transfer.buffer as ArrayBuffer],
-          );
-        } catch {
-          /* буфер куда-то уже ушёл — кадр пропускаем, захват не роняем */
+        if (worker !== null) {
+          // Копия для передачи: оригинал остаётся на главном потоке (по нему
+          // же посчитан RMS), а копия уходит в воркер без копирования.
+          const transfer = new Float32Array(pitchTimeBuffer);
+          try {
+            worker.postMessage(
+              {
+                type: 'sample',
+                buffer: transfer,
+                sampleRate,
+                timestampMs,
+              } satisfies PitchRequest,
+              [transfer.buffer as ArrayBuffer],
+            );
+          } catch {
+            /* буфер куда-то уже ушёл — кадр пропускаем, захват не роняем */
+          }
         }
+
+        // Признакам задержка не важна: удар длится десятки миллисекунд.
+        featureAnalyser.getFloatTimeDomainData(featureTimeBuffer);
+        const rms = computeRms(featureTimeBuffer);
+        featureAnalyser.getFloatFrequencyData(frequencyBuffer);
+
+        const level: LevelFrame = {
+          rms,
+          centroidHz: computeCentroidHz(frequencyBuffer, sampleRate, fftSize),
+          highFreqRatio: computeHighFreqRatio(frequencyBuffer, sampleRate, fftSize),
+          timestampMs,
+        };
+
+        options.onLevel(level);
+      } catch (err) {
+        options.onError?.(err instanceof Error ? err.message : String(err));
       }
-
-      // Признакам задержка не важна: удар длится десятки миллисекунд.
-      featureAnalyser.getFloatTimeDomainData(featureTimeBuffer);
-      const rms = computeRms(featureTimeBuffer);
-      featureAnalyser.getFloatFrequencyData(frequencyBuffer);
-
-      const level: LevelFrame = {
-        rms,
-        centroidHz: computeCentroidHz(frequencyBuffer, sampleRate, fftSize),
-        highFreqRatio: computeHighFreqRatio(frequencyBuffer, sampleRate, fftSize),
-        timestampMs,
-      };
-
-      options.onLevel(level);
     };
 
     /** Кадр браузера: снять кадр и попросить следующий. */
