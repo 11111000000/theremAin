@@ -8,9 +8,13 @@
  *    то, что приложение должно слышать само. С ними свист превращается в
  *    ровный «псевдо-тон» без динамики, и высоту по нему не отличить от
  *    шума.
- * 2. `AnalyserNode` — окно 2048 отсчётов: этого хватает MPM на нижней
- *    границе диапазона свиста и не даёт задержку, заметную на слух.
- * 3. Воркер детекции высоты — MPM на 2048 отсчётах занимает единицы
+ * 2. Два `AnalyserNode` — по одному на задачу, и это не избыточность:
+ *    окно признаков (уровень, спектр, удары) — 2048 отсчёта, окно высоты —
+ *    1024. Задержка высоты — это FR-01 (60 мс), и каждое лишнее окно в неё
+ *    входит целиком; спектральным признакам задержка не важна, зато им важна
+ *    ширина бина (21.5 Гц при 2048 против 43 Гц при 1024), а по ней удары
+ *    сортируются на kick/snare/hat.
+ * 3. Воркер детекции высоты — MPM на 1024 отсчётах занимает единицы
  *    миллисекунд; на главном потоке это конкурировало бы с планированием
  *    звука. Буфер уходит в воркер без копирования (Transferable).
  *
@@ -32,7 +36,19 @@ import {
 import type { PitchRequest, PitchResponse } from './pitchCore';
 
 /**
- * Размер окна анализатора по умолчанию.
+ * Окно анализатора признаков (уровень, спектр, удары), отсчётов.
+ *
+ * Признакам задержка не важна — удар длится десятки миллисекунд, и промедление
+ * на кадр (16.7 мс) тут ничего не решает. Зато им важна ширина бина: при 2048
+ * отсчётах и 44.1 кГц бин — 21.5 Гц, и по спектро-центроиду удары надёжно
+ * делятся на kick/snare/hat. При 1024 бин был бы 43 Гц — вдвое грубее, и
+ * границы классификации (200 Гц и 2000 Гц) попадали бы прямо на края бинов.
+ * Поэтому признаки живут на своём, широком окне.
+ */
+export const DEFAULT_FFT_SIZE = 2048;
+
+/**
+ * Окно анализатора высоты, отсчётов.
  *
  * Окно — это нижняя граница задержки высоты: пока новый тон не заполнил
  * окно, детектор честно отвечает основным тоном СМЕСИ старого и нового
@@ -44,8 +60,13 @@ import type { PitchRequest, PitchResponse } from './pitchCore';
  * укладывается тремя с половиной периодами — MPM такое окно держит, а
  * устойчивость индикатора обеспечивают не окно, а медиана по 5 кадрам и
  * фильтр 1 € поверх неё.
+ *
+ * Именно поэтому нужен отдельный анализатор, а не один широкий: у
+ * `AnalyserNode` окно одно на узел, и чтение более короткого буфера из
+ * широкого анализатора отдаёт САМЫЕ СТАРЫЕ отсчёты окна, а не свежие — то
+ * есть ровно те, которые для высоты не нужны.
  */
-export const DEFAULT_FFT_SIZE = 1024;
+export const PITCH_FFT_SIZE = 1024;
 
 /**
  * Граница «верха» спектра: выше 4 кГц — шум и дыхание, а не свист.
@@ -132,7 +153,19 @@ const MIC_CONSTRAINTS: MediaStreamConstraints = {
 };
 
 export type MicCaptureOptions = {
+  /**
+   * Окно анализатора признаков: уровень, спектр, удары.
+   *
+   * По умолчанию 2048: признакам нужна ширина бина, а не задержка.
+   */
   readonly fftSize?: number;
+  /**
+   * Окно анализатора высоты: только то, что уходит в воркер детекции.
+   *
+   * По умолчанию 1024: высота — критический путь FR-01, и окно входит в
+   * задержку целиком.
+   */
+  readonly pitchFftSize?: number;
   readonly clarityThreshold?: number;
   /**
    * Уровень, яркость, дыхание, удары: снимаются на кадре браузера.
@@ -271,6 +304,7 @@ export const startMicCapture = async (
   options: MicCaptureOptions,
 ): Promise<MicCaptureHandle> => {
   const fftSize = options.fftSize ?? DEFAULT_FFT_SIZE;
+  const pitchFftSize = options.pitchFftSize ?? PITCH_FFT_SIZE;
   const clarityThreshold = options.clarityThreshold ?? DEFAULT_CLARITY_GATE;
 
   // Контекст забираем ДО первого await: к этому моменту он уже создан и
@@ -286,7 +320,8 @@ export const startMicCapture = async (
 
   let stream: MediaStream | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
-  let analyser: AnalyserNode | null = null;
+  let featureAnalyser: AnalyserNode | null = null;
+  let pitchAnalyser: AnalyserNode | null = null;
   let worker: Worker | null = null;
   let rafId: number | null = null;
   let backstopId: ReturnType<typeof setInterval> | null = null;
@@ -322,13 +357,21 @@ export const startMicCapture = async (
       }
       source = null;
     }
-    if (analyser !== null) {
+    if (featureAnalyser !== null) {
       try {
-        analyser.disconnect();
+        featureAnalyser.disconnect();
       } catch {
         /* уже отключён */
       }
-      analyser = null;
+      featureAnalyser = null;
+    }
+    if (pitchAnalyser !== null) {
+      try {
+        pitchAnalyser.disconnect();
+      } catch {
+        /* уже отключён */
+      }
+      pitchAnalyser = null;
     }
     if (stream !== null) {
       for (const track of stream.getTracks()) track.stop();
@@ -352,11 +395,18 @@ export const startMicCapture = async (
     }
 
     source = ctx.createMediaStreamSource(stream);
-    analyser = ctx.createAnalyser();
-    analyser.fftSize = fftSize;
-    // Анализатор намеренно НЕ подключается к ctx.destination: иначе звук из
-    // колонок вернётся в микрофон и приложение услышит сам себя.
-    source.connect(analyser);
+
+    // Два анализатора: у каждого своё окно. Один широкий узел на обе задачи
+    // не годится — тогда либо высота получит 46 мс окна (FR-01 не выполняется),
+    // либо признаки получат 23 мс и вдвое грубый бин (удары сортируются
+    // хуже). Оба узла намеренно НЕ подключаются к ctx.destination: иначе звук
+    // из колонок вернётся в микрофон и приложение услышит сам себя.
+    featureAnalyser = ctx.createAnalyser();
+    featureAnalyser.fftSize = fftSize;
+    pitchAnalyser = ctx.createAnalyser();
+    pitchAnalyser.fftSize = pitchFftSize;
+    source.connect(featureAnalyser);
+    source.connect(pitchAnalyser);
 
     const sampleRate = ctx.sampleRate;
 
@@ -387,27 +437,36 @@ export const startMicCapture = async (
     };
     const configure: PitchRequest = {
       type: 'configure',
-      fftSize,
+      // Детектор работает по окну ВЫСОТЫ, а не по окну признаков: у воркера
+      // свой буфер, и его размер задаёт и задержку детекции, и её точность.
+      fftSize: pitchFftSize,
       sampleRate,
       clarityThreshold,
     };
     worker.postMessage(configure);
 
-    const timeBuffer = new Float32Array(fftSize);
+    const featureTimeBuffer = new Float32Array(fftSize);
+    const pitchTimeBuffer = new Float32Array(pitchFftSize);
     // Спектр берём в дБ (`getFloatFrequencyData`), а не в байтах: байты
     // `getByteFrequencyData` — это нормализованная позиция в шкале
     // [minDecibels…maxDecibels], то есть 70 дБ, растянутые в 0…1. В таком
     // виде −45 дБ и −5 дБ отличаются вдвое, хотя по энергии — в сто раз.
-    const frequencyBuffer = new Float32Array(analyser.frequencyBinCount);
+    const frequencyBuffer = new Float32Array(featureAnalyser.frequencyBinCount);
 
     /** Снять кадр уровня и отдать его потребителю. */
     const sample = (): void => {
-      if (stopped || analyser === null) return;
-      analyser.getFloatTimeDomainData(timeBuffer);
+      if (stopped || featureAnalyser === null || pitchAnalyser === null) return;
+
+      // Высоту читаем ПЕРВОЙ: она на критическом пути FR-01, и всё, что
+      // происходит между чтением буфера и отдачей кадра, — это миллисекунды
+      // задержки. Признаки читаются после: им задержка не важна.
+      pitchAnalyser.getFloatTimeDomainData(pitchTimeBuffer);
       const timestampMs = ctx.currentTime * 1000;
       lastTickAtMs = timestampMs;
-      const rms = computeRms(timeBuffer);
-      analyser.getFloatFrequencyData(frequencyBuffer);
+
+      featureAnalyser.getFloatTimeDomainData(featureTimeBuffer);
+      const rms = computeRms(featureTimeBuffer);
+      featureAnalyser.getFloatFrequencyData(frequencyBuffer);
 
       const level: LevelFrame = {
         rms,
@@ -419,7 +478,7 @@ export const startMicCapture = async (
       if (worker !== null) {
         // Копия для передачи: оригинал остаётся на главном потоке (по нему
         // же посчитан RMS), а копия уходит в воркер без копирования.
-        const transfer = new Float32Array(timeBuffer);
+        const transfer = new Float32Array(pitchTimeBuffer);
         try {
           worker.postMessage(
             {
@@ -453,7 +512,7 @@ export const startMicCapture = async (
      * когда кадров долго нет: фоновая вкладка, тяжёлая отрисовка, экран 30 Гц.
      */
     const tickIfStale = (): void => {
-      if (stopped || analyser === null) return;
+      if (stopped || featureAnalyser === null || pitchAnalyser === null) return;
       const nowMs = ctx.currentTime * 1000;
       if (!shouldSample(lastTickAtMs, nowMs)) return;
       sample();
