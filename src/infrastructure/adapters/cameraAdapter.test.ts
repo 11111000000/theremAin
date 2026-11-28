@@ -39,8 +39,11 @@ const makeEnvironment = () => {
   const track = { stop: vi.fn() };
   const stream = { getTracks: () => [track] };
   const getUserMedia = vi.fn(async () => stream);
+  // Контейнер предпросмотра: по умолчанию его нет (страница без панели
+  // камеры), но адаптер обязан спокойно это пережить.
   const documentStub = {
     createElement: vi.fn(() => video),
+    getElementById: vi.fn(() => null),
   };
   vi.stubGlobal('document', documentStub);
   vi.stubGlobal('navigator', { mediaDevices: { getUserMedia } });
@@ -205,6 +208,19 @@ describe('cameraAdapter', () => {
     env.tick(16);
 
     expect(tracker.detect).toHaveBeenCalledTimes(2);
+  });
+
+  it('видео кладётся в контейнер предпросмотра, если он есть', async () => {
+    const env = makeEnvironment();
+    const container = { append: vi.fn() };
+    (globalThis.document as unknown as { getElementById: ReturnType<typeof vi.fn> }).getElementById
+      .mockReturnValue(container);
+    const adapter = createCameraAdapter({ tracker: makeTracker() });
+    const { ctx } = makeContext();
+
+    await adapter.start(ctx);
+
+    expect(container.append).toHaveBeenCalledWith(env.video);
   });
 
   it('stop глушит цикл, камеру и трекер', async () => {

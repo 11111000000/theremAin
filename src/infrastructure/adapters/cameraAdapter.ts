@@ -61,6 +61,16 @@ const PINCH_OFF = 0.6;
 /** Дистанция щипка, дающая полную силу. */
 const PINCH_FULL_STRENGTH = 0.15;
 
+/**
+ * Контейнер, куда адаптер кладёт видео для показа на экране.
+ *
+ * Адаптер не знает про интерфейс и не строит его сам: он только опускает
+ * свой `<video>` в узел с этим id, если такой узел есть. Связь «узел с
+ * известным id» — единственный обход запрета «инфраструктура не знает про
+ * presentation»: сам presentation этот узел и создаёт.
+ */
+const CAMERA_PREVIEW_ID = 'theremain-camera-preview';
+
 const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
 
 export type CameraAdapterOptions = {
@@ -110,6 +120,18 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     const hands = tracker.detect(video, performance.now());
     const landmarks = hands[0];
     const measurements = landmarks === undefined ? null : measureHand(landmarks);
+
+    if (landmarks !== undefined) {
+      // Скелет руки уходит на шину: интерфейс рисует его на экране, иначе
+      // камера работает вслепую — человек не видит, что именно он делает.
+      ctx.emit({
+        kind: 'points',
+        source: sourceId,
+        channel: 'hand.points',
+        tsMs: ctx.nowMs(),
+        points: landmarks.map((point) => ({ x: point.x, y: point.y, z: point.z })),
+      });
+    }
 
     if (measurements === null) {
       // Руки нет — это честное измерение (presence 0), а значения остальных
@@ -213,6 +235,9 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       video.muted = true;
       video.playsInline = true;
       video.srcObject = stream;
+      // Показываем картинку: контейнер создаёт интерфейс, адаптер только
+      // кладёт в него видео.
+      documentRef.getElementById(CAMERA_PREVIEW_ID)?.append(video);
       try {
         await video.play();
       } catch {
@@ -235,6 +260,8 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       stopped = true;
       context = null;
       stopVideo();
+      video?.remove();
+      video = null;
       tracker.close();
     },
   };

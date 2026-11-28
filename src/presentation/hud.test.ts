@@ -21,6 +21,8 @@ const makeRhythm = (overrides: Partial<SessionRhythm> = {}): SessionRhythm => ({
   lastHit: null,
   report: buildTimingReport([]),
   tempoBpm: 120,
+  recording: true,
+  playheadMs: 0,
   ...overrides,
 });
 
@@ -32,6 +34,7 @@ const makeState = (overrides: Partial<SessionState> = {}): SessionState => ({
   log: [],
   params: new Map<string, number>(),
   sources: new Map<string, boolean>(),
+  points: new Map<string, readonly { x: number; y: number; z: number }[]>(),
   rhythm: makeRhythm(),
   ...overrides,
 });

@@ -48,6 +48,8 @@ import { createSourceButtons } from '~/presentation/sourceButtons';
 import { pulseHaptic } from '~/infrastructure/haptics';
 import { createFirstHint } from '~/presentation/onboarding';
 import { createNoiseMeter } from '~/presentation/noiseMeter';
+import { createCameraPanel } from '~/presentation/cameraPanel';
+import { createStage } from '~/presentation/stage';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
 let engine: AudioEngine | null = null;
@@ -157,6 +159,8 @@ const bindingsEditor = createBindingsEditor({
  */
 const sourceButtons = createSourceButtons({ session, registry });
 const noiseMeter = createNoiseMeter({ session });
+const stage = createStage({ session, registry, params });
+const cameraPanel = createCameraPanel({ session });
 
 const firstHint = createFirstHint({ session });
 
@@ -172,12 +176,17 @@ const more = document.createElement('details');
 more.className = 'more';
 const moreSummary = document.createElement('summary');
 moreSummary.textContent = 'ещё: камера, MIDI, «Повторяй», привязки';
-more.append(moreSummary, noiseMeter.element, sourceButtons.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element);
+// Кнопки источников (камера, MIDI) — из «ещё» наверх: камера должна быть
+// видна, раз её включают, и включение не должно искаться под спойлером.
+more.append(moreSummary, noiseMeter.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element);
 
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(firstHint.element, hud.element, more, problem);
+  // Порядок — по важности для игры: сцена (что звучит и что записано),
+  // кнопка старта, камера (виден скелет руки), кнопки источников, и всё
+  // остальное под «ещё».
+  root.append(firstHint.element, stage.element, hud.element, cameraPanel.element, sourceButtons.element, more, problem);
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }
