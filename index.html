@@ -251,6 +251,39 @@
         opacity: 0.5;
         cursor: default;
       }
+      .noise {
+        display: grid;
+        gap: 0.2rem;
+        margin-top: 0.4rem;
+      }
+      .noise__value {
+        color: var(--muted-foreground);
+        font-size: 0.75rem;
+      }
+      .noise__hint {
+        color: var(--muted-foreground);
+        font-size: 0.75rem;
+      }
+      .onboarding {
+        margin-top: 1.5rem;
+        padding: 1rem;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        display: grid;
+        gap: 0.8rem;
+        text-align: left;
+      }
+      .onboarding__steps {
+        display: grid;
+        gap: 0.6rem;
+      }
+      .onboarding__title {
+        font-size: 0.95rem;
+      }
+      .onboarding__text {
+        color: var(--muted-foreground);
+        font-size: 0.85rem;
+      }
     </style>
   </head>
   <body>
@@ -258,7 +291,7 @@
       <h1>Термен</h1>
       <p>Свист задаёт высоту. Нащёкивание — ритм. Движение рук ведёт звук.</p>
       <p>Нажмите «Включить микрофон» и свистите — голос заработает без настройки.</p>
-      <p class="status">этап <code>M5</code> — свист, ритм, привязки, «Повторяй» · <code>docs/POSTANOVKA.md</code></p>
+      <p class="status">этап <code>M7</code> — все этапы постановки · <code>docs/POSTANOVKA.md</code></p>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

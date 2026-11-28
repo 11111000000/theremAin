@@ -197,6 +197,9 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
       range: { min: 0, max: 1 },
     },
     { channel: 'mic.level', label: 'Громкость', kind: 'axis', range: { min: 0, max: 1 } },
+    // Шумомер: фон комнаты — ось, потому что это измерение, а не событие.
+    // Калибровка и подсказки новичку («в комнате шумно») читают его.
+    { channel: 'mic.noise', label: 'Фон комнаты', kind: 'axis', range: { min: 0, max: 1 } },
     { channel: 'mic.centroid', label: 'Яркость звука', kind: 'axis', range: { min: 0, max: 1 } },
     { channel: 'mic.breath', label: 'Дыхание и шум', kind: 'axis', range: { min: 0, max: 1 } },
     { channel: 'mic.vibrato', label: 'Глубина вибрато', kind: 'axis', range: { min: 0, max: 1 } },
@@ -328,6 +331,18 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
     // Удар: детектор смотрит на уровень, а не на высоту.
     const onsetUpdate = feedOnsetFrame(level, onsetState, onsetTune);
     onsetState = onsetUpdate.state;
+    const floorDb = onsetState.noiseFloorDb;
+    if (floorDb !== null && Number.isFinite(floorDb)) {
+      emitAxis(
+        'mic.noise',
+        normalizeLevel(10 ** (floorDb / 20)),
+        level.timestampMs,
+        1,
+      );
+    } else {
+      // Фон ещё не оценён: значения нет — уверенность 0, а не ноль шкалы.
+      emitAxis('mic.noise', 0, level.timestampMs, 0);
+    }
     if (onsetUpdate.onset !== null) {
       emitTrigger(
         'mic.hit',

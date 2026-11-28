@@ -74,6 +74,7 @@ describe('micAdapter — объявление каналов', () => {
 
     expect(channels).toContain('mic.pitch');
     expect(channels).toContain('mic.level');
+    expect(channels).toContain('mic.noise');
     expect(channels).toContain('mic.centroid');
     expect(channels).toContain('mic.breath');
     expect(channels).toContain('mic.vibrato');
@@ -90,6 +91,28 @@ describe('micAdapter — объявление каналов', () => {
   it('идентификатор источника по умолчанию — mic', () => {
     expect(createMicAdapter().id).toBe('mic');
     expect(createMicAdapter({ sourceId: 'mic2' }).id).toBe('mic2');
+  });
+});
+
+describe('micAdapter — шумомер фона', () => {
+  it('фон отдаётся осью mic.noise: сначала без уверенности, потом с оценкой', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    // Один кадр: фон комнаты ещё не оценён — уверенность 0, а не ноль шкалы.
+    captureMock.onLevel?.(levelFrame(0));
+    const first = eventsOf(events, 'mic.noise')[0];
+    expect(first).toMatchObject({ channel: 'mic.noise', confidence: 0 });
+
+    // Много тихих кадров: оценка фона появляется.
+    for (let i = 1; i <= 40; i += 1) {
+      captureMock.onLevel?.(levelFrame(i * 20));
+    }
+    const noise = eventsOf(events, 'mic.noise');
+    expect(noise.length).toBeGreaterThan(1);
+    const last = noise[noise.length - 1];
+    expect(last).toMatchObject({ channel: 'mic.noise', confidence: 1 });
   });
 });
 
