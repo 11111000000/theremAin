@@ -9,6 +9,8 @@
  */
 
 import type { Session, SessionMode, SessionState } from '~/application/session';
+import type { AudioStatus } from '~/infrastructure/audio/engine';
+import { hitTextOf } from '~/presentation/rhythmText';
 
 /** Что индикатор показывает: тексты и числа, без DOM. */
 export type HudView = {
@@ -22,6 +24,16 @@ export type HudView = {
   readonly buttonText: string;
   /** Последнее сообщение журнала или пустая строка. */
   readonly logText: string;
+  /**
+   * Последний удар: «точно 12 мс» или пустая строка.
+   *
+   * Пусто, а не «—»: индикатор должен молчать, пока есть что сказать.
+   */
+  readonly hitText: string;
+  /** «луп: 4 удара · 120 BPM» или пустая строка, пока лупа нет. */
+  readonly loopText: string;
+  /** Статус звука; пустая строка, когда всё в порядке. */
+  readonly statusText: string;
 };
 
 /** Канал уровня микрофона: единственное, что шкала показывает. */
@@ -75,12 +87,21 @@ const formatCents = (cents: number): string => {
  * Функция ничего не знает про микрофон: она берёт канал по имени и показывает
  * его значение. Что за канал и о чём он — решает вызывающий.
  */
-export const hudView = (state: SessionState): HudView => {
+export const hudView = (
+  state: SessionState,
+  options: { readonly audioStatus?: AudioStatus } = {},
+): HudView => {
   const note = state.note;
   const centsText = note === null ? `0${CENT_SIGN}` : formatCents(note.cents);
   const rawLevel = state.channels.get(LEVEL_CHANNEL) ?? 0;
   const level = Math.min(Math.max(rawLevel, 0), 1);
   const lastLog = state.log[state.log.length - 1];
+
+  const rhythm = state.rhythm;
+  const hitText = hitTextOf(rhythm.lastHit);
+  const loopText = rhythm.pattern.hits.length === 0
+    ? ''
+    : `луп: ${rhythm.pattern.hits.length} ${pluralHits(rhythm.pattern.hits.length)} · ${Math.round(rhythm.tempoBpm)} BPM`;
 
   return {
     noteText: note === null ? '—' : `${note.name} ${centsText}`,
@@ -88,13 +109,40 @@ export const hudView = (state: SessionState): HudView => {
     level,
     buttonText: buttonTextFor(state.mode),
     logText: lastLog ?? '',
+    hitText,
+    loopText,
+    statusText: audioStatusText(options.audioStatus),
   };
+};
+
+/** Русское склонение: 1 удар, 2 удара, 5 ударов. */
+const pluralHits = (count: number): string => {
+  const mod100 = count % 100;
+  const mod10 = count % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'ударов';
+  if (mod10 === 1) return 'удар';
+  if (mod10 >= 2 && mod10 <= 4) return 'удара';
+  return 'ударов';
+};
+
+/**
+ * Статус звука одной строкой.
+ *
+ * «Suspended» — не поломка: браузер не даёт звучать без жеста. Человеку
+ * нужно сказать, что делать, а не показывать страшное слово.
+ */
+const audioStatusText = (status: AudioStatus | undefined): string => {
+  if (status === 'suspended') return 'звук притих: браузер ждёт нажатия — нажми кнопку ещё раз';
+  if (status === 'closed') return 'звук закрыт — перезагрузи страницу';
+  return '';
 };
 
 export type HudOptions = {
   readonly session: Session;
   /** Что сделать до запуска сессии: разбудить звук, спросить пользователя. */
   readonly onStart?: () => void | Promise<void>;
+  /** Состояние звука: «звучит / притих / закрыт». */
+  readonly audioStatus?: () => AudioStatus;
 };
 
 export type Hud = {
@@ -130,13 +178,38 @@ export const createHud = (options: HudOptions): Hud => {
   const log = document.createElement('div');
   log.className = 'hud__log';
 
-  root.append(note, level, button, log);
+  const hit = document.createElement('div');
+  hit.className = 'hud__hit';
+
+  const loop = document.createElement('div');
+  loop.className = 'hud__loop';
+
+  const clear = document.createElement('button');
+  clear.className = 'hud__clear';
+  clear.type = 'button';
+  clear.textContent = '×';
+  clear.title = 'Очистить луп';
+  clear.addEventListener('click', () => {
+    session.clearLoop();
+  });
+
+  const status = document.createElement('div');
+  status.className = 'hud__status';
+
+  root.append(note, level, button, hit, loop, clear, status, log);
 
   const render = (state: SessionState): void => {
-    const view = hudView(state);
+    const audioStatus = options.audioStatus?.();
+    const view = hudView(state, audioStatus === undefined ? {} : { audioStatus });
     note.textContent = view.noteText;
     level.value = view.level;
     button.textContent = view.buttonText;
+    hit.textContent = view.hitText;
+    loop.textContent = view.loopText;
+    status.textContent = view.statusText;
+    // Кнопка очистки появляется вместе с лупом: пустой луп чистить нечего,
+    // а лишний «×» на экране — только шум.
+    clear.hidden = view.loopText === '';
     // Пока идёт запуск, кнопка не нажимается: второй клик запустил бы
     // микрофон второй раз, а один из захватов остался бы включённым.
     button.disabled = state.mode === 'starting';

@@ -85,6 +85,11 @@ export type SessionRhythm = {
   readonly lastHit: SessionHit | null;
   /** Отчёт по всем ударам сессии. */
   readonly report: TimingReport;
+  /**
+   * Темп сетки, BPM: луп играет в нём, и человек должен видеть это число —
+   * иначе темп слышен только ушами и настраивается вслепую.
+   */
+  readonly tempoBpm: number;
 };
 
 /** Состояние сессии: всё, что нужно интерфейсу, и ничего лишнего. */
@@ -151,6 +156,13 @@ export type Session = {
    * звучать — меняется только «что на что».
    */
   readonly setBindings: (bindings: readonly Binding[], actionBindings?: readonly ActionBinding[]) => void;
+  /**
+   * Очистить луп: удары забыты, бас замолчал, отчёт обнулён.
+   *
+   * Нужно, потому что иначе луп живёт вечно и его нечем остановить, кроме
+   * перезагрузки страницы.
+   */
+  readonly clearLoop: () => void;
   readonly state: () => SessionState;
   readonly subscribe: (listener: (state: SessionState) => void) => () => void;
 };
@@ -342,7 +354,7 @@ export const createSession = (deps: {
     sources: new Map(
       registry.adapters.map((adapter) => [adapter.id, startedSources.has(adapter.id)]),
     ),
-    rhythm: { pattern, lastHit, report },
+    rhythm: { pattern, lastHit, report, tempoBpm: paramOr('time.tempo', FALLBACK_BPM) },
   });
 
   let current = snapshot();
@@ -534,6 +546,14 @@ export const createSession = (deps: {
     }
   };
 
+  const clearLoop = (): void => {
+    pattern = emptyLoop(loopBars(), currentGrid());
+    lastHit = null;
+    hitDeltas.length = 0;
+    report = buildTimingReport(hitDeltas);
+    publishNow();
+  };
+
   const setBindings = (bindings: readonly Binding[], nextActionBindings?: readonly ActionBinding[]): void => {
     engine = createBindingEngine(bindings, params);
     if (nextActionBindings !== undefined) actionBindings = nextActionBindings;
@@ -689,6 +709,7 @@ export const createSession = (deps: {
     stop,
     startSource,
     stopSource,
+    clearLoop,
     handleEvent,
     setBindings,
     // Живой снимок, а не последний опубликованный: публикация склеивается в

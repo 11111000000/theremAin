@@ -1,70 +1,75 @@
 /**
- * Онбординг новичка (FR-13): «свист = высота, удар = ритм» за две минуты.
+ * Первая подсказка — одна строка (FR-13, но по-спокойному).
  *
- * Три коротких шага и одна кнопка. Показывается один раз (флаг —
- * application/onboarding), панель убирается, инструмент остаётся.
+ * Никакого мастера: «дзен»-приложение не объясняет себя списком шагов, а
+ * показывает одну строку и замолкает, как только инструмент доказал, что
+ * работает (человек засвистел или постучал). Проверять «понял ли человек»
+ * нечем и незачем: если он услышал звук в ответ на своё действие — он
+ * понял.
+ *
+ * Текст живёт в presentation, флаг «показывали» — в application (localStorage
+ * в presentation запрещён архитектурой).
  */
 
-export type OnboardingStep = {
-  readonly title: string;
-  readonly text: string;
+import type { Session, SessionState } from '~/application/session';
+import { loadOnboarded, saveOnboarded } from '~/application/onboarding';
+
+/** Текст первой подсказки. */
+export const FIRST_HINT_TEXT = 'Свисти — высота. Нащёкивай — ритм. В наушниках — без эха.';
+
+/**
+ * Видна ли подсказка.
+ *
+ * Видна, пока это первый запуск И человек ещё ничего не сыграл: как
+ * только прозвучала нота или удар — строка исчезает, потому что дальше она
+ * уже не подсказывает, а шумит.
+ */
+export const firstHintView = (
+  state: SessionState,
+  firstRun: boolean,
+): { readonly visible: boolean; readonly text: string } => {
+  const producedSound = state.note !== null || state.rhythm.pattern.hits.length > 0;
+  return {
+    visible: firstRun && !producedSound,
+    text: FIRST_HINT_TEXT,
+  };
 };
 
-export type OnboardingView = {
-  readonly steps: readonly OnboardingStep[];
-  readonly buttonText: string;
+export type FirstHintOptions = {
+  readonly session: Session;
 };
 
-export const onboardingView = (): OnboardingView => ({
-  steps: [
-    { title: '1 · Свист — высота', text: 'Свисти — голос инструмента повторит твою высоту.' },
-    { title: '2 · Нащёкивание — ритм', text: 'Нащёкивай у микрофона — удары лягут в луп.' },
-    { title: '3 · Дальше — привязки', text: 'Камера, клавиатура, геймпад и MIDI связываются с любым параметром в редакторе ниже.' },
-  ],
-  buttonText: 'Понятно, играем',
-});
-
-export type OnboardingPanelOptions = {
-  readonly onDone: () => void;
-};
-
-export type OnboardingPanel = {
+export type FirstHintPanel = {
   readonly element: HTMLElement;
   readonly destroy: () => void;
 };
 
-/** Создать панель онбординга. */
-export const createOnboardingPanel = (options: OnboardingPanelOptions): OnboardingPanel => {
+/** Создать первую подсказку: строка, которая исчезает сама. */
+export const createFirstHint = (options: FirstHintOptions): FirstHintPanel => {
+  const { session } = options;
+
   const root = document.createElement('div');
-  root.className = 'onboarding';
+  root.className = 'hint';
+  const text = document.createElement('div');
+  text.className = 'hint__text';
+  root.append(text);
 
-  const view = onboardingView();
-  const steps = document.createElement('div');
-  steps.className = 'onboarding__steps';
-  for (const step of view.steps) {
-    const item = document.createElement('div');
-    item.className = 'onboarding__step';
-    const title = document.createElement('div');
-    title.className = 'onboarding__title';
-    title.textContent = step.title;
-    const text = document.createElement('div');
-    text.className = 'onboarding__text';
-    text.textContent = step.text;
-    item.append(title, text);
-    steps.append(item);
-  }
+  const render = (state: SessionState): void => {
+    const firstRun = !loadOnboarded();
+    const view = firstHintView(state, firstRun);
+    text.textContent = view.text;
+    root.hidden = !view.visible;
+    // Человек заиграл — подсказка своё дело сделала, больше не показываем.
+    if (!view.visible && firstRun) saveOnboarded();
+  };
 
-  const button = document.createElement('button');
-  button.className = 'hud__button';
-  button.type = 'button';
-  button.textContent = view.buttonText;
-  button.addEventListener('click', options.onDone);
-
-  root.append(steps, button);
+  const unsubscribe = session.subscribe(render);
+  render(session.state());
 
   return {
     element: root,
     destroy: () => {
+      unsubscribe();
       root.replaceChildren();
     },
   };

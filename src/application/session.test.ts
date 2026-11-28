@@ -1081,6 +1081,40 @@ describe('сессия: доставка ударов в «Повторяй»', 
     expect(hits).toEqual([{ timeMs: 300, strength: 0.8 }]);
   });
 
+  it('clearLoop очищает луп, отчёт и последний удар', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    session.handleEvent(triggerEvent());
+    expect(session.state().rhythm.pattern.hits).toHaveLength(1);
+    expect(session.state().rhythm.lastHit).not.toBeNull();
+
+    session.clearLoop();
+
+    const rhythm = session.state().rhythm;
+    expect(rhythm.pattern.hits).toHaveLength(0);
+    expect(rhythm.lastHit).toBeNull();
+    expect(rhythm.report.total).toBe(0);
+  });
+
+  it('темп лупа виден в состоянии', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    expect(session.state().rhythm.tempoBpm).toBe(120);
+  });
+
   it('остановка возвращает параметры к нейтрали банка (FR-12)', async () => {
     const adapter = makeAdapter();
     const { port, calls } = makePort();

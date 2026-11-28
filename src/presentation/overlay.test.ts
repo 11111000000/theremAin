@@ -15,6 +15,7 @@ const makeRhythm = (overrides: Partial<SessionRhythm> = {}): SessionRhythm => ({
   pattern: emptyLoop(1),
   lastHit: null,
   report: buildTimingReport([]),
+  tempoBpm: 120,
   ...overrides,
 });
 
