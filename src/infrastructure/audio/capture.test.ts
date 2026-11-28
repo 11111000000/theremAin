@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   computeCentroidHz,
   computeHighFreqRatio,
   computeRms,
+  DEFAULT_FFT_SIZE,
+  PITCH_FFT_SIZE,
   shouldSample,
   startMicCapture,
 } from '~/infrastructure/audio/capture';
@@ -243,5 +245,160 @@ describe('capture — спектр в линейных амплитудах', ()
     const centroid = computeCentroidHz(spectrum, SAMPLE_RATE, FFT_SIZE);
     expect(centroid).toBeGreaterThan(140);
     expect(centroid).toBeLessThan(152);
+  });
+});
+
+/**
+ * Заготовка браузера для проверки разводки окон.
+ *
+ * Настоящего `AnalyserNode` в Node нет, а подменять его руками нужно именно
+ * здесь: тест должен видеть, какое окно повесили на какой узел и какой буфер
+ * ушёл в воркер. Всё остальное здесь — минимальное: контекст, источник,
+ * воркер и кадр браузера.
+ */
+
+/** Анализатор-заготовка: считает, сколько и каких отсчётов с него прочитали. */
+class FakeAnalyser {
+  fftSize = 2048;
+  /** Длины буферов, прочитанных из узла: time — временной, freq — спектр. */
+  readonly timeReads: number[] = [];
+  readonly frequencyReads: number[] = [];
+
+  /** Как в браузере: половина окна. */
+  get frequencyBinCount(): number {
+    return this.fftSize / 2;
+  }
+
+  getFloatTimeDomainData(array: Float32Array): void {
+    this.timeReads.push(array.length);
+  }
+
+  getFloatFrequencyData(array: Float32Array): void {
+    this.frequencyReads.push(array.length);
+  }
+
+  disconnect(): void {}
+}
+
+describe('capture — два анализатора: окно признаков и окно высоты', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /**
+   * Поднять заготовку браузера и запустить захват.
+   *
+   * Возвращает всё, о чём хочется спросить потом: узлы, сообщения воркеру и
+   * способ снять кадр (кадр браузера вызывается вручную, чтобы тест не ждал
+   * реального `requestAnimationFrame`).
+   */
+  const startWithFakeBrowser = async (): Promise<{
+    readonly analysers: FakeAnalyser[];
+    readonly workerMessages: { readonly type: string; readonly payload: unknown }[];
+    readonly tick: () => void;
+    readonly stop: () => void;
+  }> => {
+    const analysers: FakeAnalyser[] = [];
+    const workerMessages: { readonly type: string; readonly payload: unknown }[] = [];
+    let frameCallback: (() => void) | null = null;
+
+    class FakeAudioContext {
+      state = 'running';
+      sampleRate = 44100;
+      currentTime = 0;
+      createMediaStreamSource(): unknown {
+        return { connect: (): void => {}, disconnect: (): void => {} };
+      }
+      createAnalyser(): unknown {
+        const analyser = new FakeAnalyser();
+        analysers.push(analyser);
+        return analyser;
+      }
+      async resume(): Promise<void> {
+        this.state = 'running';
+      }
+      async close(): Promise<void> {}
+    }
+
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      postMessage(message: { readonly type: string }): void {
+        workerMessages.push({ type: message.type, payload: message });
+      }
+      terminate(): void {}
+    }
+
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    vi.stubGlobal('Worker', FakeWorker);
+    vi.stubGlobal('navigator', {
+      mediaDevices: {
+        getUserMedia: async (): Promise<unknown> => ({
+          getTracks: () => [{ stop: (): void => {} }],
+        }),
+      },
+    });
+    vi.stubGlobal('requestAnimationFrame', (callback: () => void): number => {
+      frameCallback = callback;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (): void => {});
+
+    const handle = await startMicCapture({
+      onLevel: () => {},
+      onPitch: () => {},
+    });
+
+    return {
+      analysers,
+      workerMessages,
+      tick: (): void => {
+        frameCallback?.();
+      },
+      stop: handle.stop,
+    };
+  };
+
+  it('окно признаков — 2048, окно высоты — 1024: это разные узлы', async () => {
+    const { analysers, stop } = await startWithFakeBrowser();
+
+    expect(analysers).toHaveLength(2);
+    const sizes = analysers.map((a) => a.fftSize).sort((a, b) => a - b);
+    expect(sizes).toEqual([PITCH_FFT_SIZE, DEFAULT_FFT_SIZE]);
+    expect(DEFAULT_FFT_SIZE).toBe(2048);
+    expect(PITCH_FFT_SIZE).toBe(1024);
+
+    stop();
+  });
+
+  it('воркер настраивается на окно высоты, а не на окно признаков', async () => {
+    const { workerMessages, stop } = await startWithFakeBrowser();
+
+    const configure = workerMessages.find((m) => m.type === 'configure');
+    expect(configure).toBeDefined();
+    const payload = configure?.payload as { readonly fftSize: number };
+    expect(payload.fftSize).toBe(PITCH_FFT_SIZE);
+
+    stop();
+  });
+
+  it('в воркер уходит буфер окна высоты, а спектр читается с широкого узла', async () => {
+    const { analysers, workerMessages, tick, stop } = await startWithFakeBrowser();
+
+    tick();
+
+    const sample = workerMessages.find((m) => m.type === 'sample');
+    const payload = sample?.payload as { readonly buffer: Float32Array };
+    expect(payload.buffer).toBeInstanceOf(Float32Array);
+    expect(payload.buffer.length).toBe(PITCH_FFT_SIZE);
+
+    // Узел высоты отдал ровно окно высоты, узел признаков — своё окно и
+    // спектр по нему (frequencyBinCount = fftSize / 2).
+    const pitchNode = analysers.find((a) => a.fftSize === PITCH_FFT_SIZE);
+    const featureNode = analysers.find((a) => a.fftSize === DEFAULT_FFT_SIZE);
+    expect(pitchNode?.timeReads).toEqual([PITCH_FFT_SIZE]);
+    expect(featureNode?.timeReads).toEqual([DEFAULT_FFT_SIZE]);
+    expect(featureNode?.frequencyReads).toEqual([DEFAULT_FFT_SIZE / 2]);
+
+    stop();
   });
 });
