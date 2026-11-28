@@ -64,6 +64,9 @@ const port: SoundPort = {
   applyParam: (id, value) => {
     engine?.port.applyParam(id, value);
   },
+  playNote: (midi, durationMs, atMs) => {
+    engine?.port.playNote(midi, durationMs, atMs);
+  },
   trigger: (action, strength, atMs) => {
     engine?.port.trigger(action, strength, atMs);
     // Тактильное подтверждение удара: пульс синхронен звуку, потому что

@@ -78,4 +78,16 @@ export interface SoundPort {
    *                 значения — сейчас
    */
   readonly trigger: (action: ActionId, strength: number, atMs?: number) => void;
+  /**
+   * Сыграть ноту с определённой высотой.
+   *
+   * Отдельный метод, а не параметр: удар — это событие с силой, а нота —
+   * событие с высотой и длительностью. Смешивать их в одном вызове значило
+   * бы тащить в порт поля, которые нужны лишь одному из двух.
+   *
+   * @param midi       высота в MIDI
+   * @param durationMs длительность в мс
+   * @param atMs       момент звучания в мс аудио-часов; без значения — сейчас
+   */
+  readonly playNote: (midi: number, durationMs: number, atMs?: number) => void;
 }

@@ -16,6 +16,7 @@
  * ----------
  *   voice.output → voiceMix (параметр `mix.voice`) → bus.input
  *   percussion.output → percussionMix (параметр `mix.percussion`) → bus.input
+ *   bass.output → bassMix (параметр `mix.bass`) → bus.input
  *   bus.output → analyser → destination
  *
  * Молчание на старте
@@ -28,6 +29,7 @@
 
 import { createDefaultParamBank } from '~/domain/params/bank';
 import type { ActionId, ParamId, SoundPort } from '~/domain/params/types';
+import { createBassVoice } from '~/infrastructure/audio/bass';
 import { createMasterBus } from '~/infrastructure/audio/masterBus';
 import { createPercussionVoice } from '~/infrastructure/audio/percussion';
 import { rampTarget } from '~/infrastructure/audio/ramp';
@@ -111,6 +113,14 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   percussion.output.connect(percussionMix);
   percussionMix.connect(bus.input);
 
+  // Бас: свой голос и свой уровень в миксе — «сколько баса» и «сколько
+  // голоса» крутят разные привязки.
+  const bassMix = ctx.createGain();
+  bassMix.gain.value = bank.get('mix.bass')?.default ?? 1;
+  const bass = createBassVoice(ctx);
+  bass.output.connect(bassMix);
+  bassMix.connect(bus.input);
+
   /** Время рампы параметра: из банка, чтобы звук шёл так, как описано. */
   const rampMsOf = (id: ParamId): number => bank.get(id)?.rampMs ?? 0;
 
@@ -164,11 +174,19 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
       case 'mix.percussion':
         rampTarget(percussionMix.gain, value, rampMsOf(id), ctx.currentTime);
         return;
+      case 'mix.bass':
+        rampTarget(bassMix.gain, value, rampMsOf(id), ctx.currentTime);
+        return;
       default:
         // Параметра, который движок не умеет, не существует: приложение
         // присылает весь банк, а крутить «насыщение» пока некому.
         return;
     }
+  };
+
+  /** Нота с высотой: бас (и будущие голоса) играют по высоте, не по силе. */
+  const playNote = (midi: number, durationMs: number, atMs?: number): void => {
+    bass.note(midi, durationMs, atMs);
   };
 
   const nowMs = (): number => ctx.currentTime * 1000;
@@ -194,6 +212,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   const close = (): void => {
     voice.stop();
     percussion.stop();
+    bass.stop();
     bus.stop();
     void ctx.close().catch(() => {
       /* уже закрыт */
@@ -201,7 +220,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   };
 
   return {
-    port: { nowMs, applyParam, trigger },
+    port: { nowMs, applyParam, trigger, playNote },
     nowMs,
     resume,
     close,

@@ -283,6 +283,19 @@ describe('createAudioEngine — порт звука', () => {
     expect(lastCall(paramOf(parts(mock).voiceMix, 'gain'))?.value).toBeCloseTo(0.5, 6);
   });
 
+  it('уровень баса крутится параметром mix.bass', () => {
+    const engine = createAudioEngine();
+    const mock = created[0];
+    if (engine === null || mock === undefined) throw new Error('движок не создан');
+
+    engine.port.applyParam('mix.bass', 0.3);
+
+    const busInput = parts(mock).busInput;
+    const mixes = feeding(mock, busInput);
+    const bassMix = mixes.find((node) => (lastCall(paramOf(node, 'gain'))?.value ?? 0) === 0.3);
+    expect(bassMix).toBeDefined();
+  });
+
   it('неизвестный параметр не роняет движок', () => {
     const engine = createAudioEngine();
 

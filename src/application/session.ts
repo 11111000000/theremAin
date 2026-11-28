@@ -31,6 +31,7 @@ import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
 import type { AdapterContext, AxisEvent, InputEvent, TriggerEvent } from '~/domain/bus/types';
 import type { ActionBinding, Binding } from '~/domain/binding/types';
 import type { GridSpec } from '~/domain/grid/types';
+import { bassNotesInRange } from '~/domain/bass/line';
 import { emptyLoop, hitsInRange, recordHit } from '~/domain/pattern/loop';
 import type { LoopPattern } from '~/domain/pattern/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
@@ -411,6 +412,13 @@ export const createSession = (deps: {
     if (mode !== 'listening') return;
     for (const hit of hitsInRange(pattern, fromMs, toMs)) {
       port.trigger('percussion.hit', hit.strength, hit.timeMs);
+    }
+    // Бас играет под лупом: пульс на долях даёт ритму тело. Пустой луп —
+    // пустой бас: без ударов линия баса звучала бы сама по себе и спорила
+    // бы с тишиной.
+    if (pattern.hits.length === 0) return;
+    for (const note of bassNotesInRange(currentGrid(), loopBars(), fromMs, toMs)) {
+      port.playNote(note.midi, note.durationMs, note.timeMs);
     }
   };
 

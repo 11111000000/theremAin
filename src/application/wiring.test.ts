@@ -36,6 +36,7 @@ const createSpyPort = (): {
       trigger: (action, strength, atMs) => {
         triggers.push({ action, strength, atMs });
       },
+      playNote: () => undefined,
     },
   };
 };
