@@ -20,6 +20,7 @@ const makeRhythm = (overrides: Partial<SessionRhythm> = {}): SessionRhythm => ({
   pattern: emptyLoop(2),
   lastHit: null,
   report: buildTimingReport([]),
+  tempoBpm: 120,
   ...overrides,
 });
 
@@ -80,6 +81,30 @@ describe('представление индикатора', () => {
       makeState({ channels: new Map<string, number>([['mic.level', 1.5]]) }),
     );
     expect(view.level).toBe(1);
+  });
+
+  it('последний удар и луп видны, а без лупа строки пустые', () => {
+    const empty = hudView(makeState());
+    expect(empty.hitText).toBe('');
+    expect(empty.loopText).toBe('');
+
+    const withLoop = hudView(makeState({
+      rhythm: makeRhythm({
+        lastHit: { verdict: 'tight', deltaMs: 12 },
+        pattern: {
+          ...emptyLoop(2),
+          hits: [{ step: 0, strength: 1 }, { step: 4, strength: 1 }, { step: 8, strength: 1 }],
+        },
+      }),
+    }));
+    expect(withLoop.hitText).toBe('точно 12 мс');
+    expect(withLoop.loopText).toBe('луп: 3 удара · 120 BPM');
+  });
+
+  it('статус звука: притих — подсказка, работает — молчание', () => {
+    expect(hudView(makeState(), { audioStatus: 'suspended' }).statusText).toContain('нажми');
+    expect(hudView(makeState(), { audioStatus: 'closed' }).statusText).toContain('перезагрузи');
+    expect(hudView(makeState(), { audioStatus: 'running' }).statusText).toBe('');
   });
 
   it('в режиме ожидания кнопка предлагает включить микрофон', () => {

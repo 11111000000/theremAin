@@ -111,6 +111,9 @@ export type BindingsEditor = {
   readonly destroy: () => void;
 };
 
+/** Имя профиля, если активного ещё нет. */
+const DEFAULT_PROFILE_NAME = 'Мой';
+
 const el = <K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -158,8 +161,24 @@ export const createBindingsEditor = (options: BindingsEditorOptions): BindingsEd
   );
   fillSelect(paramSelect, view.params.map((param) => ({ value: param.id, label: `${param.label} (${param.id})` })));
 
+  /**
+   * Тихое автосохранение активного профиля.
+   *
+   * Раньше привязки жили только в памяти до явного «Сохранить» — и человек
+   * терял настройки, не зная об этом. Теперь любое изменение сразу уходит в
+   * профиль: кнопка «Сохранить» остаётся для «сохранить как…», а молчаливая
+   * работа автосохранения не требует ничего от человека.
+   */
+  const autosave = (): void => {
+    const name = profiles.active() ?? DEFAULT_PROFILE_NAME;
+    const rest = profiles.load().filter((profile) => profile.name !== name);
+    profiles.save([...rest, { name, bindings, actionBindings }]);
+    profiles.setActive(name);
+  };
+
   const apply = (): void => {
     session.setBindings(bindings, actionBindings);
+    autosave();
   };
 
   const renderRows = (): void => {

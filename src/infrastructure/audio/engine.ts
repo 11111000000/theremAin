@@ -46,6 +46,15 @@ export type AudioEngineOptions = {
   readonly latencyHint?: AudioContextLatencyCategory;
 };
 
+/**
+ * Состояние звука для интерфейса.
+ *
+ * «Suspended» — не ошибка, а норма браузера: контекст не может звучать без
+ * жеста пользователя, и на iOS он остаётся suspended до нажатия. Человек
+ * должен видеть это как подсказку, а не как поломку.
+ */
+export type AudioStatus = 'running' | 'suspended' | 'closed';
+
 /** Звуковой движок. */
 export type AudioEngine = {
   /** Порт звука: единственное, что приложение знает о звуке. */
@@ -58,6 +67,8 @@ export type AudioEngine = {
   readonly close: () => void;
   /** Анализатор самопрослушивания. */
   readonly analyser: AnalyserNode;
+  /** Состояние звука сейчас: звучит / притих / закрыт. */
+  readonly status: () => AudioStatus;
 };
 
 /**
@@ -191,6 +202,13 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
 
   const nowMs = (): number => ctx.currentTime * 1000;
 
+  /** Состояние контекста для интерфейса. */
+  const status = (): AudioStatus => {
+    if (ctx.state === 'running') return 'running';
+    if (ctx.state === 'closed') return 'closed';
+    return 'suspended';
+  };
+
   /** Действия звука: триггеры приходят по имени, а не через параметры. */
   const trigger = (action: ActionId, strength: number, atMs?: number): void => {
     if (action !== 'percussion.hit') return;
@@ -225,5 +243,6 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
     resume,
     close,
     analyser: bus.analyser,
+    status,
   };
 };

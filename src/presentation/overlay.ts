@@ -9,6 +9,7 @@
 
 import type { Session, SessionState } from '~/application/session';
 import { stepCoordinates, stepsInLoop } from '~/domain/pattern/loop';
+import { hitTextOf, reportTextOf } from '~/presentation/rhythmText';
 
 /** Один шаг сетки в представлении. */
 export type RhythmStepView = {
@@ -28,32 +29,6 @@ export type RhythmOverlayView = {
   readonly hitText: string;
   /** Отчёт по серии: попадания и средняя ошибка. */
   readonly reportText: string;
-};
-
-/** Максимальная средняя ошибка, которая ещё «мс»: дальше — «с». */
-const MILLISECONDS_LIMIT = 999;
-
-const VERDICT_TEXT: Record<string, string> = {
-  tight: 'точно',
-  early: 'раньше',
-  late: 'позже',
-  off: 'мимо',
-};
-
-/** Вердикт удара: слово + величина смещения. */
-const hitTextOf = (hit: SessionState['rhythm']['lastHit']): string => {
-  if (hit === null) return '—';
-  const word = VERDICT_TEXT[hit.verdict] ?? 'мимо';
-  const abs = Math.abs(hit.deltaMs);
-  if (!Number.isFinite(abs)) return `${word}`;
-  return `${word} ${Math.round(abs)} мс`;
-};
-
-/** Отчёт по серии ударов: попадания и средняя ошибка. */
-const reportTextOf = (report: SessionState['rhythm']['report']): string => {
-  if (report.total === 0) return 'ударов пока нет';
-  const mean = Math.min(Math.round(report.meanAbsDeltaMs), MILLISECONDS_LIMIT);
-  return `в ритме ${report.hits}/${report.total} · ошибка ${mean} мс`;
 };
 
 /**
@@ -80,7 +55,7 @@ export const rhythmView = (state: SessionState): RhythmOverlayView => {
 
   return {
     steps,
-    hitText: hitTextOf(lastHit),
+    hitText: lastHit === null ? '—' : hitTextOf(lastHit),
     reportText: reportTextOf(report),
   };
 };

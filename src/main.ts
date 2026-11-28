@@ -46,8 +46,7 @@ import { createParrotPanel } from '~/presentation/parrot';
 import { createBindingsEditor } from '~/presentation/bindings';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { pulseHaptic } from '~/infrastructure/haptics';
-import { loadOnboarded, saveOnboarded } from '~/application/onboarding';
-import { createOnboardingPanel } from '~/presentation/onboarding';
+import { createFirstHint } from '~/presentation/onboarding';
 import { createNoiseMeter } from '~/presentation/noiseMeter';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
@@ -110,6 +109,9 @@ const showProblem = (message: string): void => {
 
 const hud = createHud({
   session,
+  // Статус звука: браузер может не дать контексту звучать без жеста, и
+  // человек должен видеть это как подсказку, а не как поломку.
+  audioStatus: () => engine?.status() ?? 'suspended',
   onStart: () => {
     if (engine === null) {
       const created = createAudioEngine();
@@ -156,23 +158,26 @@ const bindingsEditor = createBindingsEditor({
 const sourceButtons = createSourceButtons({ session, registry });
 const noiseMeter = createNoiseMeter({ session });
 
+const firstHint = createFirstHint({ session });
+
+/**
+ * «Ещё» — всё, что не нужно для первого звука.
+ *
+ * Экран держит один фокус: включил — играй. Второстепенное (камера, MIDI,
+ * «Повторяй», привязки, разбор ритма) лежит под одной спокойной кнопкой и
+ * не мешает играть. Это противоположность «простыни»: то, что нужно
+ * новичку, видно сразу; то, что нужно знающему, — в одном движении.
+ */
+const more = document.createElement('details');
+more.className = 'more';
+const moreSummary = document.createElement('summary');
+moreSummary.textContent = 'ещё: камера, MIDI, «Повторяй», привязки';
+more.append(moreSummary, noiseMeter.element, sourceButtons.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element);
+
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(hud.element, noiseMeter.element, sourceButtons.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element, problem);
-
-  // Онбординг новичка (FR-13): один раз, поверх прочего. Кнопка «Понятно»
-  // убирает панель и запоминает решение — не показывать больше.
-  if (!loadOnboarded()) {
-    const onboarding = createOnboardingPanel({
-      onDone: () => {
-        saveOnboarded();
-        onboarding.destroy();
-        onboarding.element.remove();
-      },
-    });
-    root.append(onboarding.element);
-  }
+  root.append(firstHint.element, hud.element, more, problem);
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }
