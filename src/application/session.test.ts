@@ -26,13 +26,18 @@ type AppliedCall = readonly [ParamId, number];
 /** Порядок вызовов `trigger`: [action, strength, at]. */
 type TriggerCall = readonly [string, number, number | undefined];
 
+/** Порядок вызовов `playNote`: [midi, durationMs, at]. */
+type NoteCall = readonly [number, number, number | undefined];
+
 const makePort = (): {
   readonly port: SoundPort;
   readonly calls: AppliedCall[];
   readonly triggers: TriggerCall[];
+  readonly notes: NoteCall[];
 } => {
   const calls: AppliedCall[] = [];
   const triggers: TriggerCall[] = [];
+  const notes: NoteCall[] = [];
   const port: SoundPort = {
     nowMs: () => 1234,
     applyParam: (id, value) => {
@@ -41,8 +46,11 @@ const makePort = (): {
     trigger: (action, strength, atMs) => {
       triggers.push([action, strength, atMs]);
     },
+    playNote: (midi, durationMs, atMs) => {
+      notes.push([midi, durationMs, atMs]);
+    },
   };
-  return { port, calls, triggers };
+  return { port, calls, triggers, notes };
 };
 
 /**
@@ -886,6 +894,48 @@ describe('сессия: ритм', () => {
     // повторяется на 4250 мс — окно [4150, 4350) должно его сыграть.
     loop.fire(4150, 4350);
     expect(triggers).toEqual([['percussion.hit', 0.8, 4250]]);
+  });
+
+  it('под лупом играет бас: ноты планируются по сетке', async () => {
+    const adapter = makeAdapter();
+    const { port, notes } = makePort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    session.handleEvent(triggerEvent());
+    notes.length = 0;
+    loop.fire(0, 3000);
+
+    expect(notes.length).toBeGreaterThan(0);
+    const first = notes[0];
+    // Нота баса — низкая MIDI-нота, и первая ложится в начало окна.
+    expect(first?.[0]).toBeGreaterThanOrEqual(40);
+    expect(first?.[0]).toBeLessThanOrEqual(60);
+    expect(first?.[2]).toBe(0);
+  });
+
+  it('без ударов бас молчит: линия не спорит с тишиной', async () => {
+    const adapter = makeAdapter();
+    const { port, notes } = makePort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    // Удара не было — луп пуст, планировщик не запускался, но окно всё равно
+    // спрашиваем: баса быть не должно.
+    loop.fire(0, 3000);
+    expect(notes).toHaveLength(0);
   });
 
   it('остановка сессии глушит планировщик лупа', async () => {

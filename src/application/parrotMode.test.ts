@@ -22,6 +22,7 @@ const makeParrot = () => {
     trigger: (_action, strength, atMs) => {
       triggers.push({ timeMs: atMs ?? clock, strength });
     },
+    playNote: () => undefined,
   };
   const parrot = createParrotMode({
     port,
