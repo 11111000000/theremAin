@@ -457,23 +457,14 @@ export const startMicCapture = async (
     const sample = (): void => {
       if (stopped || featureAnalyser === null || pitchAnalyser === null) return;
 
-      // Высоту читаем ПЕРВОЙ: она на критическом пути FR-01, и всё, что
-      // происходит между чтением буфера и отдачей кадра, — это миллисекунды
-      // задержки. Признаки читаются после: им задержка не важна.
+      // Высоту читаем и отдаём в воркер ПЕРВОЙ: она на критическом пути
+      // FR-01, и всё, что происходит между чтением буфера и отдачей кадра, —
+      // это миллисекунды задержки. Воркер считает высоту параллельно с тем, как
+      // главный поток считает признаки, поэтому тяжёлый расчёт спектра (2048
+      // отсчёта) не стоит между буфером и детектором.
       pitchAnalyser.getFloatTimeDomainData(pitchTimeBuffer);
       const timestampMs = ctx.currentTime * 1000;
       lastTickAtMs = timestampMs;
-
-      featureAnalyser.getFloatTimeDomainData(featureTimeBuffer);
-      const rms = computeRms(featureTimeBuffer);
-      featureAnalyser.getFloatFrequencyData(frequencyBuffer);
-
-      const level: LevelFrame = {
-        rms,
-        centroidHz: computeCentroidHz(frequencyBuffer, sampleRate, fftSize),
-        highFreqRatio: computeHighFreqRatio(frequencyBuffer, sampleRate, fftSize),
-        timestampMs,
-      };
 
       if (worker !== null) {
         // Копия для передачи: оригинал остаётся на главном потоке (по нему
@@ -493,6 +484,18 @@ export const startMicCapture = async (
           /* буфер куда-то уже ушёл — кадр пропускаем, захват не роняем */
         }
       }
+
+      // Признакам задержка не важна: удар длится десятки миллисекунд.
+      featureAnalyser.getFloatTimeDomainData(featureTimeBuffer);
+      const rms = computeRms(featureTimeBuffer);
+      featureAnalyser.getFloatFrequencyData(frequencyBuffer);
+
+      const level: LevelFrame = {
+        rms,
+        centroidHz: computeCentroidHz(frequencyBuffer, sampleRate, fftSize),
+        highFreqRatio: computeHighFreqRatio(frequencyBuffer, sampleRate, fftSize),
+        timestampMs,
+      };
 
       options.onLevel(level);
     };
