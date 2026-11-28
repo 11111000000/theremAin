@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   DEFAULT_CLARITY_THRESHOLD,
-  DEFAULT_FFT_SIZE,
+  PITCH_FALLBACK_FFT_SIZE,
   handlePitchRequest,
   initialPitchState,
 } from '~/infrastructure/audio/pitchCore';
@@ -56,14 +56,14 @@ describe('pitchCore — протокол детекции высоты', () => {
     const state = initialPitchState();
 
     handlePitchRequest(
-      { type: 'configure', fftSize: DEFAULT_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 0.8 },
+      { type: 'configure', fftSize: PITCH_FALLBACK_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 0.8 },
       deps,
       state,
     );
     handlePitchRequest(
       {
         type: 'sample',
-        buffer: sine(TONE_HZ, SAMPLE_RATE, DEFAULT_FFT_SIZE),
+        buffer: sine(TONE_HZ, SAMPLE_RATE, PITCH_FALLBACK_FFT_SIZE),
         sampleRate: SAMPLE_RATE,
         timestampMs: 1234,
       },
@@ -88,14 +88,14 @@ describe('pitchCore — протокол детекции высоты', () => {
     const state = initialPitchState();
 
     handlePitchRequest(
-      { type: 'configure', fftSize: DEFAULT_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 0.8 },
+      { type: 'configure', fftSize: PITCH_FALLBACK_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 0.8 },
       deps,
       state,
     );
     handlePitchRequest(
       {
         type: 'sample',
-        buffer: new Float32Array(DEFAULT_FFT_SIZE),
+        buffer: new Float32Array(PITCH_FALLBACK_FFT_SIZE),
         sampleRate: SAMPLE_RATE,
         timestampMs: 10,
       },
@@ -116,7 +116,7 @@ describe('pitchCore — протокол детекции высоты', () => {
     handlePitchRequest(
       {
         type: 'sample',
-        buffer: sine(TONE_HZ, SAMPLE_RATE, DEFAULT_FFT_SIZE, 0.5),
+        buffer: sine(TONE_HZ, SAMPLE_RATE, PITCH_FALLBACK_FFT_SIZE, 0.5),
         sampleRate: SAMPLE_RATE,
         timestampMs: 0,
       },
@@ -137,7 +137,7 @@ describe('pitchCore — протокол детекции высоты', () => {
     handlePitchRequest(
       {
         type: 'sample',
-        buffer: sine(TONE_HZ, SAMPLE_RATE, DEFAULT_FFT_SIZE),
+        buffer: sine(TONE_HZ, SAMPLE_RATE, PITCH_FALLBACK_FFT_SIZE),
         sampleRate: SAMPLE_RATE,
         timestampMs: 5,
       },
@@ -154,14 +154,14 @@ describe('pitchCore — протокол детекции высоты', () => {
     const state = initialPitchState();
 
     handlePitchRequest(
-      { type: 'configure', fftSize: DEFAULT_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 0.9 },
+      { type: 'configure', fftSize: PITCH_FALLBACK_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 0.9 },
       deps,
       state,
     );
     handlePitchRequest(
       {
         type: 'sample',
-        buffer: noise(DEFAULT_FFT_SIZE),
+        buffer: noise(PITCH_FALLBACK_FFT_SIZE),
         sampleRate: SAMPLE_RATE,
         timestampMs: 7,
       },
@@ -178,7 +178,7 @@ describe('pitchCore — протокол детекции высоты', () => {
     const { replies, deps } = collector();
 
     handlePitchRequest(
-      { type: 'configure', fftSize: DEFAULT_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 5 },
+      { type: 'configure', fftSize: PITCH_FALLBACK_FFT_SIZE, sampleRate: SAMPLE_RATE, clarityThreshold: 5 },
       deps,
     );
 
@@ -196,7 +196,7 @@ describe('pitchCore — протокол детекции высоты', () => {
       deps,
     );
     handlePitchRequest(
-      { type: 'configure', fftSize: DEFAULT_FFT_SIZE, sampleRate: 0, clarityThreshold: 0.9 },
+      { type: 'configure', fftSize: PITCH_FALLBACK_FFT_SIZE, sampleRate: 0, clarityThreshold: 0.9 },
       deps,
     );
 
@@ -244,7 +244,7 @@ describe('pitchCore — протокол детекции высоты', () => {
       handlePitchRequest(
         {
           type: 'sample',
-          buffer: sine(TONE_HZ, SAMPLE_RATE, DEFAULT_FFT_SIZE),
+          buffer: sine(TONE_HZ, SAMPLE_RATE, PITCH_FALLBACK_FFT_SIZE),
           sampleRate: SAMPLE_RATE,
           timestampMs: 0,
         },
@@ -261,7 +261,7 @@ describe('pitchCore — протокол детекции высоты', () => {
     handlePitchRequest(
       {
         type: 'sample',
-        buffer: sine(TONE_HZ, SAMPLE_RATE, DEFAULT_FFT_SIZE),
+        buffer: sine(TONE_HZ, SAMPLE_RATE, PITCH_FALLBACK_FFT_SIZE),
         sampleRate: SAMPLE_RATE,
         timestampMs: 0,
       },

@@ -97,8 +97,13 @@ export type PitchCoreDeps = {
  * совпадать с боевым окном (1024, 23 мс): иначе воркер в первый же кадр
  * посчитал бы высоту по вдвое более широкому окну, и первая же нота вышла бы
  * с задержкой вдвое больше нужной.
+ *
+ * Имя — `PITCH_FALLBACK_FFT_SIZE`, а не `DEFAULT_FFT_SIZE`: в `capture.ts` есть
+ * одноимённая константа для ОКНА ПРИЗНАКОВ с другим значением (2048).
+ * Одинаковые имена в двух модулях инфраструктуры — ловушка для импорта:
+ * ошибка в пути подменяет окно вдвое, и код при этом не падает.
  */
-export const DEFAULT_FFT_SIZE = 1024;
+export const PITCH_FALLBACK_FFT_SIZE = 1024;
 
 /**
  * Порог clarity по умолчанию: ниже — кадр отбраковывается.
@@ -118,7 +123,7 @@ const MIN_FFT_SIZE = 32;
 /** Начальное состояние детектора. */
 export const initialPitchState = (): PitchCoreState => ({
   detector: null,
-  fftSize: DEFAULT_FFT_SIZE,
+  fftSize: PITCH_FALLBACK_FFT_SIZE,
   sampleRate: 0,
   clarityThreshold: DEFAULT_CLARITY_THRESHOLD,
   framesProcessed: 0,

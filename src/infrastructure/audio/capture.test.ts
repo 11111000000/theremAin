@@ -4,7 +4,7 @@ import {
   computeCentroidHz,
   computeHighFreqRatio,
   computeRms,
-  DEFAULT_FFT_SIZE,
+  FEATURE_FFT_SIZE,
   PITCH_FFT_SIZE,
   shouldSample,
   startMicCapture,
@@ -257,12 +257,37 @@ describe('capture — спектр в линейных амплитудах', ()
  * воркер и кадр браузера.
  */
 
+/**
+ * Заготовка браузера для проверки разводки окон.
+ *
+ * Настоящего `AnalyserNode` в Node нет, а подменять его руками нужно именно
+ * здесь: тест должен видеть, какое окно повесили на какой узел и какой буфер
+ * ушёл в воркер. Всё остальное здесь — минимальное: контекст, источник,
+ * воркер и кадр браузера.
+ *
+ * Заготовка повторяет и те свойства настоящего браузера, на которых держится
+ * смысл проверок: чтение в отсоединённый буфер бросает (как в браузере),
+ * переданный буфер отсоединяется, а `disconnect()` вообще виден.
+ */
+
 /** Анализатор-заготовка: считает, сколько и каких отсчётов с него прочитали. */
 class FakeAnalyser {
+  /** Хронология действий: кто что сделал раньше. */
+  readonly events: string[];
   fftSize = 2048;
   /** Длины буферов, прочитанных из узла: time — временной, freq — спектр. */
   readonly timeReads: number[] = [];
   readonly frequencyReads: number[] = [];
+  /** Отключён ли узел: `teardown` обязан гасить оба узла. */
+  disconnected = false;
+  /** Спектр, который отдаст узел: подкладывает тест. */
+  spectrum: Float32Array | null = null;
+  /** Сломать чтение спектра: чтобы проверить, что кадр переживает сбой. */
+  failOnSpectrumRead = false;
+
+  constructor(events: string[]) {
+    this.events = events;
+  }
 
   /** Как в браузере: половина окна. */
   get frequencyBinCount(): number {
@@ -270,14 +295,25 @@ class FakeAnalyser {
   }
 
   getFloatTimeDomainData(array: Float32Array): void {
+    // В браузере запись в отсоединённый буфер бросает. Если приложение
+    // отдало воркеру свой рабочий буфер, следующий кадр упал бы здесь.
+    if (array.buffer.byteLength === 0) {
+      throw new TypeError('запись в отсоединённый буфер');
+    }
     this.timeReads.push(array.length);
+    this.events.push(`time:${this.fftSize}`);
   }
 
   getFloatFrequencyData(array: Float32Array): void {
+    if (this.failOnSpectrumRead) throw new Error('анализатор недоступен');
     this.frequencyReads.push(array.length);
+    this.events.push(`spectrum:${this.fftSize}`);
+    if (this.spectrum !== null) array.set(this.spectrum.subarray(0, array.length));
   }
 
-  disconnect(): void {}
+  disconnect(): void {
+    this.disconnected = true;
+  }
 }
 
 describe('capture — два анализатора: окно признаков и окно высоты', () => {
@@ -295,11 +331,18 @@ describe('capture — два анализатора: окно признаков
   const startWithFakeBrowser = async (): Promise<{
     readonly analysers: FakeAnalyser[];
     readonly workerMessages: { readonly type: string; readonly payload: unknown }[];
+    readonly levels: { readonly rms: number; readonly centroidHz: number; readonly highFreqRatio: number }[];
+    readonly errors: string[];
+    /** Хронология: кто что сделал раньше — «worker:sample» и «spectrum:2048». */
+    readonly events: string[];
     readonly tick: () => void;
     readonly stop: () => void;
   }> => {
     const analysers: FakeAnalyser[] = [];
     const workerMessages: { readonly type: string; readonly payload: unknown }[] = [];
+    const levels: { readonly rms: number; readonly centroidHz: number; readonly highFreqRatio: number }[] = [];
+    const errors: string[] = [];
+    const events: string[] = [];
     let frameCallback: (() => void) | null = null;
 
     class FakeAudioContext {
@@ -310,7 +353,7 @@ describe('capture — два анализатора: окно признаков
         return { connect: (): void => {}, disconnect: (): void => {} };
       }
       createAnalyser(): unknown {
-        const analyser = new FakeAnalyser();
+        const analyser = new FakeAnalyser(events);
         analysers.push(analyser);
         return analyser;
       }
@@ -322,8 +365,21 @@ describe('capture — два анализатора: окно признаков
 
     class FakeWorker {
       onmessage: ((event: MessageEvent) => void) | null = null;
-      postMessage(message: { readonly type: string }): void {
-        workerMessages.push({ type: message.type, payload: message });
+      postMessage(message: unknown, transfer?: readonly ArrayBuffer[]): void {
+        const type = (message as { readonly type: string }).type;
+        events.push(`worker:${type}`);
+        // Снимок сообщения: в браузере переданный буфер отсоединяется, и
+        // смотреть на оригинал уже нельзя — тесту нужен его размер.
+        const payload =
+          message !== null && typeof message === 'object' && 'buffer' in message
+            ? { ...message, buffer: new Float32Array((message as { readonly buffer: Float32Array }).buffer) }
+            : message;
+        workerMessages.push({ type, payload });
+        if (transfer !== undefined && transfer.length > 0) {
+          // Отсоединить буфер по-настоящему: иначе подмена не поймает
+          // передачу рабочего буфера без копии.
+          structuredClone(message, { transfer: [...transfer] });
+        }
       }
       terminate(): void {}
     }
@@ -344,13 +400,25 @@ describe('capture — два анализатора: окно признаков
     vi.stubGlobal('cancelAnimationFrame', (): void => {});
 
     const handle = await startMicCapture({
-      onLevel: () => {},
+      onLevel: (level) => {
+        levels.push({
+          rms: level.rms,
+          centroidHz: level.centroidHz,
+          highFreqRatio: level.highFreqRatio,
+        });
+      },
       onPitch: () => {},
+      onError: (message) => {
+        errors.push(message);
+      },
     });
 
     return {
       analysers,
       workerMessages,
+      levels,
+      errors,
+      events,
       tick: (): void => {
         frameCallback?.();
       },
@@ -363,8 +431,8 @@ describe('capture — два анализатора: окно признаков
 
     expect(analysers).toHaveLength(2);
     const sizes = analysers.map((a) => a.fftSize).sort((a, b) => a - b);
-    expect(sizes).toEqual([PITCH_FFT_SIZE, DEFAULT_FFT_SIZE]);
-    expect(DEFAULT_FFT_SIZE).toBe(2048);
+    expect(sizes).toEqual([PITCH_FFT_SIZE, FEATURE_FFT_SIZE]);
+    expect(FEATURE_FFT_SIZE).toBe(2048);
     expect(PITCH_FFT_SIZE).toBe(1024);
 
     stop();
@@ -394,10 +462,91 @@ describe('capture — два анализатора: окно признаков
     // Узел высоты отдал ровно окно высоты, узел признаков — своё окно и
     // спектр по нему (frequencyBinCount = fftSize / 2).
     const pitchNode = analysers.find((a) => a.fftSize === PITCH_FFT_SIZE);
-    const featureNode = analysers.find((a) => a.fftSize === DEFAULT_FFT_SIZE);
+    const featureNode = analysers.find((a) => a.fftSize === FEATURE_FFT_SIZE);
     expect(pitchNode?.timeReads).toEqual([PITCH_FFT_SIZE]);
-    expect(featureNode?.timeReads).toEqual([DEFAULT_FFT_SIZE]);
-    expect(featureNode?.frequencyReads).toEqual([DEFAULT_FFT_SIZE / 2]);
+    expect(featureNode?.timeReads).toEqual([FEATURE_FFT_SIZE]);
+    expect(featureNode?.frequencyReads).toEqual([FEATURE_FFT_SIZE / 2]);
+
+    stop();
+  });
+
+  it('центроид и доля ВЧ считаются по окну 2048, а не по узлу высоты', async () => {
+    const { analysers, levels, tick, stop } = await startWithFakeBrowser();
+
+    // Пик в десятом бине: при окне 2048 это 10 · 21.53 Гц, при окне 1024 —
+    // вдвое больше. Ошибка в размере окна сдвинула бы центроид вдвое.
+    const featureNode = analysers.find((a) => a.fftSize === FEATURE_FFT_SIZE);
+    const spectrum = new Float32Array(FEATURE_FFT_SIZE / 2).fill(-85);
+    spectrum[10] = -5;
+    if (featureNode !== undefined) featureNode.spectrum = spectrum;
+
+    tick();
+
+    expect(levels).toHaveLength(1);
+    const centroid = levels[0]?.centroidHz ?? 0;
+    expect(centroid).toBeGreaterThan(200);
+    expect(centroid).toBeLessThan(230);
+
+    stop();
+  });
+
+  it('буфер высоты уходит в воркер копией: рабочий буфер остаётся живым', async () => {
+    const { tick, stop } = await startWithFakeBrowser();
+
+    // Если бы в воркер ушёл сам рабочий буфер, браузер отсоединил бы его, и
+    // следующий кадр упал бы на записи в отсоединённый буфер.
+    expect(() => {
+      tick();
+      tick();
+    }).not.toThrow();
+
+    stop();
+  });
+
+  it('буфер высоты уходит в воркер ДО тяжёлого расчёта спектра', async () => {
+    const { analysers, events, tick, stop } = await startWithFakeBrowser();
+
+    const featureNode = analysers.find((a) => a.fftSize === FEATURE_FFT_SIZE);
+    const original = featureNode?.getFloatFrequencyData.bind(featureNode as FakeAnalyser);
+    expect(original).toBeDefined();
+    if (featureNode !== undefined) {
+      const spy = vi.spyOn(featureNode, 'getFloatFrequencyData');
+      tick();
+      const spectrumAt = events.indexOf('spectrum:2048');
+      const dispatchAt = events.indexOf('worker:sample');
+      expect(dispatchAt).toBeGreaterThanOrEqual(0);
+      expect(spectrumAt).toBeGreaterThan(dispatchAt);
+      spy.mockRestore();
+    }
+
+    stop();
+  });
+
+  it('остановка отключает оба узла', async () => {
+    const { analysers, stop } = await startWithFakeBrowser();
+
+    stop();
+
+    expect(analysers).toHaveLength(2);
+    for (const analyser of analysers) expect(analyser.disconnected).toBe(true);
+  });
+
+  it('сбой одного кадра не роняет поток кадров', async () => {
+    const { analysers, errors, levels, tick, stop } = await startWithFakeBrowser();
+
+    const featureNode = analysers.find((a) => a.fftSize === FEATURE_FFT_SIZE);
+    if (featureNode !== undefined) featureNode.failOnSpectrumRead = true;
+
+    // Раньше исключение вылетало наружу и обрывало цепочку кадров: дальше не
+    // шёл ни уровень, ни удар.
+    expect(() => tick()).not.toThrow();
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('анализатор недоступен');
+
+    // Сбой прошёл — поток кадров продолжается.
+    if (featureNode !== undefined) featureNode.failOnSpectrumRead = false;
+    tick();
+    expect(levels).toHaveLength(1);
 
     stop();
   });
