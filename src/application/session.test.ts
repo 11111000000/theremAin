@@ -1030,4 +1030,28 @@ describe('сессия: доставка ударов в «Повторяй»', 
 
     expect(hits).toEqual([{ timeMs: 300, strength: 0.8 }]);
   });
+
+  it('остановка возвращает параметры к нейтрали банка (FR-12)', async () => {
+    const adapter = makeAdapter();
+    const { port, calls } = makePort();
+    const params = createDefaultParamBank();
+    const session = createSession({
+      registry: makeRegistry([adapter], [binding('test.axis', 'voice.level')]),
+      port,
+      params,
+    });
+
+    await session.start();
+    session.handleEvent(axisEvent('test.axis', 1));
+    calls.length = 0;
+
+    session.stop();
+
+    // Каждый параметр банка получил своё нейтральное значение.
+    const defaults = calls.filter((call) => call[1] === params.get(call[0])?.default);
+    expect(defaults).toHaveLength(params.size);
+    // И ось голоса вернулась в тишину, а не застыла на единице.
+    const level = calls.find(([id]) => id === 'voice.level');
+    expect(level).toEqual(['voice.level', 0]);
+  });
 });

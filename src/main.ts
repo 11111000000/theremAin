@@ -46,6 +46,9 @@ import { createParrotPanel } from '~/presentation/parrot';
 import { createBindingsEditor } from '~/presentation/bindings';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { pulseHaptic } from '~/infrastructure/haptics';
+import { loadOnboarded, saveOnboarded } from '~/application/onboarding';
+import { createOnboardingPanel } from '~/presentation/onboarding';
+import { createNoiseMeter } from '~/presentation/noiseMeter';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
 let engine: AudioEngine | null = null;
@@ -148,11 +151,25 @@ const bindingsEditor = createBindingsEditor({
  * собирается из реестра — новый «ручной» источник появляется сам.
  */
 const sourceButtons = createSourceButtons({ session, registry });
+const noiseMeter = createNoiseMeter({ session });
 
 const root = document.querySelector<HTMLElement>('main');
 
 if (root !== null) {
-  root.append(hud.element, sourceButtons.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element, problem);
+  root.append(hud.element, noiseMeter.element, sourceButtons.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element, problem);
+
+  // Онбординг новичка (FR-13): один раз, поверх прочего. Кнопка «Понятно»
+  // убирает панель и запоминает решение — не показывать больше.
+  if (!loadOnboarded()) {
+    const onboarding = createOnboardingPanel({
+      onDone: () => {
+        saveOnboarded();
+        onboarding.destroy();
+        onboarding.element.remove();
+      },
+    });
+    root.append(onboarding.element);
+  }
 } else {
   showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
 }
