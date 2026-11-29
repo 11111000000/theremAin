@@ -24,7 +24,10 @@
         min-height: 100dvh;
         display: grid;
         place-items: center;
-        background: var(--background);
+        /* Мягкий ореол вокруг панели: инструмент светится изнутри, а не
+           лежит плоским прямоугольником на фоне. */
+        background:
+          radial-gradient(120% 80% at 50% 0%, #1d1b16 0%, var(--background) 55%);
         color: var(--foreground);
         font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', sans-serif;
       }
@@ -35,12 +38,29 @@
       }
       h1 {
         font-size: 1.6rem;
+        font-weight: 600;
         letter-spacing: 0.02em;
         margin: 0 0 0.5rem;
+      }
+      /* Фокус виден всегда: сцена и кнопки — это инструмент, им пользуются
+         мышью, но и клавиатурой. */
+      :focus-visible {
+        outline: 2px solid var(--foreground);
+        outline-offset: 2px;
+        border-radius: 6px;
       }
       p {
         color: var(--muted-foreground);
         margin: 0.4rem 0;
+      }
+      @media (max-width: 34rem) {
+        main {
+          padding: 1.2rem;
+        }
+        .stage__caption,
+        .patch__row {
+          font-size: 0.78rem;
+        }
       }
       .status {
         display: inline-block;
@@ -110,6 +130,8 @@
         border: 1px solid var(--border);
         border-radius: 12px;
         background: #14130f;
+        /* Мягкая тень отделяет сцену от страницы: панель «висит» над фоном. */
+        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
       }
       .stage__controls {
         display: flex;
@@ -118,6 +140,7 @@
         justify-content: center;
       }
       .stage__button {
+        transition: border-color 120ms ease, background-color 120ms ease;
         font: inherit;
         font-size: 0.9rem;
         color: var(--foreground);

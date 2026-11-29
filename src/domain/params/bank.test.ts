@@ -38,6 +38,7 @@ const EXPECTED_IDS = [
   'mix.voice',
   'mix.percussion',
   'mix.bass',
+  'mix.harmony',
   'pattern.density',
   'pattern.length',
   'pattern.probability',

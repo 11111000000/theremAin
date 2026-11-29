@@ -8,11 +8,23 @@
  *   - **Поле высоты** — термен: по вертикали высота, по горизонтали
  *     громкость; точка — живой голос. Читается без слов: поднял руку —
  *     звук выше.
+ *   - **Гармония** — вторая, тусклая точка: та нота, которой приложение
+ *     сейчас подыгрывает. Видно, что оно отвечает, а не молчит.
+ *   - **Спектр** — живой звук снизу: видно, что микрофон слышит.
  *   - **Таймлайн лупа** — записанные удары, сетка и бегунок: видно, что
  *     записано и где сейчас играет.
  *
  * Рисование — canvas: 60 кадров в секунду через DOM-узлы съедали бы кадры
  * браузера, а здесь всё, что двигается, — это линии и кружки.
+ *
+ * Три решения по качеству картинки
+ * --------------------------------
+ *  - **retina**: размер буфера — в devicePixelRatio раз больше размера
+ *    на экране, иначе на телефоне с 3× картинка мыльная;
+ *  - **адаптивность**: ширина сцены берётся у контейнера, поэтому на
+ *    телефоне поле не уезжает за край;
+ *  - **без пересборки DOM**: список патча пересоздаётся только когда
+ *    изменились привязки, каждый кадр обновляются только значения.
  */
 
 import type { Registry } from '~/application/registry';
@@ -47,11 +59,25 @@ export const stageLayout = (width = STAGE_WIDTH, height = STAGE_HEIGHT): {
 };
 
 /**
- * Положение точки по высоте: чем выше нота, тем выше точка.
+ * Y ноты на поле: чем выше нота, тем выше точка.
  *
  * Диапазон берётся из шкалы микрофона, а не из константы: шкала детекции —
  * свойство источника, и жёсткий MIDI-диапазон однажды разошёёлся бы с
  * ним (так уже было с диапазоном параметра голоса).
+ */
+export const noteY = (
+  midi: number,
+  bounds: Bounds,
+  scale: { readonly min: number; readonly max: number },
+): number => {
+  const span = Math.max(scale.max - scale.min, 1);
+  const normalized = Math.min(Math.max((midi - scale.min) / span, 0), 1);
+  // Ноты ниже — ниже на экране: так же, как на термене.
+  return bounds.y + bounds.height - 24 - normalized * (bounds.height - 48);
+};
+
+/**
+ * Положение точки по высоте: чем выше нота, тем выше точка.
  */
 export const fieldMarker = (
   midi: number | null,
@@ -64,11 +90,7 @@ export const fieldMarker = (
   if (midi === null || !Number.isFinite(midi)) {
     return { x, y: bounds.y + bounds.height / 2, active: false };
   }
-  const span = Math.max(scale.max - scale.min, 1);
-  const normalized = Math.min(Math.max((midi - scale.min) / span, 0), 1);
-  // Ноты ниже — ниже на экране: так же, как на термене.
-  const y = bounds.y + bounds.height - 24 - normalized * (bounds.height - 48);
-  return { x, y, active: true };
+  return { x, y: noteY(midi, bounds, scale), active: true };
 };
 
 /** X шага таймлайна. */
@@ -84,10 +106,41 @@ export const playheadX = (playheadMs: number, periodMs: number, bounds: Bounds):
   return bounds.x + normalized * bounds.width;
 };
 
+/**
+ * Спектр → линия: значения 0…255 превращаются в высоты над низом поля.
+ *
+ * Чистая функция — чтобы рисование проверялось тестом, а не глазами.
+ */
+export const spectrumCurve = (
+  spectrum: readonly number[],
+  bounds: Bounds,
+  bars = 48,
+): readonly { readonly x: number; readonly y: number }[] => {
+  if (spectrum.length === 0) return [];
+  const points: { x: number; readonly y: number }[] = [];
+  const step = spectrum.length / bars;
+  for (let bar = 0; bar < bars; bar += 1) {
+    const from = Math.floor(bar * step);
+    const to = Math.max(from + 1, Math.floor((bar + 1) * step));
+    let peak = 0;
+    for (let i = from; i < to && i < spectrum.length; i += 1) {
+      peak = Math.max(peak, spectrum[i] ?? 0);
+    }
+    const normalized = Math.min(Math.max(peak / 255, 0), 1);
+    const x = bounds.x + (bar / Math.max(bars - 1, 1)) * bounds.width;
+    points.push({ x, y: bounds.y + bounds.height - normalized * (bounds.height * 0.32) });
+  }
+  return points;
+};
+
 export type StageOptions = {
   readonly session: Session;
   readonly registry: Registry;
   readonly params: ParamBank;
+  /** Текущая нота гармонии: что приложение подыгрывает. */
+  readonly harmony?: { readonly state: () => { readonly activeMidi: number | null } };
+  /** Живой спектр микрофона (0…255 по частотам); null — звука нет. */
+  readonly getSpectrum?: () => readonly number[] | null;
 };
 
 /**
@@ -137,6 +190,14 @@ export type Stage = {
   readonly destroy: () => void;
 };
 
+/** Цвета сцены: тёплый фон, холодная подпись, акцент — запись. */
+const COLOR_FIELD = '#1a1814';
+const COLOR_TIMELINE = '#161512';
+const COLOR_INK = '#e8e6e3';
+const COLOR_MUTED = 'rgba(154, 149, 142, 0.9)';
+const COLOR_REC = '#d4574a';
+const COLOR_HARMONY = 'rgba(154, 149, 142, 0.85)';
+
 /** Создать сцену над сессией. */
 export const createStage = (options: StageOptions): Stage => {
   const { session, registry, params } = options;
@@ -146,8 +207,6 @@ export const createStage = (options: StageOptions): Stage => {
 
   const canvas = document.createElement('canvas');
   canvas.className = 'stage__canvas';
-  canvas.width = STAGE_WIDTH;
-  canvas.height = STAGE_HEIGHT;
 
   const controls = document.createElement('div');
   controls.className = 'stage__controls';
@@ -181,14 +240,77 @@ export const createStage = (options: StageOptions): Stage => {
     ? { min: scale.min, max: scale.max }
     : { min: 50, max: 100 };
 
+  /** Последняя подпись патча: по ней пересоздаются строки. */
+  let patchSignature = '';
+  /** Живые значения параметров: по ним двигаются полоски патча. */
+  const patchFills: HTMLElement[] = [];
+
+  const renderPatch = (state: SessionState): void => {
+    const rows = patchRows(registry, params, state.params);
+    const signature = rows.map((row) => `${row.from}>${row.to}`).join('|');
+    if (signature !== patchSignature) {
+      patchSignature = signature;
+      patchFills.length = 0;
+      const nodes = rows.map((row) => {
+        const rowEl = document.createElement('div');
+        rowEl.className = row.isAction ? 'patch__row patch__row--action' : 'patch__row';
+        const from = document.createElement('span');
+        from.className = 'patch__from';
+        from.textContent = row.from;
+        const arrow = document.createElement('span');
+        arrow.className = 'patch__arrow';
+        arrow.textContent = '→';
+        const to = document.createElement('span');
+        to.className = 'patch__to';
+        to.textContent = row.to;
+        const track = document.createElement('span');
+        track.className = 'patch__track';
+        const fill = document.createElement('span');
+        fill.className = 'patch__fill';
+        track.append(fill);
+        rowEl.append(from, arrow, to, track);
+        patchFills.push(fill);
+        return rowEl;
+      });
+      patch.replaceChildren(...nodes);
+    }
+    // Значения меняются каждый кадр — меняем только ширину полоски.
+    rows.forEach((row, index) => {
+      const fill = patchFills[index];
+      if (fill === undefined) return;
+      if (row.value === null) {
+        fill.style.width = '0%';
+        return;
+      }
+      fill.style.width = `${Math.round(Math.min(Math.max(row.value, 0), 1) * 100)}%`;
+    });
+  };
+
+  /** Размер canvas под контейнер и под плотность экрана. */
+  const resize = (): { readonly width: number; readonly height: number } => {
+    const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 2);
+    const cssWidth = Math.max(canvas.clientWidth || STAGE_WIDTH, 240);
+    const cssHeight = Math.round((cssWidth * STAGE_HEIGHT) / STAGE_WIDTH);
+    const bufferWidth = Math.round(cssWidth * dpr);
+    const bufferHeight = Math.round(cssHeight * dpr);
+    if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
+      canvas.width = bufferWidth;
+      canvas.height = bufferHeight;
+      canvas.style.height = `${cssHeight}px`;
+    }
+    ctx?.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { width: cssWidth, height: cssHeight };
+  };
+
   const render = (state: SessionState): void => {
     if (ctx === null) return;
-    const { field, timeline } = stageLayout(canvas.width, canvas.height);
+    const { width, height } = resize();
+    const { field, timeline } = stageLayout(width, height);
 
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = '#1a1814';
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = COLOR_FIELD;
     ctx.fillRect(field.x, field.y, field.width, field.height);
-    ctx.fillStyle = '#161512';
+    ctx.fillStyle = COLOR_TIMELINE;
     ctx.fillRect(timeline.x, timeline.y, timeline.width, timeline.height);
 
     // ── Поле высоты ──────────────────────────────────────────────────
@@ -201,15 +323,47 @@ export const createStage = (options: StageOptions): Stage => {
       ctx.lineTo(field.x + field.width - 16, y);
       ctx.stroke();
     }
-    ctx.fillStyle = 'rgba(154, 149, 142, 0.9)';
+    ctx.fillStyle = COLOR_MUTED;
     ctx.font = '11px system-ui, sans-serif';
     ctx.fillText('высота', field.x + 16, field.y + 18);
     ctx.fillText('громкость', field.x + 16, field.y + field.height - 8);
 
+    // ── Спектр: живой звук ──────────────────────────────────────────
+    const spectrum = options.getSpectrum?.() ?? null;
+    if (spectrum !== null && spectrum.length > 0) {
+      const points = spectrumCurve(spectrum, field);
+      if (points.length > 1) {
+        ctx.strokeStyle = 'rgba(212, 87, 74, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(points[0]?.x ?? 0, points[0]?.y ?? 0);
+        for (const point of points) ctx.lineTo(point.x, point.y);
+        ctx.stroke();
+      }
+    }
+
     const level = state.channels.get('mic.level') ?? 0;
     const marker = fieldMarker(state.note?.midi ?? null, level, field, pitchScale);
+
+    // ── Гармония: чем приложение подыгрывает ────────────────────────
+    const harmonyMidi = options.harmony?.state().activeMidi ?? null;
+    if (harmonyMidi !== null && marker.active) {
+      const harmonyY = noteY(harmonyMidi, field, pitchScale);
+      // Нить между голосом и ответом: видно, что это один разговор.
+      ctx.strokeStyle = 'rgba(154, 149, 142, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(marker.x, marker.y);
+      ctx.lineTo(marker.x, harmonyY);
+      ctx.stroke();
+      ctx.fillStyle = COLOR_HARMONY;
+      ctx.beginPath();
+      ctx.arc(marker.x, harmonyY, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     if (marker.active) {
-      ctx.fillStyle = '#e8e6e3';
+      ctx.fillStyle = COLOR_INK;
       ctx.beginPath();
       ctx.arc(marker.x, marker.y, 9, 0, Math.PI * 2);
       ctx.fill();
@@ -230,10 +384,10 @@ export const createStage = (options: StageOptions): Stage => {
     const stepMs = stepDurationMs(pattern.grid);
     const periodMs = totalSteps * stepMs;
 
-    ctx.fillStyle = 'rgba(154, 149, 142, 0.9)';
+    ctx.fillStyle = COLOR_MUTED;
     ctx.fillText('луп', timeline.x + 12, timeline.y + 18);
     if (recording) {
-      ctx.fillStyle = '#d4574a';
+      ctx.fillStyle = COLOR_REC;
       ctx.beginPath();
       ctx.arc(timeline.x + timeline.width - 22, timeline.y + 14, 5, 0, Math.PI * 2);
       ctx.fill();
@@ -254,7 +408,7 @@ export const createStage = (options: StageOptions): Stage => {
     for (const hit of pattern.hits) {
       const x = stepX(hit.step, totalSteps, timeline);
       const y = timeline.y + timeline.height / 2;
-      ctx.fillStyle = '#e8e6e3';
+      ctx.fillStyle = COLOR_INK;
       ctx.beginPath();
       ctx.arc(x, y, 4 + hit.strength * 6, 0, Math.PI * 2);
       ctx.fill();
@@ -262,43 +416,19 @@ export const createStage = (options: StageOptions): Stage => {
 
     // Бегунок: где цикл прямо сейчас.
     const headX = playheadX(playheadMs, periodMs, timeline);
-    ctx.strokeStyle = '#d4574a';
+    ctx.strokeStyle = COLOR_REC;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(headX, timeline.y + 24);
     ctx.lineTo(headX, timeline.y + timeline.height - 20);
     ctx.stroke();
 
-    // ── Патч: источник → параметр ───────────────────────────────────
-    const rows = patchRows(registry, params, state.params);
-    const rowNodes = rows.map((row) => {
-      const rowEl = document.createElement('div');
-      rowEl.className = row.isAction ? 'patch__row patch__row--action' : 'patch__row';
-      const from = document.createElement('span');
-      from.className = 'patch__from';
-      from.textContent = row.from;
-      const arrow = document.createElement('span');
-      arrow.className = 'patch__arrow';
-      arrow.textContent = '→';
-      const to = document.createElement('span');
-      to.className = 'patch__to';
-      to.textContent = row.to;
-      const track = document.createElement('span');
-      track.className = 'patch__track';
-      const fill = document.createElement('span');
-      fill.className = 'patch__fill';
-      if (row.value !== null) {
-        fill.style.width = `${Math.round(Math.min(Math.max(row.value, 0), 1) * 100)}%`;
-      }
-      track.append(fill);
-      rowEl.append(from, arrow, to, track);
-      return rowEl;
-    });
-    patch.replaceChildren(...rowNodes);
+    // ── Патч и подписи ──────────────────────────────────────────────
+    renderPatch(state);
 
-    // ── Подписи и кнопки ────────────────────────────────────────────
     const noteText = state.note === null ? '—' : `${state.note.name} ${state.note.cents >= 0 ? '+' : ''}${Math.round(state.note.cents)}¢`;
-    caption.textContent = `${noteText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
+    const harmonyText = harmonyMidi === null ? '' : ` · подыгрывает: ${harmonyName(harmonyMidi)}`;
+    caption.textContent = `${noteText}${harmonyText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
     recordButton.textContent = recording ? 'Остановить запись' : 'Записать';
     recordButton.classList.toggle('stage__button--recording', recording);
   };
@@ -311,11 +441,30 @@ export const createStage = (options: StageOptions): Stage => {
   const unsubscribe = session.subscribe(render);
   render(session.state());
 
+  // Своя анимация: бегунок и спектр живут сами, даже когда событий нет.
+  let frame: number | null = null;
+  const animate = (): void => {
+    frame = requestAnimationFrame(animate);
+    render(session.state());
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    frame = requestAnimationFrame(animate);
+  }
+
   return {
     element: root,
     destroy: () => {
       unsubscribe();
+      if (frame !== null) cancelAnimationFrame(frame);
       root.replaceChildren();
     },
   };
+};
+
+/** Имя ноты для подписи: гармония тоже нота, а не число. */
+const harmonyName = (midi: number): string => {
+  const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const octave = Math.floor(midi / 12) - 1;
+  const name = names[((midi % 12) + 12) % 12];
+  return `${name}${octave}`;
 };

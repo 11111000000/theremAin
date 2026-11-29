@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { fieldMarker, patchRows, playheadX, stageLayout, stepX } from '~/presentation/stage';
+import {
+  fieldMarker,
+  noteY,
+  patchRows,
+  playheadX,
+  spectrumCurve,
+  stageLayout,
+  stepX,
+} from '~/presentation/stage';
 import { createRegistry } from '~/application/registry';
 import { createDefaultParamBank } from '~/domain/params/bank';
 
@@ -35,6 +43,26 @@ describe('сцена', () => {
     const last = stepX(31, 32, layout.timeline);
     expect(first).toBeLessThan(last);
     expect(last).toBeLessThanOrEqual(layout.timeline.x + layout.timeline.width);
+  });
+
+  it('Y ноты совпадает с Y точки: гармония и голос на одном поле', () => {
+    expect(noteY(70, layout.field, { min: 50, max: 100 }))
+      .toBeCloseTo(fieldMarker(70, 0, layout.field, { min: 50, max: 100 }).y, 6);
+  });
+
+  it('спектр рисуется линией: пик выше тишины', () => {
+    const bounds = { x: 0, y: 0, width: 200, height: 100 };
+    const quiet = spectrumCurve(new Array(64).fill(0), bounds);
+    const loud = spectrumCurve(new Array(64).fill(255), bounds);
+
+    expect(quiet.length).toBeGreaterThan(1);
+    expect(loud[0]!.y).toBeLessThan(quiet[0]!.y);
+    // Точки идут слева направо.
+    expect(loud[0]!.x).toBeLessThan(loud[loud.length - 1]!.x);
+  });
+
+  it('пустой спектр — пустая линия', () => {
+    expect(spectrumCurve([], { x: 0, y: 0, width: 100, height: 100 })).toEqual([]);
   });
 
   it('бегунок идёт от начала к концу цикла', () => {
