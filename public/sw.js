@@ -1,6 +1,10 @@
 /*
  * Service worker theremAin: офлайн-режим (FR-10).
  *
+ * Версия кеша меняется при каждом деплое: старый кеш удаляется в activate, а
+ * навигация идёт network-first — то есть свежая страница доезжает всегда,
+ * даже если service worker остался прежним.
+ *
  * Кэш-стратегии по типу запроса:
  *   - навигация (документ) — network-first: деплой обязан доезжать до
  *     пользователей сразу; при отсутствии сети отдаём закешированную
@@ -13,7 +17,7 @@
  * Аудио и видео в сеть не ходят никогда — не из кеша, не из сети (FR-10).
  */
 
-const CACHE = 'theremain-v1';
+const CACHE = 'theremain-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
