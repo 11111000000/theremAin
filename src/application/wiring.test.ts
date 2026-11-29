@@ -33,6 +33,8 @@ const createSpyPort = (): {
       applyParam: (id, value) => {
         calls.push({ id, value });
       },
+      playHarmony: () => undefined,
+      releaseHarmony: () => undefined,
       trigger: (action, strength, atMs) => {
         triggers.push({ action, strength, atMs });
       },

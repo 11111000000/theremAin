@@ -43,6 +43,8 @@ const makePort = (): {
     applyParam: (id, value) => {
       calls.push([id, value]);
     },
+    playHarmony: () => undefined,
+    releaseHarmony: () => undefined,
     trigger: (action, strength, atMs) => {
       triggers.push([action, strength, atMs]);
     },
@@ -1116,6 +1118,45 @@ describe('сессия: живая перепривязка', () => {
     triggers.length = 0;
     session.handleEvent(triggerEvent());
     expect(triggers).toEqual([]);
+  });
+});
+
+describe('сессия: подыгрывание', () => {
+  /** Планировщик лупа вручную: окна выдаёт тест, а не таймер. */
+  const makeLoopScheduler = (): LoopSchedulerFactory => () => ({
+    start: () => undefined,
+    stop: () => undefined,
+  });
+
+  it('сессия кормит гармонию нотой и картой каналов', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const seen: { midi: number | null; level: number }[] = [];
+    const session = createSession({
+      registry: makeRegistry(
+        [adapter],
+        [],
+        {},
+        { 'mic.pitch': { kind: 'midi', min: 60, max: 72 } },
+      ),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+      harmony: {
+        update: (note, channels) => {
+          seen.push({ midi: note?.midi ?? null, level: channels.get('mic.level') ?? 0 });
+        },
+        release: () => undefined,
+        state: () => ({ activeMidi: null, interval: null }),
+      },
+    });
+
+    session.handleEvent({ kind: 'axis', source: 'mic', channel: 'mic.pitch', value: 0.5, tsMs: 100, confidence: 1 });
+    session.handleEvent({ kind: 'axis', source: 'mic', channel: 'mic.level', value: 0.8, tsMs: 110, confidence: 1 });
+
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.at(-1)?.midi).toBeCloseTo(66, 0);
+    expect(seen.at(-1)?.level).toBeCloseTo(0.8, 2);
   });
 });
 

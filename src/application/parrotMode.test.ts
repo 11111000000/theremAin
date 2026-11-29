@@ -19,10 +19,12 @@ const makeParrot = () => {
   const port: SoundPort = {
     nowMs: () => clock,
     applyParam: () => undefined,
+    playNote: () => undefined,
+    playHarmony: () => undefined,
+    releaseHarmony: () => undefined,
     trigger: (_action, strength, atMs) => {
       triggers.push({ timeMs: atMs ?? clock, strength });
     },
-    playNote: () => undefined,
   };
   const parrot = createParrotMode({
     port,

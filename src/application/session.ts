@@ -39,6 +39,7 @@ import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
 import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
 import type { TimingReport, TimingVerdict } from '~/domain/timing/types';
 import type { Registry } from '~/application/registry';
+import type { HarmonyDriver } from '~/application/harmony';
 import { createStepScheduler } from '~/infrastructure/audio/scheduler';
 import type { StepScheduler } from '~/infrastructure/audio/scheduler';
 
@@ -304,6 +305,13 @@ export const createSession = (deps: {
   readonly parrot?: {
     readonly handleHit: (timeMs: number, strength: number) => void;
   };
+  /**
+   * Драйвер гармонии: приложение подыгрывает устойчивому свисту.
+   *
+   * Сессия не решает, когда играть, — она только приносит драйверу ноту и
+   * карту каналов: правила подыгрывания живут в application/harmony.
+   */
+  readonly harmony?: HarmonyDriver;
 }): Session => {
   const { registry, port, params } = deps;
   const scheduler = deps.scheduler ?? defaultScheduler;
@@ -573,6 +581,8 @@ export const createSession = (deps: {
         }
       }
       updateNote(event);
+      // Подыгрывание: драйвер сам разберётся, слышно ли человека.
+      deps.harmony?.update(note, channels, port.nowMs());
       publishSoon();
       return;
     }
@@ -749,6 +759,9 @@ export const createSession = (deps: {
       }
     }
     startedSources.clear();
+    // Голоса больше нет — гармония отпускает ноту, иначе она висела бы
+    // после выключения микрофона.
+    deps.harmony?.release();
 
     // Нейтраль (FR-12, FR-18): источник выключен — параметры плавно
     // возвращаются к значениям банка. Рампы порта делают возврат плавным,

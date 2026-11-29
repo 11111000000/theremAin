@@ -90,4 +90,13 @@ export interface SoundPort {
    * @param atMs       момент звучания в мс аудио-часов; без значения — сейчас
    */
   readonly playNote: (midi: number, durationMs: number, atMs?: number) => void;
+  /**
+   * Сыграть ноту гармонии — тихий партнёр под голосом.
+   *
+   * Отдельный голос, а не тот же термен: подыгрывание должно звучать
+   * иначе, иначе это просто удвоение свиста.
+   */
+  readonly playHarmony: (midi: number, durationMs: number, atMs?: number) => void;
+  /** Отпустить гармонию плавно: человек замолчал. */
+  readonly releaseHarmony: () => void;
 }
