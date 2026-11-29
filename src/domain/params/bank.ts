@@ -20,6 +20,7 @@
 
 import { hzToMidi } from '~/domain/audio/noteMath';
 import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
+import type { PitchRange } from '~/domain/audio/calibration';
 import type { ParamBank, ParamSpec } from '~/domain/params/types';
 
 /**
@@ -124,6 +125,25 @@ export const DEFAULT_PARAM_SPECS: readonly ParamSpec[] = [
  *
  * Новая карта на каждый вызов: банк — это состояние, и править его на месте
  * (сделать «профиль») нельзя, не разрушив общий.
+ *
+ * `pitchRange` — калиброванный диапазон высоты: тогда параметр голоса
+ * получает ровно тот диапазон, который слышит трекер, и привязка остаётся
+ * линейной по MIDI. Диапазон детекции, шкала оси и диапазон параметра
+ * должны сужаться ВМЕСТЕ, иначе ось и параметр разъедутся.
  */
-export const createDefaultParamBank = (): ParamBank =>
-  new Map(DEFAULT_PARAM_SPECS.map((item) => [item.id, item]));
+export const createDefaultParamBank = (options?: {
+  readonly pitchRange?: PitchRange;
+}): ParamBank => {
+  const range = options?.pitchRange;
+  if (range === undefined) {
+    return new Map(DEFAULT_PARAM_SPECS.map((item) => [item.id, item]));
+  }
+  const minMidi = hzToMidi(range.minHz);
+  const maxMidi = hzToMidi(range.maxHz);
+  // Новые объекты спецификации: общие константы трогать нельзя — иначе
+  // калибровка одного сеанса изменила бы все следующие.
+  const specs = DEFAULT_PARAM_SPECS.map((item) => (item.id === 'voice.pitch'
+    ? { ...item, min: minMidi, max: maxMidi, default: (minMidi + maxMidi) / 2 }
+    : item));
+  return new Map(specs.map((item) => [item.id, item]));
+};
