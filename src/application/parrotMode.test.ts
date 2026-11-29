@@ -22,6 +22,7 @@ const makeParrot = () => {
     playNote: () => undefined,
     playHarmony: () => undefined,
     releaseHarmony: () => undefined,
+    releaseBass: () => undefined,
     trigger: (_action, strength, atMs) => {
       triggers.push({ timeMs: atMs ?? clock, strength });
     },

@@ -45,6 +45,7 @@ const makePort = (): {
     },
     playHarmony: () => undefined,
     releaseHarmony: () => undefined,
+    releaseBass: () => undefined,
     trigger: (action, strength, atMs) => {
       triggers.push([action, strength, atMs]);
     },
@@ -1118,6 +1119,81 @@ describe('сессия: живая перепривязка', () => {
     triggers.length = 0;
     session.handleEvent(triggerEvent());
     expect(triggers).toEqual([]);
+  });
+});
+
+describe('сессия: бас ведёт за голосом', () => {
+  /** Привязка действия: удар заглушки → перкуссия (как в ритм-тестах). */
+  const hitBinding = (): ActionBinding => ({
+    id: 'test.test.hit=>percussion.hit',
+    source: 'test',
+    channel: 'test.hit',
+    action: 'percussion.hit',
+    enabled: true,
+    priority: 10,
+  });
+
+  /**
+   * Окна лупа вручную: сессия спрашивает у планировщика, что играть.
+   */
+  const makeLoopScheduler = (): {
+    readonly factory: LoopSchedulerFactory;
+    readonly fire: (fromMs: number, toMs: number) => void;
+  } => {
+    let onWindow: (fromMs: number, toMs: number) => void = () => undefined;
+    return {
+      factory: (options) => {
+        onWindow = options.onWindow;
+        return { start: () => undefined, stop: () => undefined };
+      },
+      fire: (fromMs, toMs) => {
+        onWindow(fromMs, toMs);
+      },
+    };
+  };
+
+  it('пульс лупа играется в корне, который взял голос', async () => {
+    const adapter = makeAdapter();
+    const { port, notes } = makePort();
+    const loop = makeLoopScheduler();
+    let root = 45; // A2 — корень под голосом A4
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+      bass: {
+        update: () => undefined,
+        release: () => undefined,
+        rootMidi: () => root,
+        state: () => ({ rootMidi: root, droneMidi: root }),
+      },
+    });
+
+    await session.start();
+
+    // Удар → в луп появляется запись, и пульс баса начинает играть.
+    session.handleEvent({
+      kind: 'trigger', source: 'test', channel: 'test.hit', tsMs: 250, strength: 0.9,
+    });
+    loop.fire(0, 1000);
+
+    const played = notes.map(([midi]) => midi);
+    expect(played.length).toBeGreaterThan(0);
+    // Пентатоника от корня A2: A, C, D, E, G (плюс акцент на сильной доле).
+    for (const midi of played) {
+      expect([45, 48, 50, 52, 55]).toContain(midi);
+    }
+
+    // Сменился корень — сменилась тональность пульса.
+    root = 48; // C3 — теперь пульс в до-миноре
+    notes.length = 0;
+    loop.fire(0, 1000);
+    const moved = notes.map(([midi]) => midi);
+    expect(moved.length).toBeGreaterThan(0);
+    for (const midi of moved) {
+      expect([48, 51, 53, 55, 58]).toContain(midi);
+    }
   });
 });
 

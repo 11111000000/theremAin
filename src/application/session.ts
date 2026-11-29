@@ -40,6 +40,7 @@ import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
 import type { TimingReport, TimingVerdict } from '~/domain/timing/types';
 import type { Registry } from '~/application/registry';
 import type { HarmonyDriver } from '~/application/harmony';
+import type { BassDriver } from '~/application/bassDriver';
 import { createStepScheduler } from '~/infrastructure/audio/scheduler';
 import type { StepScheduler } from '~/infrastructure/audio/scheduler';
 
@@ -312,6 +313,13 @@ export const createSession = (deps: {
    * карту каналов: правила подыгрывания живут в application/harmony.
    */
   readonly harmony?: HarmonyDriver;
+  /**
+   * Драйвер баса: низ, который ведёт за голосом.
+   *
+   * Пулс лупа спрашивает у драйвера текущий корень — поэтому аккомпанемент
+   * уезжает в тональность человека, а не играет в своей.
+   */
+  readonly bass?: BassDriver;
 }): Session => {
   const { registry, port, params } = deps;
   const scheduler = deps.scheduler ?? defaultScheduler;
@@ -488,7 +496,9 @@ export const createSession = (deps: {
     // пустой бас: без ударов линия баса звучала бы сама по себе и спорила
     // бы с тишиной.
     if (pattern.hits.length === 0) return;
-    for (const note of bassNotesInRange(currentGrid(), loopBars(), fromMs, toMs)) {
+    // Корень берётся у голоса: бас играет в тональности человека.
+    const root = deps.bass?.rootMidi() ?? undefined;
+    for (const note of bassNotesInRange(currentGrid(), loopBars(), fromMs, toMs, root)) {
       port.playNote(note.midi, note.durationMs, note.timeMs);
     }
   };
@@ -581,8 +591,9 @@ export const createSession = (deps: {
         }
       }
       updateNote(event);
-      // Подыгрывание: драйвер сам разберётся, слышно ли человека.
+      // Подыгрывание: драйжеры сами разберутся, слышно ли человека.
       deps.harmony?.update(note, channels, port.nowMs());
+      deps.bass?.update(note, channels, port.nowMs());
       publishSoon();
       return;
     }
@@ -759,9 +770,10 @@ export const createSession = (deps: {
       }
     }
     startedSources.clear();
-    // Голоса больше нет — гармония отпускает ноту, иначе она висела бы
-    // после выключения микрофона.
+    // Голоса больше нет — гармония и бас отпускают ноты, иначе они висели
+    // бы после выключения микрофона.
     deps.harmony?.release();
+    deps.bass?.release();
 
     // Нейтраль (FR-12, FR-18): источник выключен — параметры плавно
     // возвращаются к значениям банка. Рампы порта делают возврат плавным,

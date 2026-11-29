@@ -141,6 +141,8 @@ export type StageOptions = {
   readonly harmony?: { readonly state: () => { readonly activeMidi: number | null } };
   /** Живой спектр микрофона (0…255 по частотам); null — звука нет. */
   readonly getSpectrum?: () => readonly number[] | null;
+  /** Текущий корень баса: в чём он сейчас играет. */
+  readonly bass?: { readonly state: () => { readonly rootMidi: number | null } };
 };
 
 /**
@@ -427,8 +429,10 @@ export const createStage = (options: StageOptions): Stage => {
     renderPatch(state);
 
     const noteText = state.note === null ? '—' : `${state.note.name} ${state.note.cents >= 0 ? '+' : ''}${Math.round(state.note.cents)}¢`;
-    const harmonyText = harmonyMidi === null ? '' : ` · подыгрывает: ${harmonyName(harmonyMidi)}`;
-    caption.textContent = `${noteText}${harmonyText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
+    const harmonyText = harmonyMidi === null ? '' : ` · подыгрывает: ${noteLabel(harmonyMidi)}`;
+    const bassRoot = options.bass?.state().rootMidi ?? null;
+    const bassText = bassRoot === null ? '' : ` · бас: ${noteLabel(bassRoot)}`;
+    caption.textContent = `${noteText}${harmonyText}${bassText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
     recordButton.textContent = recording ? 'Остановить запись' : 'Записать';
     recordButton.classList.toggle('stage__button--recording', recording);
   };
@@ -461,8 +465,8 @@ export const createStage = (options: StageOptions): Stage => {
   };
 };
 
-/** Имя ноты для подписи: гармония тоже нота, а не число. */
-const harmonyName = (midi: number): string => {
+/** Имя ноты для подписи: гармония и бас тоже ноты, а не числа. */
+export const noteLabel = (midi: number): string => {
   const names = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
   const octave = Math.floor(midi / 12) - 1;
   const name = names[((midi % 12) + 12) % 12];

@@ -24,6 +24,8 @@ export type BassVoice = {
    * @param atMs       момент звучания в мс аудио-часов; без значения — сейчас
    */
   readonly note: (midi: number, durationMs: number, atMs?: number) => void;
+  /** Отпустить текущую ноту плавно: человек перестал петь. */
+  readonly release: () => void;
   /** Остановить живые источники и разъединить выход. */
   readonly stop: () => void;
 };
@@ -56,6 +58,8 @@ const BASS_TAIL_S = 0.3;
 export const createBassVoice = (ctx: AudioContext): BassVoice => {
   const output = ctx.createGain();
   const alive = new Set<AudioScheduledSourceNode>();
+  /** Усилитель живой ноты: по нему нота отпускается плавно. */
+  let currentGain: GainNode | null = null;
 
   const note = (midi: number, durationMs: number, atMs?: number): void => {
     if (!Number.isFinite(midi) || !Number.isFinite(durationMs)) return;
@@ -87,12 +91,20 @@ export const createBassVoice = (ctx: AudioContext): BassVoice => {
     osc.stop(at + durationMs / 1000 + BASS_TAIL_S);
 
     alive.add(osc);
+    currentGain = gain;
     osc.onended = () => {
       alive.delete(osc);
       osc.disconnect();
       filter.disconnect();
       gain.disconnect();
     };
+  };
+
+  const release = (): void => {
+    if (currentGain === null) return;
+    // Отпускание — экспоненциальное: бас уходит, а не обрывается.
+    rampTarget(currentGain.gain, 0, BASS_RELEASE_TIME_CONSTANT_S * 3000, ctx.currentTime);
+    currentGain = null;
   };
 
   const stop = (): void => {
@@ -106,5 +118,5 @@ export const createBassVoice = (ctx: AudioContext): BassVoice => {
     output.disconnect();
   };
 
-  return { output, note, stop };
+  return { output, note, release, stop };
 };

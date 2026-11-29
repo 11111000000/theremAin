@@ -35,6 +35,7 @@ const createSpyPort = (): {
       },
       playHarmony: () => undefined,
       releaseHarmony: () => undefined,
+      releaseBass: () => undefined,
       trigger: (action, strength, atMs) => {
         triggers.push({ action, strength, atMs });
       },

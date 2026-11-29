@@ -221,6 +221,11 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
     harmony.release();
   };
 
+  /** Отпустить бас: голос пропал, держать низ больше нечего. */
+  const releaseBass = (): void => {
+    bass.release();
+  };
+
   const nowMs = (): number => ctx.currentTime * 1000;
 
   /** Состояние контекста для интерфейса. */
@@ -260,7 +265,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   };
 
   return {
-    port: { nowMs, applyParam, trigger, playNote, playHarmony, releaseHarmony },
+    port: { nowMs, applyParam, trigger, playNote, playHarmony, releaseHarmony, releaseBass },
     nowMs,
     resume,
     close,
