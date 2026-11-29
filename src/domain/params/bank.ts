@@ -113,6 +113,7 @@ export const DEFAULT_PARAM_SPECS: readonly ParamSpec[] = [
   spec('mix.voice', 'Уровень голоса', 0, 1, 0.9, 30, 'mix'),
   spec('mix.percussion', 'Уровень перкуссии', 0, 1, 0.7, 30, 'mix'),
   spec('mix.bass', 'Уровень баса', 0, 1, 0.7, 30, 'mix'),
+  spec('mix.harmony', 'Уровень гармонии', 0, 1, 0.6, 30, 'mix'),
 
   // ── Паттерн ────────────────────────────────────────────────────────────
   spec('pattern.density', 'Плотность сетки', 0, 1, 0.5, 100, 'pattern'),

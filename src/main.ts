@@ -28,6 +28,7 @@
 import { createRegistry } from '~/application/registry';
 import { loadPitchRange } from '~/application/calibration';
 import { createParrotMode } from '~/application/parrotMode';
+import { createHarmony } from '~/application/harmony';
 import { createSession } from '~/application/session';
 import {
   exportProfile,
@@ -70,6 +71,12 @@ const port: SoundPort = {
   playNote: (midi, durationMs, atMs) => {
     engine?.port.playNote(midi, durationMs, atMs);
   },
+  playHarmony: (midi, durationMs, atMs) => {
+    engine?.port.playHarmony(midi, durationMs, atMs);
+  },
+  releaseHarmony: () => {
+    engine?.port.releaseHarmony();
+  },
   trigger: (action, strength, atMs) => {
     engine?.port.trigger(action, strength, atMs);
     // Тактильное подтверждение удара: пульс синхронен звуку, потому что
@@ -86,7 +93,10 @@ const params = createDefaultParamBank(calibrationRange === null ? undefined : { 
 // Режим «Повторяй»: тот же отложенный порт (звука ещё нет — это нормально,
 // режим просто не сможет играть демо до первого включения микрофона).
 const parrot = createParrotMode({ port });
-const session = createSession({ registry, port, params, parrot });
+// Гармония — партнёр под свистом: держит квинту ниже устойчивой ноты и
+// отпускает, когда человек замолчал.
+const harmony = createHarmony({ port });
+const session = createSession({ registry, port, params, parrot, harmony });
 
 /**
  * Восстановить активный профиль: перезагрузка страницы не должна сбрасывать
@@ -164,7 +174,23 @@ const bindingsEditor = createBindingsEditor({
  */
 const sourceButtons = createSourceButtons({ session, registry });
 const noiseMeter = createNoiseMeter({ session });
-const stage = createStage({ session, registry, params });
+/**
+ * Живой спектр микрофона: буфер анализатора.
+ *
+ * Анализатор появляется вместе с движком (движок создаётся лениво), и до
+ * того момента спектра просто нет — сцена рисует поле без него.
+ */
+const spectrumBuffer = new Uint8Array(64);
+const getSpectrum = (): readonly number[] | null => {
+  const analyser = engine?.analyser;
+  if (analyser === undefined) return null;
+  analyser.getByteFrequencyData(spectrumBuffer);
+  // Uint8Array — не массив чисел с точки зрения типа: сцена ждёт обычный
+  // список, поэтому отдаём копию без ссылок на переиспользуемый буфер.
+  return Array.from(spectrumBuffer);
+};
+
+const stage = createStage({ session, registry, params, harmony, getSpectrum });
 const calibration = createCalibration({ session, currentRange: calibrationRange });
 const cameraPanel = createCameraPanel({ session });
 

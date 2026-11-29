@@ -30,6 +30,7 @@
 import { createDefaultParamBank } from '~/domain/params/bank';
 import type { ActionId, ParamId, SoundPort } from '~/domain/params/types';
 import { createBassVoice } from '~/infrastructure/audio/bass';
+import { createHarmonyVoice } from '~/infrastructure/audio/harmonyVoice';
 import { createMasterBus } from '~/infrastructure/audio/masterBus';
 import { createPercussionVoice } from '~/infrastructure/audio/percussion';
 import { rampTarget } from '~/infrastructure/audio/ramp';
@@ -126,6 +127,13 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
 
   // Бас: свой голос и свой уровень в миксе — «сколько баса» и «сколько
   // голоса» крутят разные привязки.
+  // Гармония — партнёр под свистом: свой голос, свой уровень в миксе.
+  const harmonyMix = ctx.createGain();
+  harmonyMix.gain.value = bank.get('mix.harmony')?.default ?? 1;
+  const harmony = createHarmonyVoice(ctx);
+  harmony.output.connect(harmonyMix);
+  harmonyMix.connect(bus.input);
+
   const bassMix = ctx.createGain();
   bassMix.gain.value = bank.get('mix.bass')?.default ?? 1;
   const bass = createBassVoice(ctx);
@@ -188,6 +196,9 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
       case 'mix.bass':
         rampTarget(bassMix.gain, value, rampMsOf(id), ctx.currentTime);
         return;
+      case 'mix.harmony':
+        rampTarget(harmonyMix.gain, value, rampMsOf(id), ctx.currentTime);
+        return;
       default:
         // Параметра, который движок не умеет, не существует: приложение
         // присылает весь банк, а крутить «насыщение» пока некому.
@@ -198,6 +209,16 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   /** Нота с высотой: бас (и будущие голоса) играют по высоте, не по силе. */
   const playNote = (midi: number, durationMs: number, atMs?: number): void => {
     bass.note(midi, durationMs, atMs);
+  };
+
+  /** Гармония: отдельный голос, тише термена. */
+  const playHarmony = (midi: number, durationMs: number, atMs?: number): void => {
+    harmony.note(midi, durationMs, atMs);
+  };
+
+  /** Отпустить гармонию: человек перестал петь. */
+  const releaseHarmony = (): void => {
+    harmony.release();
   };
 
   const nowMs = (): number => ctx.currentTime * 1000;
@@ -231,6 +252,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
     voice.stop();
     percussion.stop();
     bass.stop();
+    harmony.stop();
     bus.stop();
     void ctx.close().catch(() => {
       /* уже закрыт */
@@ -238,7 +260,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   };
 
   return {
-    port: { nowMs, applyParam, trigger, playNote },
+    port: { nowMs, applyParam, trigger, playNote, playHarmony, releaseHarmony },
     nowMs,
     resume,
     close,
