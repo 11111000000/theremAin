@@ -26,6 +26,7 @@
  * импортов — и ошибку в нём по-прежнему видно только сборщику.
  */
 import { createRegistry } from '~/application/registry';
+import { loadPitchRange } from '~/application/calibration';
 import { createParrotMode } from '~/application/parrotMode';
 import { createSession } from '~/application/session';
 import {
@@ -50,6 +51,7 @@ import { createFirstHint } from '~/presentation/onboarding';
 import { createNoiseMeter } from '~/presentation/noiseMeter';
 import { createCameraPanel } from '~/presentation/cameraPanel';
 import { createStage } from '~/presentation/stage';
+import { createCalibration } from '~/presentation/calibration';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
 let engine: AudioEngine | null = null;
@@ -76,8 +78,11 @@ const port: SoundPort = {
   },
 };
 
-const registry = createRegistry();
-const params = createDefaultParamBank();
+// Калибровка высоты: если она есть, трекер, шкала оси и параметр голоса
+// сужаются вместе. Нет калибровки — штатный диапазон 150…2500 Гц.
+const calibrationRange = loadPitchRange();
+const registry = createRegistry(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
+const params = createDefaultParamBank(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
 // Режим «Повторяй»: тот же отложенный порт (звука ещё нет — это нормально,
 // режим просто не сможет играть демо до первого включения микрофона).
 const parrot = createParrotMode({ port });
@@ -160,6 +165,7 @@ const bindingsEditor = createBindingsEditor({
 const sourceButtons = createSourceButtons({ session, registry });
 const noiseMeter = createNoiseMeter({ session });
 const stage = createStage({ session, registry, params });
+const calibration = createCalibration({ session, currentRange: calibrationRange });
 const cameraPanel = createCameraPanel({ session });
 
 const firstHint = createFirstHint({ session });
@@ -178,7 +184,7 @@ const moreSummary = document.createElement('summary');
 moreSummary.textContent = 'ещё: камера, MIDI, «Повторяй», привязки';
 // Кнопки источников (камера, MIDI) — из «ещё» наверх: камера должна быть
 // видна, раз её включают, и включение не должно искаться под спойлером.
-more.append(moreSummary, noiseMeter.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element);
+more.append(moreSummary, calibration.element, noiseMeter.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element);
 
 const root = document.querySelector<HTMLElement>('main');
 

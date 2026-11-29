@@ -14,6 +14,8 @@ import type { AxisRange } from '~/domain/binding/transform';
 import type { ActionBinding, Binding, Transform } from '~/domain/binding/types';
 import { defaultTransform } from '~/domain/binding/types';
 import type { Capability, ChannelScale, InputAdapter, SourceId } from '~/domain/bus/types';
+import type { PitchRange } from '~/domain/audio/calibration';
+import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
 import { createMicAdapter } from '~/infrastructure/adapters/micAdapter';
 import { createMotionAdapter } from '~/infrastructure/adapters/motionAdapter';
 import { createKeysAdapter } from '~/infrastructure/adapters/keysAdapter';
@@ -152,9 +154,19 @@ const defaultActionBindings = (source: SourceId): readonly ActionBinding[] => [
  * Каждый вызов — новая карта: адаптеры и привязки состояние, и править их
  * на месте (сделать «профиль») нельзя, не разрушив общий.
  */
-export const createRegistry = (): Registry => {
+export const createRegistry = (options?: {
+  /**
+   * Калиброванный диапазон высоты: трекер слышит только его, и шкала оси
+   * микрофона совпадает с диапазоном параметра голоса (см. bank.ts).
+   */
+  readonly pitchRange?: PitchRange;
+}): Registry => {
+  const range = options?.pitchRange;
+  const pitchTune = range === undefined
+    ? undefined
+    : { ...DEFAULT_PITCH_TUNE, minHz: range.minHz, maxHz: range.maxHz };
   const adapters: readonly InputAdapter[] = [
-    createMicAdapter(),
+    createMicAdapter(pitchTune === undefined ? undefined : { pitchTune }),
     createPointerAdapter(),
     createKeysAdapter(),
     createMotionAdapter(),

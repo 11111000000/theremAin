@@ -95,4 +95,21 @@ describe('диапазон высоты голоса', () => {
     const value = (spec?.min ?? 0) + unit * ((spec?.max ?? 0) - (spec?.min ?? 0));
     expect(value).toBeCloseTo(69, 9);
   });
+
+  it('калиброванный диапазон сужает параметр голоса', () => {
+    const bank = createDefaultParamBank({ pitchRange: { minHz: 180, maxHz: 760 } });
+    const spec = bank.get('voice.pitch');
+    expect(spec?.min).toBeCloseTo(hzToMidi(180), 6);
+    expect(spec?.max).toBeCloseTo(hzToMidi(760), 6);
+    // Нейтраль — середина калиброванного диапазона.
+    expect(spec?.default).toBeCloseTo((hzToMidi(180) + hzToMidi(760)) / 2, 6);
+  });
+
+  it('калибровка не трогает штатный банк', () => {
+    const before = createDefaultParamBank().get('voice.pitch');
+    createDefaultParamBank({ pitchRange: { minHz: 180, maxHz: 760 } });
+    const after = createDefaultParamBank().get('voice.pitch');
+    expect(after?.min).toBe(before?.min);
+    expect(after?.max).toBe(before?.max);
+  });
 });

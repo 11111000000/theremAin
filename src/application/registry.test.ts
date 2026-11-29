@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import { createRegistry } from '~/application/registry';
 import { defaultTransform } from '~/domain/binding/types';
+import { hzToMidi } from '~/domain/audio/noteMath';
+import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
 
 /**
  * Ожидаемые привязки по умолчанию.
@@ -138,5 +140,21 @@ describe('реестр адаптеров и привязок', () => {
     const second = createRegistry();
     expect(first.adapters[0]).not.toBe(second.adapters[0]);
     expect(first.bindings).toEqual(second.bindings);
+  });
+
+  it('калиброванный диапазон сужает шкалу оси микрофона', () => {
+    const registry = createRegistry({ pitchRange: { minHz: 180, maxHz: 760 } });
+    const scale = registry.axisScale('mic.pitch');
+    expect(scale?.kind).toBe('midi');
+    if (scale?.kind !== 'midi') return;
+    expect(scale.min).toBeCloseTo(hzToMidi(180), 6);
+    expect(scale.max).toBeCloseTo(hzToMidi(760), 6);
+  });
+
+  it('без калибровки шкала остаётся штатной', () => {
+    const registry = createRegistry();
+    const scale = registry.axisScale('mic.pitch');
+    expect(scale?.min).toBeCloseTo(hzToMidi(DEFAULT_PITCH_TUNE.minHz), 6);
+    expect(scale?.max).toBeCloseTo(hzToMidi(DEFAULT_PITCH_TUNE.maxHz), 6);
   });
 });
