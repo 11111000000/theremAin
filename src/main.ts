@@ -29,6 +29,7 @@ import { createRegistry } from '~/application/registry';
 import { loadPitchRange } from '~/application/calibration';
 import { createParrotMode } from '~/application/parrotMode';
 import { createHarmony } from '~/application/harmony';
+import { createBassDriver } from '~/application/bassDriver';
 import { createSession } from '~/application/session';
 import {
   exportProfile,
@@ -77,6 +78,9 @@ const port: SoundPort = {
   releaseHarmony: () => {
     engine?.port.releaseHarmony();
   },
+  releaseBass: () => {
+    engine?.port.releaseBass();
+  },
   trigger: (action, strength, atMs) => {
     engine?.port.trigger(action, strength, atMs);
     // Тактильное подтверждение удара: пульс синхронен звуку, потому что
@@ -96,7 +100,9 @@ const parrot = createParrotMode({ port });
 // Гармония — партнёр под свистом: держит квинту ниже устойчивой ноты и
 // отпускает, когда человек замолчал.
 const harmony = createHarmony({ port });
-const session = createSession({ registry, port, params, parrot, harmony });
+// Бас ведёт за голосом: корень и дрон берутся из устойчивой ноты человека.
+const bass = createBassDriver({ port });
+const session = createSession({ registry, port, params, parrot, harmony, bass });
 
 /**
  * Восстановить активный профиль: перезагрузка страницы не должна сбрасывать
@@ -190,7 +196,7 @@ const getSpectrum = (): readonly number[] | null => {
   return Array.from(spectrumBuffer);
 };
 
-const stage = createStage({ session, registry, params, harmony, getSpectrum });
+const stage = createStage({ session, registry, params, harmony, getSpectrum, bass });
 const calibration = createCalibration({ session, currentRange: calibrationRange });
 const cameraPanel = createCameraPanel({ session });
 

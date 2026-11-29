@@ -42,8 +42,13 @@ export type BassNote = {
  *
  * Нота на каждой доле (каждые 4 шага), высота — ступень пентатоники по
  * номеру доли; на сильной доле (шаг 0) — квинта вверх.
+ *
+ * Корень — параметр: по умолчанию A2 (нейтральный), а когда человек поёт,
+ * приложение берёт его корень (`domain/bass/follow.ts`) и линия уходит в
+ * ТОТОНАЛЬНОСТЬ голоса. Пентатоника остаётся минорной — так аккомпанемент
+ * не спорит ни с какой тональностью.
  */
-export const bassLine = (bars: number): readonly BassNote[] => {
+export const bassLine = (bars: number, rootMidi: number = BASS_ROOT_MIDI): readonly BassNote[] => {
   const totalSteps = Math.max(1, Math.trunc(bars)) * 16;
   const notes: BassNote[] = [];
   for (let step = 0; step < totalSteps; step += BASS_STEP_STEPS) {
@@ -52,7 +57,7 @@ export const bassLine = (bars: number): readonly BassNote[] => {
     const accent = step === 0 ? BASS_ACCENT_SEMITONES : 0;
     notes.push({
       step,
-      midi: BASS_ROOT_MIDI + scaleStep + accent,
+      midi: rootMidi + scaleStep + accent,
       durationSteps: BASS_NOTE_STEPS,
     });
   }
@@ -78,12 +83,13 @@ export const bassNotesInRange = (
   bars: number,
   fromMs: number,
   toMs: number,
+  rootMidi: number = BASS_ROOT_MIDI,
 ): readonly ScheduledBassNote[] => {
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return [];
 
   const stepMs = stepDurationMs(grid);
   const periodMs = Math.max(1, Math.trunc(bars)) * 16 * stepMs;
-  const notes = bassLine(bars);
+  const notes = bassLine(bars, rootMidi);
 
   const scheduled: ScheduledBassNote[] = [];
   for (const note of notes) {

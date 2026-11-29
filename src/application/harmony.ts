@@ -19,6 +19,7 @@ import {
   isStableNote,
 } from '~/domain/harmony/harmony';
 import type { SoundPort } from '~/domain/params/types';
+import { VOICE_LEVEL_CHANNEL } from '~/application/voiceLevel';
 
 /** Состояние гармонии: что сейчас звучит в ответ на голос. */
 export type HarmonyState = {
@@ -51,20 +52,20 @@ export type HarmonyDriver = {
 export type HarmonyPort = Pick<SoundPort, 'playHarmony' | 'releaseHarmony'>;
 
 /**
- * Канал уровня по умолчанию: `mic.level` из профиля «Свист».
+ * Канал уровня по умолчанию — общий для гармонии и баса.
  *
- * Канал живёт ЗДЕСЬ, а не в сессии: сессия не должна знать, что у микрофона
- * есть «уровень» (FR-15 — ядро не содержит знаний о конкретных источниках).
- * Перепривязать уровень на другой канал — значит поменять этот канал.
+ * Канал живёт в application, а не в сессии: сессия не должна знать, что у
+ * микрофона есть «уровень» (FR-15 — ядро не содержит знаний о конкретных
+ * источниках).
  */
-export const HARMONY_LEVEL_CHANNEL = 'mic.level';
+export const HARMONY_LEVEL_CHANNEL = VOICE_LEVEL_CHANNEL;
 
 /** Создать драйвер гармонии. Молчит до первого `update`. */
 export const createHarmony = (deps: {
   readonly port: HarmonyPort;
   readonly levelChannel?: string;
 }): HarmonyDriver => {
-  const levelChannel = deps.levelChannel ?? HARMONY_LEVEL_CHANNEL;
+  const levelChannel = deps.levelChannel ?? VOICE_LEVEL_CHANNEL;
   let lastMidi: number | null = null;
   /** С какого момента текущая нота держится. */
   let stableSinceMs: number | null = null;

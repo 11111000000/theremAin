@@ -99,4 +99,6 @@ export interface SoundPort {
   readonly playHarmony: (midi: number, durationMs: number, atMs?: number) => void;
   /** Отпустить гармонию плавно: человек замолчал. */
   readonly releaseHarmony: () => void;
+  /** Отпустить бас плавно: голос пропал, держать низ больше нечего. */
+  readonly releaseBass: () => void;
 }
