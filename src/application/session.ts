@@ -32,8 +32,15 @@ import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from
 import type { ActionBinding, Binding } from '~/domain/binding/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
 import type { GridSpec } from '~/domain/grid/types';
-import { bassNotesInRange } from '~/domain/bass/line';
-import { emptyLoop, hitsInRange, reanchorPattern, recordHit, stepsInLoop } from '~/domain/pattern/loop';
+import { bassNotesInCycle } from '~/domain/bass/line';
+import {
+  closeLoop,
+  emptyLoop,
+  hitsInRange,
+  isLoopOpen,
+  reanchorPattern,
+  recordHit,
+} from '~/domain/pattern/loop';
 import type { LoopPattern } from '~/domain/pattern/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
 import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
@@ -254,6 +261,9 @@ const BEATS_PER_BAR = 4;
 
 /** Шагов на долю: 1/16 — сетка FR-05. */
 const SUBDIVISION = 4;
+
+/** Пауза не короче которой фраза не считается законченной, мс. */
+const MIN_CLOSE_GAP_MS = 350;
 
 /** Резервный темп, BPM: для параметра, которого нет в банке. */
 
@@ -496,11 +506,11 @@ export const createSession = (deps: {
    * Пустой луп (шагов нет) даёт 0: бегунку нечего показывать.
    */
   const playheadMs = (): number => {
-    const periodMs = stepsInLoop(pattern) * stepDurationMs(pattern.grid);
-    if (!Number.isFinite(periodMs) || periodMs <= 0) return 0;
+    // Пока цикл открыт, бегунку нечего показывать: запись ещё растёт.
+    if (pattern.cycleMs <= 0) return 0;
     const now = port.nowMs();
     if (!Number.isFinite(now)) return 0;
-    return ((now % periodMs) + periodMs) % periodMs;
+    return ((now - pattern.cycleStartMs) % pattern.cycleMs + pattern.cycleMs) % pattern.cycleMs;
   };
 
   const snapshot = (): SessionState => ({
@@ -593,22 +603,65 @@ export const createSession = (deps: {
    */
   const scheduleLoopWindow = (fromMs: number, toMs: number): void => {
     if (mode !== 'listening') return;
+
+    // Фраза кончилась — человек замолчал. Цикл замыкается на записанном
+    // отрезке, и дальше приложение повторяет ИХ ритм, а не ровную сетку.
+    if (recording && isLoopOpen(pattern) && pattern.hits.length > 0) {
+      const last = pattern.hits[pattern.hits.length - 1];
+      const now = port.nowMs();
+      if (last !== undefined && Number.isFinite(now) && now - last.atMs > closeGapMs()) {
+        pattern = closeLoop(pattern, tailMs());
+        publishNow();
+      }
+    }
+
     for (const hit of hitsInRange(pattern, fromMs, toMs)) {
       port.trigger('percussion.hit', hit.strength, hit.timeMs);
       // Луп тоже слышен микрофоном: каждая запланированная нота
       // отмечается заранее, с учётом задержки вывода.
       announceSelfSound(hit.timeMs);
     }
-    // Бас играет под лупом: пульс на долях даёт ритму тело. Пустой луп —
-    // пустой бас: без ударов линия баса звучала бы сама по себе и спорила
-    // бы с тишиной.
-    if (pattern.hits.length === 0) return;
+    // Бас играет под циклом: пульс на долях даёт ритму тело. Пока цикл
+    // открыт (челововек хлопает) — баса нет: фраза ещё не знает своей
+    // длины, и бас опирался бы на сетку, а не на неё.
+    if (pattern.cycleMs <= 0) return;
     // Корень берётся у голоса: бас играет в тональности человека.
     const root = deps.bass?.rootMidi() ?? undefined;
-    for (const note of bassNotesInRange(currentGrid(), loopBars(), fromMs, toMs, root)) {
+    for (const note of bassNotesInCycle(
+      currentGrid(),
+      pattern.cycleStartMs,
+      pattern.cycleMs,
+      fromMs,
+      toMs,
+      root,
+    )) {
       port.playNote(note.midi, note.durationMs, note.timeMs);
     }
   };
+
+  /**
+   * Пауза, после которой фраза считается законченной, мс.
+   *
+   * Порог — полтора интервала между последними ударами: пауза длиннее
+   * половины фразы означает, что человек закончил и ждёт. Нижняя граница
+   * (350 мс) спасает от того, чтобы тишина между двумя ударами в одном
+   * такте закрыла цикл.
+   */
+  const closeGapMs = (): number => {
+    const hits = pattern.hits;
+    const last = hits[hits.length - 1];
+    const previous = hits[hits.length - 2];
+    const interval = last !== undefined && previous !== undefined ? last.atMs - previous.atMs : 0;
+    const beatMs = 60000 / currentGrid().bpm;
+    const gap = interval > 0 ? interval * 1.5 : beatMs * 1.5;
+    return Math.max(gap, MIN_CLOSE_GAP_MS);
+  };
+
+  /**
+   * Хвост цикла, мс: один шаг, чтобы последний удар не оказался ровно на
+   * границе и не прозвучал дважды — в конце повтора и в начале следующего.
+   */
+  const tailMs = (): number => stepDurationMs(currentGrid());
 
   const loopScheduler = createLoopScheduler({
     nowMs: () => port.nowMs(),
@@ -695,15 +748,11 @@ export const createSession = (deps: {
       }
       const grid = currentGrid();
       if (grid.bpm !== patternGrid.bpm) {
-        // Темп уточнился — старые удары переезжают на новую сетку.
+        // Темп уточнился — сетка едет, моменты ударов остаются как есть.
         pattern = reanchorPattern({ ...pattern, grid }, patternGrid);
         patternGrid = grid;
       }
-      const recorded = recordHit(
-        { grid, bars: loopBars(), hits: pattern.hits },
-        event.tsMs,
-        event.strength,
-      );
+      const recorded = recordHit(pattern, event.tsMs, event.strength);
       if (recorded === null) continue;
       pattern = recorded.pattern;
       ensureLoopRunning();

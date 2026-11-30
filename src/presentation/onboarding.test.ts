@@ -50,7 +50,7 @@ describe('первая подсказка', () => {
   it('после первого удара тоже исчезает', () => {
     const withHit = makeState({
       rhythm: {
-        pattern: { ...emptyLoop(2), hits: [{ step: 0, strength: 1 }] },
+        pattern: { ...emptyLoop(2), hits: [{ atMs: 0, strength: 1 }] },
         lastHit: null,
         report: buildTimingReport([]),
         tempoBpm: 120,

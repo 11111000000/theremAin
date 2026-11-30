@@ -67,9 +67,12 @@ describe('панель ритма', () => {
 
   it('шаги лупа помечены, доли отмечены', () => {
     const view = rhythmPanelView(makeState(makeRhythm({
-      pattern: { ...emptyLoop(1), hits: [{ step: 4, strength: 0.6 }] },
+      // Замкнутый цикл: удар на 500 мс от начала — это четвёртая доля.
+      pattern: { ...emptyLoop(1), cycleStartMs: 0, cycleMs: 1000, hits: [{ atMs: 500, strength: 0.6 }] },
     })));
-    expect(view.steps).toHaveLength(16);
+    // Панель показывает ДЛИНУ ЦИКЛА, а не фиксированный такт: цикл длиной
+    // 1 с — это восемь шестнадцатых.
+    expect(view.steps).toHaveLength(8);
     expect(view.steps[4]).toEqual({ filled: true, strength: 0.6, isBeat: true });
     expect(view.steps[5]?.filled).toBe(false);
   });

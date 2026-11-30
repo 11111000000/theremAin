@@ -31,7 +31,7 @@ import type { Registry } from '~/application/registry';
 import type { Session, SessionState } from '~/application/session';
 import type { ParamBank, ParamId } from '~/domain/params/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
-import { stepsInLoop } from '~/domain/pattern/loop';
+import { hitSteps, stepsInLoop } from '~/domain/pattern/loop';
 
 /** Логический размер сцены, px. */
 export const STAGE_WIDTH = 720;
@@ -407,7 +407,7 @@ export const createStage = (options: StageOptions): Stage => {
     }
 
     // Записанные удары: чем сильнее, тем крупнее точка.
-    for (const hit of pattern.hits) {
+    for (const hit of hitSteps(pattern)) {
       const x = stepX(hit.step, totalSteps, timeline);
       const y = timeline.y + timeline.height / 2;
       ctx.fillStyle = COLOR_INK;

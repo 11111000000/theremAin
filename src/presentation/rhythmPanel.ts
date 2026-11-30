@@ -1,7 +1,7 @@
 import type { Session, SessionState } from '~/application/session';
 import { RHYTHM_STYLES } from '~/domain/pattern/style';
 import type { RhythmStyleId } from '~/domain/pattern/style';
-import { stepsInLoop } from '~/domain/pattern/loop';
+import { hitSteps, stepsInLoop } from '~/domain/pattern/loop';
 
 /**
  * Панель ритма: ЧТО приложение услышало и в каком стиле играет.
@@ -83,11 +83,14 @@ export const rhythmPanelView = (state: SessionState): RhythmPanelView => {
 
   const steps: RhythmStepView[] = [];
   const total = stepsInLoop(rhythm.pattern);
+  // Удар стоит в цикле по ВРЕМЕНИ: его место на сетке выводится, но клетки
+  // заполняются по позиции внутри цикла, а не по абсолютному шагу.
+  const byStep = new Map(hitSteps(rhythm.pattern).map((hit) => [hit.step, hit.strength]));
   for (let step = 0; step < total; step += 1) {
-    const hit = rhythm.pattern.hits.find((item) => item.step === step);
+    const strength = byStep.get(step);
     steps.push({
-      filled: hit !== undefined,
-      strength: hit?.strength ?? 0,
+      filled: strength !== undefined,
+      strength: strength ?? 0,
       isBeat: step % 4 === 0,
     });
   }

@@ -109,3 +109,46 @@ export const bassNotesInRange = (
   }
   return scheduled.sort((a, b) => a.timeMs - b.timeMs);
 };
+
+/**
+ * Ноты баса внутри цикла лупа.
+ *
+ * Когда цикл — это записанная фраза человека, бас должен повторяться с
+ * НЕЙ, а не по тактам сетки: иначе пульс и фраза разъезжаются, и ритм
+ * рассыпается. Нота на каждой доле цикла; акцент — на первой доле цикла.
+ */
+export const bassNotesInCycle = (
+  grid: GridSpec,
+  cycleStartMs: number,
+  cycleMs: number,
+  fromMs: number,
+  toMs: number,
+  rootMidi: number = BASS_ROOT_MIDI,
+): readonly ScheduledBassNote[] => {
+  if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return [];
+  if (!Number.isFinite(cycleMs) || cycleMs <= 0) return [];
+
+  const stepMs = stepDurationMs(grid);
+  const beatMs = stepMs * BASS_STEP_STEPS;
+  const beats = Math.max(1, Math.round(cycleMs / beatMs));
+
+  const notes: ScheduledBassNote[] = [];
+  for (let beat = 0; beat < beats; beat += 1) {
+    const scaleStep = BASS_SCALE[beat % BASS_SCALE.length] ?? 0;
+    const accent = beat === 0 ? BASS_ACCENT_SEMITONES : 0;
+    const baseMs = cycleStartMs + beat * beatMs;
+    const firstRepeat = Math.ceil((fromMs - baseMs) / cycleMs);
+    for (let repeat = firstRepeat; ; repeat += 1) {
+      const timeMs = baseMs + repeat * cycleMs;
+      if (timeMs >= toMs) break;
+      if (timeMs >= fromMs) {
+        notes.push({
+          midi: rootMidi + scaleStep + accent,
+          timeMs,
+          durationMs: BASS_NOTE_STEPS * stepMs,
+        });
+      }
+    }
+  }
+  return notes.sort((a, b) => a.timeMs - b.timeMs);
+};
