@@ -237,6 +237,27 @@ export type Session = {
   readonly clearLoop: () => void;
   /** Включить или выключить запись ударов в луп. */
   readonly setRecording: (armed: boolean) => void;
+  /**
+   * Записать сообщение в журнал сессии.
+   *
+   * Нужно интерфейсу: без него результат действия («петля скопирована»)
+   * некуда показать — журнал нот для этого не годится.
+   */
+  readonly pushLog: (message: string) => void;
+  /**
+   * Замкнуть петлю сейчас: записанное становится повторяемым.
+   *
+   * Автоматика закрывает цикл паузой, но человек знает лучше: закончил
+   * фразу — скажи об этом, и петля повторит ровно то, что он наиграл.
+   */
+  readonly closeLoopNow: () => void;
+  /**
+   * Петля как JSON: удобно перенести ритм в DAW или в другое приложение.
+   *
+   * Формат — простой и читаемый: моменты ударов и нот в мс аудио-часов,
+   * границы цикла, сетка. Разбирается и человек, и программа.
+   */
+  readonly loopJson: () => string;
   readonly state: () => SessionState;
   readonly subscribe: (listener: (state: SessionState) => void) => () => void;
 };
@@ -857,6 +878,25 @@ export const createSession = (deps: {
     }
   };
 
+  const closeLoopNow = (): void => {
+    if (pattern.hits.length === 0) return;
+    if (!isLoopOpen(pattern)) return;
+    pattern = closeLoop(pattern, tailMs());
+    publishNow();
+  };
+
+  const loopJson = (): string => JSON.stringify({
+    cycleStartMs: pattern.cycleStartMs,
+    cycleMs: pattern.cycleMs,
+    grid: pattern.grid,
+    hits: pattern.hits.map((hit) => ({ atMs: hit.atMs, strength: hit.strength })),
+    melody: melody.notes.map((note) => ({
+      atMs: note.atMs,
+      midi: note.midi,
+      durationMs: note.durationMs,
+    })),
+  }, null, 2);
+
   const clearLoop = (): void => {
     pattern = emptyLoop(loopBars(), currentGrid());
     melody = emptyMelody();
@@ -1041,6 +1081,9 @@ export const createSession = (deps: {
     stopSource,
     clearLoop,
     setRecording,
+    pushLog: appendLog,
+    closeLoopNow,
+    loopJson,
     handleEvent,
     setBindings,
     setStyle,
