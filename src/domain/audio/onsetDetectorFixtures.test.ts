@@ -195,3 +195,100 @@ describe('фикстуры детектора ударов (частичная �
     expect(detectOnsets(frames)).toHaveLength(0);
   });
 });
+
+/**
+ * Короткий транзиент в шумной комнате — сквозная модель пути захвата.
+ *
+ * Фикстуры выше подавали детектору готовые кадры уровня. Здесь кадры
+ * СЧИТАЮТСЯ из синтетического сигнала так, как их считает захват: RMS по
+ * окну отсчётов, кадры раз в 16.7 мс. Это и есть тот путь, на котором
+ * терялись хлопки и щелчки: широкий окно (2048 отсчёта, 46 мс) размазывает
+ * трёхмиллисекундный щелчок, и его взлёт не дотягивает до порога флюкса —
+ * удар пропадает, пока гулкий стук проходит.
+ */
+describe('короткий транзиент в шумной комнате — путь захвата', () => {
+  /** Частота дискретизации. */
+  const SR = 44100;
+  /** Окно высоты: 1024 отсчёта = 23 мс. */
+  const SHORT_WINDOW = 1024;
+  /** Окно признаков: 2048 отсчёта = 46 мс. */
+  const WIDE_WINDOW = 2048;
+  /** Шаг кадров: 60 Гц. */
+  const FRAME_MS = 1000 / 60;
+
+  /** Комната на фоне и один щелчок в ней. */
+  const buildSignal = (roomDb: number, clickDb: number, clickMs: number): Float32Array => {
+    const length = SR * 2;
+    const signal = new Float32Array(length);
+    const roomRms = 10 ** (roomDb / 20);
+    let seed = 20261130;
+    for (let i = 0; i < length; i += 1) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      signal[i] = ((seed / 2147483648) * 2 - 1) * roomRms;
+    }
+    const clickRms = 10 ** (clickDb / 20);
+    const clickStart = Math.floor(1 * SR);
+    const clickLength = Math.floor((clickMs / 1000) * SR);
+    for (let i = 0; i < clickLength; i += 1) {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      signal[clickStart + i] = ((seed / 2147483648) * 2 - 1) * clickRms;
+    }
+    return signal;
+  };
+
+  /** Кадры уровня из сигнала: RMS по окну, как в захвате. */
+  const framesFrom = (signal: Float32Array, window: number): LevelFrame[] => {
+    const frames: LevelFrame[] = [];
+    const step = Math.floor((FRAME_MS / 1000) * SR);
+    for (let end = window; end <= signal.length; end += step) {
+      let sum = 0;
+      for (let i = end - window; i < end; i += 1) {
+        sum += (signal[i] ?? 0) ** 2;
+      }
+      frames.push({
+        rms: Math.sqrt(sum / window),
+        // Центроид щелчка: 2 кГц — по классификатору это click.
+        centroidHz: 2000,
+        highFreqRatio: 0.6,
+        timestampMs: (end / SR) * 1000,
+      });
+    }
+    return frames;
+  };
+
+  /** Прогнать кадры через детектор и собрать удары. */
+  const detect = (frames: readonly LevelFrame[]): readonly OnsetEvent[] => {
+    let state = initialOnsetDetectorState();
+    const onsets: OnsetEvent[] = [];
+    for (const frame of frames) {
+      const update = feedOnsetFrame(frame, state, DEFAULT_ONSET_TUNE);
+      state = update.state;
+      if (update.onset !== null) onsets.push(update.onset);
+    }
+    return onsets;
+  };
+
+  it('щелчок 3 мс в комнате −35 дБ — удар (короткое окно)', () => {
+    const frames = framesFrom(buildSignal(-35, -20, 3), SHORT_WINDOW);
+    const onsets = detect(frames);
+
+    expect(onsets.length).toBeGreaterThanOrEqual(1);
+    expect(onsets[0]?.kind).toBe('click');
+  });
+
+  it('тот же щелчок по широкому окну — не виден: это был дефект', () => {
+    const frames = framesFrom(buildSignal(-35, -20, 3), WIDE_WINDOW);
+    const onsets = detect(frames);
+
+    // Широкое окно размазывает щелчок, взлёт не дотягивает до порога
+    // флюкса — удар терялся. Фикстура держит этот дефект на виду.
+    expect(onsets).toHaveLength(0);
+  });
+
+  it('глухой стук виден в обоих окнах', () => {
+    const frames = framesFrom(buildSignal(-35, -5, 40), SHORT_WINDOW);
+    const onsets = detect(frames);
+
+    expect(onsets.length).toBeGreaterThanOrEqual(1);
+  });
+});

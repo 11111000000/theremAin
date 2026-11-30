@@ -911,7 +911,7 @@ describe('сессия: ритм', () => {
     expect(triggers).toEqual([['percussion.hit', 0.8, 1234]]);
     // 300 мс при 120 BPM (шаг 125 мс) — ближайший шаг 2 (250 мс).
     expect(session.state().rhythm.pattern.hits).toEqual([{ step: 2, strength: 0.8 }]);
-    expect(session.state().rhythm.lastHit).toEqual({ verdict: 'late', deltaMs: 50 });
+    expect(session.state().rhythm.lastHit).toEqual({ verdict: 'late', deltaMs: 50, kind: null });
     expect(loop.starts()).toBe(1);
   });
 

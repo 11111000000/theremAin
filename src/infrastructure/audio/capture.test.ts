@@ -282,6 +282,8 @@ class FakeAnalyser {
   disconnected = false;
   /** Спектр, который отдаст узел: подкладывает тест. */
   spectrum: Float32Array | null = null;
+  /** Временные данные, которые отдаст узел: подкладывает тест. */
+  timeData: Float32Array | null = null;
   /** Сломать чтение спектра: чтобы проверить, что кадр переживает сбой. */
   failOnSpectrumRead = false;
 
@@ -302,6 +304,7 @@ class FakeAnalyser {
     }
     this.timeReads.push(array.length);
     this.events.push(`time:${this.fftSize}`);
+    if (this.timeData !== null) array.set(this.timeData.subarray(0, array.length));
   }
 
   getFloatFrequencyData(array: Float32Array): void {
@@ -466,6 +469,31 @@ describe('capture — два анализатора: окно признаков
     expect(pitchNode?.timeReads).toEqual([PITCH_FFT_SIZE]);
     expect(featureNode?.timeReads).toEqual([FEATURE_FFT_SIZE]);
     expect(featureNode?.frequencyReads).toEqual([FEATURE_FFT_SIZE / 2]);
+
+    stop();
+  });
+
+  it('уровень удара считается по КОРОТКОМУ окну: короткий транзиент не размазывается', async () => {
+    const { analysers, levels, tick, stop } = await startWithFakeBrowser();
+
+    // Узлы отдают разные данные: короткий (окно высоты, 1024) — громче,
+    // широкий (окно признаков, 2048) — тише. Если уровень считается по
+    // широкому окну, щелчок теряет до трёх децибел и в шумной комнате
+    // падает под порог удара; по короткому — остаётся резким взлётом.
+    const pitchNode = analysers.find((a) => a.fftSize === PITCH_FFT_SIZE);
+    const featureNode = analysers.find((a) => a.fftSize === FEATURE_FFT_SIZE);
+    if (pitchNode !== undefined) {
+      pitchNode.timeData = new Float32Array(PITCH_FFT_SIZE).fill(0.5);
+    }
+    if (featureNode !== undefined) {
+      featureNode.timeData = new Float32Array(FEATURE_FFT_SIZE).fill(0.1);
+    }
+
+    tick();
+
+    expect(levels).toHaveLength(1);
+    // RMS окна высоты: 0.5 (широкое окно дало бы 0.1).
+    expect(levels[0]?.rms).toBeCloseTo(0.5, 3);
 
     stop();
   });
