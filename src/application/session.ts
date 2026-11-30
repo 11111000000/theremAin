@@ -37,6 +37,9 @@ import { emptyLoop, hitsInRange, recordHit, stepsInLoop } from '~/domain/pattern
 import type { LoopPattern } from '~/domain/pattern/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
 import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
+import { estimateTempo } from '~/domain/timing/tempo';
+import { detectStyle, styleById, styleGrid } from '~/domain/pattern/style';
+import type { RhythmStyleId, StyleGuess } from '~/domain/pattern/style';
 import type { TimingReport, TimingVerdict } from '~/domain/timing/types';
 import type { Registry } from '~/application/registry';
 import type { HarmonyDriver } from '~/application/harmony';
@@ -93,6 +96,19 @@ export type SessionRhythm = {
    * иначе темп слышен только ушами и настраивается вслепую.
    */
   readonly tempoBpm: number;
+  /**
+   * Темп, услышанный по ударам, BPM; null — данных пока нет.
+   *
+   * Это то, что приложение САМО определило, а не заданный параметр:
+   * человек стучит — приложение слушает и называет темп.
+   */
+  readonly detectedBpm: number | null;
+  /** Уверенность в определённом темпе, 0…1. */
+  readonly tempoConfidence: number;
+  /** Догадка о стиле ритма: что приложение услышало в манере. */
+  readonly styleGuess: StyleGuess | null;
+  /** Выбранный стиль: по нему играет сетка. */
+  readonly style: RhythmStyleId;
   /**
    * Идёт ли запись ударов в луп.
    *
@@ -182,6 +198,13 @@ export type Session = {
    */
   readonly setBindings: (bindings: readonly Binding[], actionBindings?: readonly ActionBinding[]) => void;
   /**
+   * Переключить стиль ритма (docs/INPUT-BUS.md §7).
+   *
+   * Стиль меняет сетку: свинг, деление доли и множитель темпа. Луп
+   * остаётся записанным, но играет уже по-новому — как смена размера.
+   */
+  readonly setStyle: (style: RhythmStyleId) => void;
+  /**
    * Очистить луп: удары забыты, бас замолчал, отчёт обнулён.
    *
    * Нужно, потому что иначе луп живёт вечно и его нечем остановить, кроме
@@ -232,6 +255,22 @@ const FALLBACK_SWING = 0;
 
 /** Резервная длина лупа, тактов: для параметра, которого нет в банке. */
 const FALLBACK_BARS = 2;
+
+/**
+ * Сколько последних ударов помнить для определения темпа и стиля.
+ *
+ * Восемь интервалов — то же окно, что у оценки темпа (§8.3): этого хватает,
+ * чтобы услышать манеру, и мало, чтобы старые удачи правили новым темпом.
+ */
+const HIT_TIMES_LIMIT = 12;
+
+/**
+ * Уверенность, с которой определённый темп берётся за основу сетки.
+ *
+ * Ниже — темп считается шумом: сетка продолжает жить на заданном параметре,
+ * потому что «уверенный» темп из двух ударов хуже заданного.
+ */
+const TEMPO_TRUST_CONFIDENCE = 0.5;
 
 /**
  * Кадр по умолчанию, мс.
@@ -300,13 +339,6 @@ export const createSession = (deps: {
   readonly scheduler?: SessionScheduler;
   readonly createLoopScheduler?: LoopSchedulerFactory;
   /**
-   * Приёмник ударов для режима «Повторяй»: сессия доставляет туда каждый
-   * перкуссионный триггер, а режим сам игнорирует чужие фазы.
-   */
-  readonly parrot?: {
-    readonly handleHit: (timeMs: number, strength: number) => void;
-  };
-  /**
    * Драйвер гармонии: приложение подыгрывает устойчивому свисту.
    *
    * Сессия не решает, когда играть, — она только приносит драйверу ноту и
@@ -338,6 +370,16 @@ export const createSession = (deps: {
   let note: SessionNote | null = null;
   /** Смещения последних ударов: из них собирается отчёт точности. */
   const hitDeltas: number[] = [];
+  /**
+   * Времена последних ударов, мс аудио-часов.
+   *
+   * По ним приложение определяет темп и стиль: это единственное место, где
+   * живёт «что человек стучит» как таковое. Окно ограничено — старые удары
+   * не должны определять сегодняшний темп.
+   */
+  const hitTimesMs: number[] = [];
+  /** Выбранный стиль ритма: по нему строится сетка. */
+  let style: RhythmStyleId = 'straight';
   let lastHit: SessionHit | null = null;
   let report: TimingReport = buildTimingReport(hitDeltas);
   /** Запись ударов в луп включена по умолчанию: луп должен наполняться сам. */
@@ -372,12 +414,39 @@ export const createSession = (deps: {
    * ударе. Сетка 4/4 и шаг 1/16 — константы FR-05, а не параметры.
    */
   function currentGrid(): GridSpec {
-    return {
-      bpm: paramOr('time.tempo', FALLBACK_BPM),
+    const base: GridSpec = {
+      // Темп — услышанный, если удары звучат ровно; иначе заданный.
+      bpm: trustedBpm() ?? paramOr('time.tempo', FALLBACK_BPM),
       beatsPerBar: BEATS_PER_BAR,
       subdivision: SUBDIVISION,
       swing: paramOr('time.swing', FALLBACK_SWING),
       offsetMs: 0,
+    };
+    return styleGrid(styleById(style), base);
+  }
+
+  /**
+   * Темп, которому можно верить.
+   *
+   * Определённый по ударам темп берётся за основу сетки, только если
+   * уверенность достаточна: два удара подряд — это ещё не темп, а вот
+   * ровная серия — уже темп, и приложение обязано его подхватить.
+   */
+  function trustedBpm(): number | null {
+    const estimate = estimateTempo(hitTimesMs);
+    if (estimate.bpm === null) return null;
+    if (estimate.confidence < TEMPO_TRUST_CONFIDENCE) return null;
+    if (estimate.bpm < 40 || estimate.bpm > 200) return null;
+    return estimate.bpm;
+  }
+
+  /** Что приложение услышало: темп, уверенность и догадка о стиле. */
+  function heardRhythm(): { bpm: number | null; confidence: number; guess: StyleGuess | null } {
+    const estimate = estimateTempo(hitTimesMs);
+    return {
+      bpm: estimate.bpm,
+      confidence: estimate.confidence,
+      guess: detectStyle(estimate.intervalsMs),
     };
   }
 
@@ -417,7 +486,11 @@ export const createSession = (deps: {
       pattern,
       lastHit,
       report,
-      tempoBpm: paramOr('time.tempo', FALLBACK_BPM),
+      tempoBpm: currentGrid().bpm,
+      detectedBpm: heardRhythm().bpm,
+      tempoConfidence: heardRhythm().confidence,
+      styleGuess: heardRhythm().guess,
+      style,
       recording,
       playheadMs: playheadMs(),
     },
@@ -546,6 +619,13 @@ export const createSession = (deps: {
 
       port.trigger(action, event.strength, port.nowMs());
 
+      // Время удара нужно для определения темпа и стиля даже тогда, когда
+      // запись в луп выключена: человек стучит — приложение слушает.
+      hitTimesMs.push(event.tsMs);
+      if (hitTimesMs.length > HIT_TIMES_LIMIT) {
+        hitTimesMs.splice(0, hitTimesMs.length - HIT_TIMES_LIMIT);
+      }
+
       if (!recording) {
         // Запись выключена: удар звучит, но в луп не попадает.
         continue;
@@ -568,9 +648,6 @@ export const createSession = (deps: {
       }
       report = buildTimingReport(hitDeltas);
     }
-
-    // Режим «Повторяй» получает тот же удар: игнорирует чужие фазы сам.
-    deps.parrot?.handleHit(event.tsMs, event.strength);
 
     publishNow();
   };
@@ -640,6 +717,15 @@ export const createSession = (deps: {
 
   const setRecording = (armed: boolean): void => {
     recording = armed;
+    publishNow();
+  };
+
+  const setStyle = (next: RhythmStyleId): void => {
+    if (style === next) return;
+    style = next;
+    // Луп остаётся записанным, но сетка меняется: та же запись в новом
+    // размере — как смена размера ударной установки.
+    pattern = { ...pattern, grid: currentGrid() };
     publishNow();
   };
 
@@ -806,6 +892,7 @@ export const createSession = (deps: {
     setRecording,
     handleEvent,
     setBindings,
+    setStyle,
     // Живой снимок, а не последний опубликованный: публикация склеивается в
     // кадр, и читать состояние «как есть» полезнее, чем ждать кадра.
     state: () => snapshot(),

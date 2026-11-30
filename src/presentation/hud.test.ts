@@ -21,6 +21,10 @@ const makeRhythm = (overrides: Partial<SessionRhythm> = {}): SessionRhythm => ({
   lastHit: null,
   report: buildTimingReport([]),
   tempoBpm: 120,
+  detectedBpm: null,
+  tempoConfidence: 0,
+  styleGuess: null,
+  style: 'straight',
   recording: true,
   playheadMs: 0,
   ...overrides,
@@ -102,6 +106,17 @@ describe('представление индикатора', () => {
     }));
     expect(withLoop.hitText).toBe('точно 12 мс');
     expect(withLoop.loopText).toBe('луп: 3 удара · 120 BPM');
+  });
+
+  it('в строке лупа виден стиль ритма', () => {
+    const withStyle = makeState({
+      rhythm: {
+        ...makeRhythm(),
+        pattern: { ...emptyLoop(2), hits: [{ step: 0, strength: 1 }] },
+        style: 'swing',
+      },
+    });
+    expect(hudView(withStyle).loopText).toBe('луп: 1 удар · 120 BPM · Шафу');
   });
 
   it('статус звука: притих — подсказка, работает — молчание', () => {
