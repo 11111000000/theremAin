@@ -33,7 +33,7 @@ import type { ActionBinding, Binding } from '~/domain/binding/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
 import type { GridSpec } from '~/domain/grid/types';
 import { bassNotesInRange } from '~/domain/bass/line';
-import { emptyLoop, hitsInRange, recordHit, stepsInLoop } from '~/domain/pattern/loop';
+import { emptyLoop, hitsInRange, reanchorPattern, recordHit, stepsInLoop } from '~/domain/pattern/loop';
 import type { LoopPattern } from '~/domain/pattern/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
 import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
@@ -256,6 +256,22 @@ const BEATS_PER_BAR = 4;
 const SUBDIVISION = 4;
 
 /** Резервный темп, BPM: для параметра, которого нет в банке. */
+
+/**
+ * Акустический запас, мс: сколько ещё идёт звук по воздуху до микрофона.
+ *
+ * Без него «свой звук» отмечался бы на пару миллисекунд раньше, чем его
+ * услышат, и микрофон мог бы принять нашу игру за удар человека.
+ */
+const SELF_SOUND_AIR_MS = 12;
+
+/**
+ * Центроид нашего барабана, Гц: примерная характеристика для журнала.
+ *
+ * Сверка идёт по времени (звук широкополосный), но центроид остаётся в
+ * подписи: по нему видно, ЧТО именно было отмечено.
+ */
+const SELF_SOUND_CENTROID_HZ = 600;
 const FALLBACK_BPM = 120;
 
 /** Резервный свинг: без параметра сетка ровная. */
@@ -465,6 +481,13 @@ export const createSession = (deps: {
 
   /** Луп сессии: пустой, на текущие темп и длину. */
   let pattern: LoopPattern = emptyLoop(loopBars(), currentGrid());
+  /**
+   * Сетка, под которую записан текущий луп.
+   *
+   * Нужна для пересчёта: пока человек хлопает, темп уточняется, и удары,
+   * записанные по старой сетке, переезжают в новую (см. reanchorPattern).
+   */
+  let patternGrid: GridSpec = currentGrid();
 
   /**
    * Где сейчас бегунок лупа, мс от начала цикла.
@@ -572,6 +595,9 @@ export const createSession = (deps: {
     if (mode !== 'listening') return;
     for (const hit of hitsInRange(pattern, fromMs, toMs)) {
       port.trigger('percussion.hit', hit.strength, hit.timeMs);
+      // Луп тоже слышен микрофоном: каждая запланированная нота
+      // отмечается заранее, с учётом задержки вывода.
+      announceSelfSound(hit.timeMs);
     }
     // Бас играет под лупом: пульс на долях даёт ритму тело. Пустой луп —
     // пустой бас: без ударов линия баса звучала бы сама по себе и спорила
@@ -618,6 +644,31 @@ export const createSession = (deps: {
    * «я постучал — и вот это прозвучало» важнее идеальной сетки. В луп удар
    * ложится в свой шаг и с этого момента повторяется.
    */
+  /**
+   * Сказать источникам: «этот звук воспроизвело приложение».
+   *
+   * Микрофон слышит колонки: без этой отметки приложение примет собственную
+   * игру за удар человека, запишет её в луп и начнёт играть сам с собой
+   * (docs/POSTANOVKA.md §9.2).
+   *
+   * Перевод времени: у воспроизведения и у микрофона РАЗНЫЕ часы (у
+   * микрофона свой аудио-контекст со своей нулевой точкой), поэтому момент
+   * звука переводится из часов приложения в часы источника.
+   */
+  const announceSelfSound = (playTimeMs: number): void => {
+    const latencyMs = port.outputLatencyMs?.() ?? 0;
+    for (const adapter of registry.adapters) {
+      if (adapter.markSelfSound === undefined || adapter.clockNowMs === undefined) continue;
+      // Разница часов: часы приложения минус часы источника.
+      const offsetMs = port.nowMs() - adapter.clockNowMs();
+      adapter.markSelfSound({
+        atMs: playTimeMs + latencyMs + SELF_SOUND_AIR_MS - offsetMs,
+        centroidHz: SELF_SOUND_CENTROID_HZ,
+        broadband: true,
+      });
+    }
+  };
+
   const handleTrigger = (event: TriggerEvent): void => {
     const actions = routeActions(actionBindings, event);
     if (actions.length === 0) return;
@@ -625,7 +676,11 @@ export const createSession = (deps: {
     for (const action of actions) {
       if (action !== 'percussion.hit') continue;
 
-      port.trigger(action, event.strength, port.nowMs());
+      const playTimeMs = port.nowMs();
+      port.trigger(action, event.strength, playTimeMs);
+      // Отметка своего звука: «фан-дубль» услышат микрофоном, и без
+      // отметки он стал бы вторым ударом в ритме.
+      announceSelfSound(playTimeMs);
 
       // Время удара нужно для определения темпа и стиля даже тогда, когда
       // запись в луп выключена: человек стучит — приложение слушает.
@@ -638,8 +693,14 @@ export const createSession = (deps: {
         // Запись выключена: удар звучит, но в луп не попадает.
         continue;
       }
+      const grid = currentGrid();
+      if (grid.bpm !== patternGrid.bpm) {
+        // Темп уточнился — старые удары переезжают на новую сетку.
+        pattern = reanchorPattern({ ...pattern, grid }, patternGrid);
+        patternGrid = grid;
+      }
       const recorded = recordHit(
-        { grid: currentGrid(), bars: loopBars(), hits: pattern.hits },
+        { grid, bars: loopBars(), hits: pattern.hits },
         event.tsMs,
         event.strength,
       );

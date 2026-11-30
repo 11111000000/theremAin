@@ -47,6 +47,7 @@ import {
 } from '~/domain/audio/noiseFloor';
 import type { NoiseSample } from '~/domain/audio/noiseFloor';
 import type { LevelFrame, OnsetEvent, OnsetKind } from '~/domain/audio/types';
+import type { SelfSound } from '~/domain/bus/types';
 
 /** Пороги детектора ударов. */
 export type OnsetDetectorTune = {
@@ -95,13 +96,11 @@ export const DEFAULT_ONSET_TUNE: OnsetDetectorTune = {
 /**
  * «Свой» звук: событие, которое воспроизвело приложение. Удар микрофона,
  * совпавший с ним по времени и спектру, в ритм не попадает (§8.2).
+ *
+ * Форма — общая с контрактом шины (`~/domain/bus/types`): источник и
+ * приложение должны говорить об одном и том же звуке одинаково.
  */
-export type SelfSound = {
-  /** Момент, когда звук ожидается в микрофоне, мс аудио-часов сценария. */
-  readonly atMs: number;
-  /** Спектральный центроид звука приложения, Гц. */
-  readonly centroidHz: number;
-};
+export type { SelfSound } from '~/domain/bus/types';
 
 /** Состояние детектора ударов. */
 export type OnsetDetectorState = {
@@ -281,11 +280,13 @@ const matchesSelfSound = (
   sounds: readonly SelfSound[],
   tune: OnsetDetectorTune,
 ): boolean =>
-  sounds.some(
-    (sound) =>
-      Math.abs(atMs - sound.atMs) <= tune.selfWindowMs
-      && Math.abs(centroidHz - sound.centroidHz) <= tune.selfCentroidToleranceHz,
-  );
+  sounds.some((sound) => {
+    if (Math.abs(atMs - sound.atMs) > tune.selfWindowMs) return false;
+    // Широкополосный звук (наш барабан) сверяем только по времени: спектр
+    // хлопка, услышанного из колонок, не обязан совпасть с нашим.
+    if (sound.broadband === true) return true;
+    return Math.abs(centroidHz - sound.centroidHz) <= tune.selfCentroidToleranceHz;
+  });
 
 /**
  * Обработка одного кадра уровня.

@@ -433,3 +433,45 @@ describe('micAdapter — быстрая высота', () => {
     expect(eventsOf(events, 'mic.pitchFast')).toHaveLength(0);
   });
 });
+
+
+describe('micAdapter — отбраковка звуков приложения', () => {
+  it('звук, отмеченный приложением, не доходит до шины как удар', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    // Тихий кадр, потом резкий всплеск — так выглядит наш собственный барабан.
+    adapter.markSelfSound?.({ atMs: 100, centroidHz: 600, broadband: true });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onLevel?.({ rms: 0.5, centroidHz: 300, highFreqRatio: 0.01, timestampMs: 100 });
+
+    expect(eventsOf(events, 'mic.hit')).toHaveLength(0);
+  });
+
+  it('удар человека рядом с отметкой — всё равно отбраковывается', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    // Отметка на 100 мс, а всплеск приходит в 110 мс: окно ±25 мс — это
+    // наш звук, а не человек.
+    adapter.markSelfSound?.({ atMs: 100, centroidHz: 600, broadband: true });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onLevel?.({ rms: 0.5, centroidHz: 300, highFreqRatio: 0.01, timestampMs: 110 });
+
+    expect(eventsOf(events, 'mic.hit')).toHaveLength(0);
+  });
+
+  it('удар человека после окна — обычный удар', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter();
+    await adapter.start(createContext(events));
+
+    adapter.markSelfSound?.({ atMs: 100, centroidHz: 600, broadband: true });
+    captureMock.onLevel?.(levelFrame(0));
+    captureMock.onLevel?.({ rms: 0.5, centroidHz: 300, highFreqRatio: 0.01, timestampMs: 300 });
+
+    expect(eventsOf(events, 'mic.hit')).toHaveLength(1);
+  });
+});

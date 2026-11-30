@@ -37,6 +37,9 @@ import { rampTarget } from '~/infrastructure/audio/ramp';
 import { createSynthVoice } from '~/infrastructure/audio/synthVoice';
 
 /** Настройки движка. */
+/** Резервная задержка вывода, мс: браузер не сообщает — берём типичную. */
+const DEFAULT_OUTPUT_LATENCY_MS = 30;
+
 export type AudioEngineOptions = {
   /**
    * Подсказка задержки контекста.
@@ -228,6 +231,22 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
 
   const nowMs = (): number => ctx.currentTime * 1000;
 
+  /**
+   * Задержка вывода, мс.
+   *
+   * Браузер сообщает её через `outputLatency` (Chrome 111+, Safari 18+);
+   * старые и неполные — молчат, и тогда берётся типичное значение: без него
+   * «свой звук» отмечался бы слишком рано, и микрофон успел бы принять его
+   * за удар человека.
+   */
+  const outputLatencyMs = (): number => {
+    const latency = (ctx as unknown as { readonly outputLatency?: number }).outputLatency;
+    if (typeof latency === 'number' && Number.isFinite(latency) && latency > 0) {
+      return latency * 1000;
+    }
+    return DEFAULT_OUTPUT_LATENCY_MS;
+  };
+
   /** Состояние контекста для интерфейса. */
   const status = (): AudioStatus => {
     if (ctx.state === 'running') return 'running';
@@ -265,7 +284,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   };
 
   return {
-    port: { nowMs, applyParam, trigger, playNote, playHarmony, releaseHarmony, releaseBass },
+    port: { nowMs, applyParam, trigger, playNote, playHarmony, releaseHarmony, releaseBass, outputLatencyMs },
     nowMs,
     resume,
     close,

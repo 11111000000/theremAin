@@ -47,7 +47,12 @@
  * применяла его дважды.
  */
 
-import { DEFAULT_ONSET_TUNE, feedOnsetFrame, initialOnsetDetectorState } from '~/domain/audio/onsetDetector';
+import {
+  DEFAULT_ONSET_TUNE,
+  feedOnsetFrame,
+  initialOnsetDetectorState,
+  noteSelfSound,
+} from '~/domain/audio/onsetDetector';
 import type { OnsetDetectorState, OnsetDetectorTune } from '~/domain/audio/onsetDetector';
 import {
   BREATH_HISTORY_MAX_FRAMES,
@@ -68,6 +73,7 @@ import type {
   InputAdapter,
   InputEvent,
   NoteEvent,
+  SelfSound,
   TriggerEvent,
 } from '~/domain/bus/types';
 import { discardPrimedMicAudioContext, primeMicAudioContext } from '~/infrastructure/audio/micAudioContext';
@@ -448,6 +454,19 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
     id: sourceId,
     title: 'Микрофон',
     capabilities,
+
+    /**
+     * Звук приложения: микрофон услышал нашу игру — в ритм она не идёт.
+     *
+     * Метки времени — в часах микрофонного контекста: именно по ним
+     * приходят кадры захвата, и только с ними можно сверять.
+     */
+    markSelfSound: (sound: SelfSound): void => {
+      onsetState = noteSelfSound(onsetState, sound);
+    },
+
+    /** Время микрофонного контекста — для перевода между часами. */
+    clockNowMs: (): number => capture?.nowMs() ?? 0,
 
     start: async (ctx: AdapterContext): Promise<void> => {
       stopped = false;

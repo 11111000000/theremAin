@@ -13,6 +13,7 @@ import type {
   ChannelScale,
   InputAdapter,
   InputEvent,
+  SelfSound,
 } from '~/domain/bus/types';
 import { createDefaultParamBank } from '~/domain/params/bank';
 import type { ParamId, SoundPort } from '~/domain/params/types';
@@ -87,6 +88,8 @@ const makeAdapter = (
     readonly id?: string;
     readonly capabilities?: readonly Capability[];
     readonly onStart?: (ctx: AdapterContext) => void | Promise<void>;
+    readonly markSelfSound?: (sound: SelfSound) => void;
+    readonly clockNowMs?: () => number;
   } = {},
 ): InputAdapter & { readonly starts: number; readonly stops: number } => {
   let starts = 0;
@@ -95,6 +98,8 @@ const makeAdapter = (
     id: options.id ?? 'test',
     title: 'Источник',
     capabilities: options.capabilities ?? [],
+    ...(options.markSelfSound === undefined ? {} : { markSelfSound: options.markSelfSound }),
+    ...(options.clockNowMs === undefined ? {} : { clockNowMs: options.clockNowMs }),
     get starts() {
       return starts;
     },
@@ -910,7 +915,11 @@ describe('сессия: ритм', () => {
     // Живой удар — «фан-дубль»: звучит в момент события, а не в свой шаг.
     expect(triggers).toEqual([['percussion.hit', 0.8, 1234]]);
     // 300 мс при 120 BPM (шаг 125 мс) — ближайший шаг 2 (250 мс).
-    expect(session.state().rhythm.pattern.hits).toEqual([{ step: 2, strength: 0.8 }]);
+    // Смещение сохранено: удар был на 50 мс позже шага — эта лёгкость
+    // повторится в лупе (микро-тайминг человека, а не ровная сетка).
+    expect(session.state().rhythm.pattern.hits).toEqual([
+      { step: 2, strength: 0.8, offsetMs: 50 },
+    ]);
     expect(session.state().rhythm.lastHit).toEqual({ verdict: 'late', deltaMs: 50, kind: null });
     expect(loop.starts()).toBe(1);
   });
@@ -970,10 +979,11 @@ describe('сессия: ритм', () => {
     session.handleEvent(triggerEvent());
     triggers.length = 0;
 
-    // Луп: 2 такта × 16 шагов × 125 мс = 4000 мс. Удар шага 2 (250 мс)
-    // повторяется на 4250 мс — окно [4150, 4350) должно его сыграть.
+    // Луп: 2 такта × 16 шагов × 125 мс = 4000 мс. Удар шага 2 (250 мс) был
+    // сыгран на 50 мс позже, поэтому повторяется на 4250 + 50 = 4300 мс —
+    // приложение повторяет ритм человека, а не ровную сетку.
     loop.fire(4150, 4350);
-    expect(triggers).toEqual([['percussion.hit', 0.8, 4250]]);
+    expect(triggers).toEqual([['percussion.hit', 0.8, 4300]]);
   });
 
   it('под лупом играет бас: ноты планируются по сетке', async () => {
@@ -1236,3 +1246,81 @@ describe('сессия: подыгрывание', () => {
   });
 });
 
+
+describe('сессия: отметка своих звуков', () => {
+  /** Привязка действия «удар заглушки → перкуссия». */
+  const hitBinding = (): ActionBinding => ({
+    id: 'test.test.hit=>percussion.hit',
+    source: 'test',
+    channel: 'test.hit',
+    action: 'percussion.hit',
+    enabled: true,
+    priority: 10,
+  });
+
+  /** Планировщик лупа вручную: окна выдаёт тест, а не таймер. */
+  const makeLoopScheduler = (): LoopSchedulerFactory => (options) => ({
+    start: () => options.onWindow(0, 0),
+    stop: () => undefined,
+  });
+
+  it('после удара приложения источник получает отметку «это наш звук»', () => {
+    const marked: SelfSound[] = [];
+    const adapter = makeAdapter({
+      markSelfSound: (sound) => {
+        marked.push(sound);
+      },
+      clockNowMs: () => 1234,
+    });
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    session.handleEvent(triggerEvent());
+
+    expect(marked).toHaveLength(1);
+    expect(marked[0]?.broadband).toBe(true);
+    // Часы источника совпадают с часами приложения — сдвига нет.
+    expect(marked[0]?.atMs).toBeCloseTo(1234 + 12, 0);
+  });
+
+  it('звук из чужого контекста переводится в часы источника', () => {
+    const marked: SelfSound[] = [];
+    const adapter = makeAdapter({
+      markSelfSound: (sound) => {
+        marked.push(sound);
+      },
+      // Микрофонный контекст отстаёт на 900 мс: его нуль — позже.
+      clockNowMs: () => 334,
+    });
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    session.handleEvent(triggerEvent());
+
+    // 1234 (приложение) − 334 (микрофон) = 900 мс разницы часов.
+    expect(marked[0]?.atMs).toBeCloseTo(1234 + 12 - 900, 0);
+  });
+
+  it('источник без метода отметки — не мешает', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    expect(() => session.handleEvent(triggerEvent())).not.toThrow();
+  });
+});
