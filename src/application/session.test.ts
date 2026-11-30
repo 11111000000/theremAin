@@ -1030,6 +1030,51 @@ describe('сессия: ритм', () => {
     expect(clockPort.triggers).toEqual([['percussion.hit', 0.8, 2300]]);
   });
 
+  it('свист записывается в мелодию и повторяется в ритме петли', async () => {
+    const adapter = makeAdapter();
+    const clockPort = makeClockPort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port: clockPort.port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    // Человек хлопнул и на свисте напел: удары задают ритм, ноты — мелодию.
+    for (const atMs of [1000, 1400]) {
+      clockPort.setClock(atMs);
+      session.handleEvent({ ...triggerEvent(), tsMs: atMs });
+    }
+    clockPort.setClock(1200);
+    session.handleEvent({
+      kind: 'note',
+      source: 'mic',
+      channel: 'mic.note',
+      tsMs: 1200,
+      midi: 69,
+      cents: 0,
+      startMs: 1200,
+      durationMs: 400,
+      vibratoCents: 0,
+    });
+    expect(session.state().rhythm.melodyNotes).toBe(1);
+    clockPort.notes.length = 0;
+
+    // Человек замолчал — цикл замкнулся.
+    clockPort.setClock(2200);
+    loop.fire(2200, 2320);
+    clockPort.notes.length = 0;
+
+    // Мелодия повторяется в цикле: нота была на 1200, цикл начался на 1000
+    // и длится 500 мс (400 мс фразы + 100 мс хвоста — темп приложение
+    // услышало само: удары через 400 мс → 150 BPM → шаг 100 мс). Фаза ноты
+    // 200 мс, значит она звучит на 1200, 1700, 2200…
+    loop.fire(2150, 2260);
+    expect(clockPort.notes.map((note) => [note[0], note[2]])).toEqual([[69, 2200]]);
+  });
+
   it('бас приходит вместе с замкнутым циклом и повторяет его', async () => {
     const adapter = makeAdapter();
     const clockPort = makeClockPort();

@@ -41,6 +41,8 @@ import {
   reanchorPattern,
   recordHit,
 } from '~/domain/pattern/loop';
+import { emptyMelody, melodyNoteCount, melodyNotesInRange, recordMelodyNote } from '~/domain/melody/loop';
+import type { MelodyLoop } from '~/domain/melody/types';
 import type { LoopPattern } from '~/domain/pattern/types';
 import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
 import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
@@ -106,6 +108,13 @@ export type SessionRhythm = {
   readonly lastHit: SessionHit | null;
   /** Отчёт по всем ударам сессии. */
   readonly report: TimingReport;
+  /**
+   * Сколько нот записано в мелодию.
+   *
+   * Ноты поются голосом и лежат в своих местах ритм-петли: приложение
+   * повторяет мелодию в том ритме, который человек задал хлопками.
+   */
+  readonly melodyNotes: number;
   /**
    * Темп сетки, BPM: луп играет в нём, и человек должен видеть это число —
    * иначе темп слышен только ушами и настраивается вслепую.
@@ -491,6 +500,8 @@ export const createSession = (deps: {
 
   /** Луп сессии: пустой, на текущие темп и длину. */
   let pattern: LoopPattern = emptyLoop(loopBars(), currentGrid());
+  /** Мелодия: ноты, наигранные голосом поверх ритма. */
+  let melody: MelodyLoop = emptyMelody();
   /**
    * Сетка, под которую записан текущий луп.
    *
@@ -527,6 +538,7 @@ export const createSession = (deps: {
       pattern,
       lastHit,
       report,
+      melodyNotes: melodyNoteCount(melody),
       tempoBpm: currentGrid().bpm,
       detectedBpm: heardRhythm().bpm,
       tempoConfidence: heardRhythm().confidence,
@@ -621,6 +633,20 @@ export const createSession = (deps: {
       // отмечается заранее, с учётом задержки вывода.
       announceSelfSound(hit.timeMs);
     }
+    // Мелодия: ноты, наигранные голосом, повторяются в ритме петли —
+    // каждая на своём месте в цикле.
+    if (pattern.cycleMs > 0) {
+      for (const note of melodyNotesInRange(
+        melody,
+        pattern.cycleStartMs,
+        pattern.cycleMs,
+        fromMs,
+        toMs,
+      )) {
+        port.playNote(note.midi, note.durationMs, note.timeMs);
+      }
+    }
+
     // Бас играет под циклом: пульс на долях даёт ритму тело. Пока цикл
     // открыт (челововек хлопает) — баса нет: фраза ещё не знает своей
     // длины, и бас опирался бы на сетку, а не на неё.
@@ -807,6 +833,11 @@ export const createSession = (deps: {
         durationMs: event.durationMs,
         vibratoCents: event.vibratoCents,
       });
+      // Пока идёт запись, ноты кладутся в мелодию: потом они зазвучат в
+      // ритме петли, на тех же местах, где человек их пел.
+      if (recording) {
+        melody = recordMelodyNote(melody, event.startMs, event.midi, event.durationMs, currentGrid());
+      }
       if (notes.length > NOTES_LIMIT) notes.splice(0, notes.length - NOTES_LIMIT);
       publishNow();
       return;
@@ -828,6 +859,7 @@ export const createSession = (deps: {
 
   const clearLoop = (): void => {
     pattern = emptyLoop(loopBars(), currentGrid());
+    melody = emptyMelody();
     lastHit = null;
     hitDeltas.length = 0;
     report = buildTimingReport(hitDeltas);
