@@ -58,6 +58,37 @@ const makePort = (): {
 };
 
 /**
+ * Порт с управляемыми часами.
+ *
+ * Луп живёт по аудио-часам: чтобы проверить «человек хлопнул, замолчал,
+ * цикл замкнулся», тесту нужно двигать время самому.
+ */
+const makeClockPort = (): {
+  readonly port: SoundPort;
+  readonly triggers: TriggerCall[];
+  readonly notes: NoteCall[];
+  readonly setClock: (value: number) => void;
+} => {
+  let clock = 1000;
+  const triggers: TriggerCall[] = [];
+  const notes: NoteCall[] = [];
+  const port: SoundPort = {
+    nowMs: () => clock,
+    applyParam: () => undefined,
+    playHarmony: () => undefined,
+    releaseHarmony: () => undefined,
+    releaseBass: () => undefined,
+    trigger: (action, strength, atMs) => {
+      triggers.push([action, strength, atMs]);
+    },
+    playNote: (midi, durationMs, atMs) => {
+      notes.push([midi, durationMs, atMs]);
+    },
+  };
+  return { port, triggers, notes, setClock: (value: number) => { clock = value; } };
+};
+
+/**
  * Планировщик вручную: задача копится, пока её не «выполнят».
  *
  * Тесты не должны зависеть от настоящих таймеров: склейка публикаций
@@ -914,11 +945,10 @@ describe('сессия: ритм', () => {
 
     // Живой удар — «фан-дубль»: звучит в момент события, а не в свой шаг.
     expect(triggers).toEqual([['percussion.hit', 0.8, 1234]]);
-    // 300 мс при 120 BPM (шаг 125 мс) — ближайший шаг 2 (250 мс).
-    // Смещение сохранено: удар был на 50 мс позже шага — эта лёгкость
-    // повторится в лупе (микро-тайминг человека, а не ровная сетка).
+    // Удар записан по ВРЕМЕНИ: приложение повторит этот момент, а не
+    // ровный шаг сетки.
     expect(session.state().rhythm.pattern.hits).toEqual([
-      { step: 2, strength: 0.8, offsetMs: 50 },
+      { atMs: 300, strength: 0.8 },
     ]);
     expect(session.state().rhythm.lastHit).toEqual({ verdict: 'late', deltaMs: 50, kind: null });
     expect(loop.starts()).toBe(1);
@@ -964,50 +994,82 @@ describe('сессия: ритм', () => {
     expect(loop.starts()).toBe(0);
   });
 
-  it('планировщик проигрывает записанный луп в окне', async () => {
+  it('четыре хлопка — приложение повторяет их ритм, а не ровную сетку', async () => {
     const adapter = makeAdapter();
-    const { port, triggers } = makePort();
+    const clockPort = makeClockPort();
     const loop = makeLoopScheduler();
     const session = createSession({
       registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
-      port,
+      port: clockPort.port,
       params: createDefaultParamBank(),
       createLoopScheduler: loop.factory,
     });
 
     await session.start();
-    session.handleEvent(triggerEvent());
-    triggers.length = 0;
+    // Человек хлопнул четыре раза через 400 мс.
+    for (const atMs of [1000, 1400, 1800, 2200]) {
+      clockPort.setClock(atMs);
+      session.handleEvent({ ...triggerEvent(), tsMs: atMs });
+    }
+    clockPort.triggers.length = 0;
 
-    // Луп: 2 такта × 16 шагов × 125 мс = 4000 мс. Удар шага 2 (250 мс) был
-    // сыгран на 50 мс позже, поэтому повторяется на 4250 + 50 = 4300 мс —
-    // приложение повторяет ритм человека, а не ровную сетку.
-    loop.fire(4150, 4350);
-    expect(triggers).toEqual([['percussion.hit', 0.8, 4300]]);
+    // Человек замолчал: цикл замыкается на записанном отрезке.
+    clockPort.setClock(2900);
+    loop.fire(2900, 3020);
+
+    // Длина цикла: 1200 мс фразы + хвост в один шаг. Темп приложение
+    // услышало само (удары через 400 мс → 150 BPM → шаг 100 мс), поэтому
+    // хвост 100 мс и цикл 1300 мс.
+    const pattern = session.state().rhythm.pattern;
+    expect(pattern.cycleStartMs).toBe(1000);
+    expect(pattern.cycleMs).toBe(1300);
+
+    // Первый удар фразы повторяется через 1300 мс после начала — ровно так,
+    // как человек хлопал.
+    loop.fire(2290, 2400);
+    expect(clockPort.triggers).toEqual([['percussion.hit', 0.8, 2300]]);
   });
 
-  it('под лупом играет бас: ноты планируются по сетке', async () => {
+  it('бас приходит вместе с замкнутым циклом и повторяет его', async () => {
     const adapter = makeAdapter();
-    const { port, notes } = makePort();
+    const clockPort = makeClockPort();
     const loop = makeLoopScheduler();
     const session = createSession({
       registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
-      port,
+      port: clockPort.port,
       params: createDefaultParamBank(),
       createLoopScheduler: loop.factory,
     });
 
     await session.start();
-    session.handleEvent(triggerEvent());
-    notes.length = 0;
-    loop.fire(0, 3000);
+    for (const atMs of [1000, 1400]) {
+      clockPort.setClock(atMs);
+      session.handleEvent({ ...triggerEvent(), tsMs: atMs });
+    }
+    clockPort.notes.length = 0;
 
-    expect(notes.length).toBeGreaterThan(0);
-    const first = notes[0];
-    // Нота баса — низкая MIDI-нота, и первая ложится в начало окна.
+    // Пока фраза пишется, баса нет: он опирался бы на сетку, а не на
+    // записанный ритм.
+    loop.fire(1400, 1520);
+    expect(clockPort.notes).toHaveLength(0);
+
+    // Человек замолчал — цикл замкнулся, и бас пошёл по нему: пульс на
+    // долях цикла, повторяющийся вместе с ним.
+    clockPort.setClock(2100);
+    loop.fire(1000, 3000);
+    expect(clockPort.notes.length).toBeGreaterThan(0);
+    const first = clockPort.notes[0];
+    // Нота баса — низкая MIDI-нота.
     expect(first?.[0]).toBeGreaterThanOrEqual(40);
     expect(first?.[0]).toBeLessThanOrEqual(60);
-    expect(first?.[2]).toBe(0);
+    // Бас повторяется с длиной цикла: интервалы между нотами — это длина
+    // цикла, а не длина такта сетки.
+    const cycleMs = session.state().rhythm.pattern.cycleMs;
+    expect(cycleMs).toBeGreaterThan(0);
+    const second = clockPort.notes[1];
+    if (second !== undefined && first !== undefined) {
+      expect(second[2]! - first[2]!).toBe(cycleMs);
+    }
   });
 
   it('без ударов бас молчит: линия не спорит с тишиной', async () => {

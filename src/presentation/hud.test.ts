@@ -100,7 +100,7 @@ describe('представление индикатора', () => {
         lastHit: { verdict: 'tight', deltaMs: 12, kind: 'kick' },
         pattern: {
           ...emptyLoop(2),
-          hits: [{ step: 0, strength: 1 }, { step: 4, strength: 1 }, { step: 8, strength: 1 }],
+          hits: [{ atMs: 0, strength: 1 }, { atMs: 500, strength: 1 }, { atMs: 1000, strength: 1 }],
         },
       }),
     }));
@@ -112,7 +112,7 @@ describe('представление индикатора', () => {
     const withStyle = makeState({
       rhythm: {
         ...makeRhythm(),
-        pattern: { ...emptyLoop(2), hits: [{ step: 0, strength: 1 }] },
+        pattern: { ...emptyLoop(2), hits: [{ atMs: 0, strength: 1 }] },
         style: 'swing',
       },
     });
