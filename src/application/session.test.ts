@@ -1139,6 +1139,56 @@ describe('сессия: ритм', () => {
     expect(typeof parsed.cycleStartMs).toBe('number');
   });
 
+  it('штрих по струнам — аккорд: обе высоты звучат в петле', async () => {
+    const adapter = makeAdapter();
+    const clockPort = makeClockPort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port: clockPort.port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    // Два штриха: Am (64, 69) на 1000 и E (64, 71) на 1500.
+    const strums: readonly (readonly [number, number])[] = [[1000, 64], [1020, 69], [1500, 64], [1520, 71]];
+    for (const [atMs, midi] of strums) {
+      clockPort.setClock(atMs);
+      session.handleEvent({
+        kind: 'note',
+        source: 'mic',
+        channel: 'mic.note',
+        tsMs: atMs,
+        midi,
+        cents: 0,
+        startMs: atMs,
+        durationMs: 400,
+        vibratoCents: 0,
+      });
+    }
+
+    // Два штриха — две записи с аккордами.
+    expect(session.state().rhythm.melodyNotes).toBe(2);
+    // И два удара ритма: штрих задаёт петлю так же, как хлопок.
+    expect(session.state().rhythm.pattern.hits.length).toBe(2);
+
+    // Человек замолчал — цикл замкнулся.
+    clockPort.setClock(2400);
+    loop.fire(2400, 2520);
+    const cycleMs = session.state().rhythm.pattern.cycleMs;
+    expect(cycleMs).toBeGreaterThan(0);
+
+    // Повтор: на моменте первого штриха обе его высоты звучат вместе.
+    clockPort.notes.length = 0;
+    loop.fire(1000 + cycleMs, 1000 + cycleMs + 150);
+    const atChordTime = clockPort.notes
+      .filter((note) => note[2] === 1000 + cycleMs)
+      .map((note) => note[0]);
+    expect(atChordTime).toContain(64);
+    expect(atChordTime).toContain(69);
+  });
+
   it('бас приходит вместе с замкнутым циклом и повторяет его', async () => {
     const adapter = makeAdapter();
     const clockPort = makeClockPort();
