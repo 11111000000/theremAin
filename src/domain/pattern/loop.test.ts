@@ -5,6 +5,7 @@ import {
   DEFAULT_GRID,
   emptyLoop,
   hitsInRange,
+  reanchorPattern,
   recordHit,
   stepCoordinates,
   stepsInLoop,
@@ -13,7 +14,8 @@ import {
 /** Сетка без свинга: 120 BPM, 4/4, шестнадцатые — шаг 125 мс. */
 const GRID: GridSpec = { ...DEFAULT_GRID, swing: 0 };
 
-const hit = (step: number, strength = 1) => ({ step, strength });
+/** Ожидаемый удар: шаг, сила и микро-тайминг (смещение от шага). */
+const hit = (step: number, strength = 1, offsetMs = 0) => ({ step, strength, offsetMs });
 
 describe('emptyLoop', () => {
   it('создаёт пустой луп заданной длины', () => {
@@ -35,7 +37,7 @@ describe('recordHit', () => {
 
     expect(result?.step.index).toBe(1);
     expect(result?.deltaMs).toBeCloseTo(5);
-    expect(result?.pattern.hits).toEqual([hit(1, 0.8)]);
+    expect(result?.pattern.hits).toEqual([hit(1, 0.8, 5)]);
   });
 
   it('удар до нуля часов попадает в шаг конца лупа, а не в минус', () => {
@@ -43,7 +45,7 @@ describe('recordHit', () => {
     // −100 мс — ближайший шаг −1 (−125 мс), который в кольце — шаг 15.
     const result = recordHit(loop, -100, 1);
 
-    expect(result?.pattern.hits).toEqual([hit(15, 1)]);
+    expect(result?.pattern.hits).toEqual([hit(15, 1, 25)]);
   });
 
   it('удар в тот же шаг заменяет прежний', () => {
@@ -51,7 +53,7 @@ describe('recordHit', () => {
     loop = recordHit(loop, 125, 0.2)?.pattern ?? loop;
     const result = recordHit(loop, 130, 0.9);
 
-    expect(result?.pattern.hits).toEqual([hit(1, 0.9)]);
+    expect(result?.pattern.hits).toEqual([hit(1, 0.9, 5)]);
   });
 
   it('сила обрезается в 0…1, нечисловая — ноль', () => {
@@ -108,5 +110,40 @@ describe('stepCoordinates', () => {
 
   it('шаг 17 — второй такт', () => {
     expect(stepCoordinates(17)).toEqual({ bar: 1, beat: 0, step: 1 });
+  });
+});
+
+
+describe('reanchorPattern — пересчёт петли под новый темп', () => {
+  it('удар переезжает на тот же момент времени', () => {
+    // Старая сетка: 120 BPM, шаг 125 мс. Удар шага 4 — это 500 мс.
+    const oldGrid: GridSpec = { ...DEFAULT_GRID, bpm: 120 };
+    const newGrid: GridSpec = { ...DEFAULT_GRID, bpm: 60 };
+    const pattern = { grid: oldGrid, bars: 1, hits: [{ step: 4, strength: 0.8, offsetMs: 0 }] };
+
+    const moved = reanchorPattern({ ...pattern, grid: newGrid }, oldGrid);
+
+    // Новый шаг вдвое длиннее: шаг 4 → шаг 2 (250 мс — те же 500 мс).
+    expect(moved.hits[0]?.step).toBe(2);
+    expect(moved.hits[0]?.strength).toBe(0.8);
+  });
+
+  it('микро-тайминг сохраняется: человек играл так же', () => {
+    const oldGrid: GridSpec = { ...DEFAULT_GRID, bpm: 120 };
+    const newGrid: GridSpec = { ...DEFAULT_GRID, bpm: 90 };
+    const pattern = {
+      grid: oldGrid,
+      bars: 1,
+      hits: [{ step: 4, strength: 0.8, offsetMs: -30 }],
+    };
+
+    const moved = reanchorPattern({ ...pattern, grid: newGrid }, oldGrid);
+
+    expect(moved.hits[0]?.offsetMs).toBe(-30);
+  });
+
+  it('сетка не изменилась — петля трогать нечего', () => {
+    const pattern = { grid: DEFAULT_GRID, bars: 1, hits: [{ step: 4, strength: 0.8 }] };
+    expect(reanchorPattern(pattern, DEFAULT_GRID)).toBe(pattern);
   });
 });

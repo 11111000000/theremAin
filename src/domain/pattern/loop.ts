@@ -84,7 +84,13 @@ export const recordHit = (
 
   const total = stepsInLoop(pattern);
   const stepInLoop = floorMod(quantized.step.index, total);
-  const hit: LoopHit = { step: stepInLoop, strength: sanitizeStrength(strength) };
+  const hit: LoopHit = {
+    step: stepInLoop,
+    strength: sanitizeStrength(strength),
+    // Смещение сохраняем: квантование говорит, в какой ДОЛЕ удар, а
+    // смещение — насколько человек от неё ушёл. Вместе они дают его ритм.
+    offsetMs: quantized.deltaMs,
+  };
 
   const kept = pattern.hits.filter((existing) => existing.step !== stepInLoop);
   const hits = [...kept, hit].sort((a, b) => a.step - b.step);
@@ -122,7 +128,9 @@ export const hitsInRange = (
 
   const scheduled: ScheduledHit[] = [];
   for (const hit of pattern.hits) {
-    const baseMs = stepTimeMs(pattern.grid, hit.step);
+    // Время шага плюс микро-тайминг удара: повторяется не сетка, а ритм
+    // человека.
+    const baseMs = stepTimeMs(pattern.grid, hit.step) + (hit.offsetMs ?? 0);
     const firstRepeat = Math.ceil((fromMs - baseMs) / periodMs);
     for (let repeat = firstRepeat; ; repeat += 1) {
       const timeMs = baseMs + repeat * periodMs;
@@ -134,6 +142,34 @@ export const hitsInRange = (
   }
 
   return scheduled.sort((a, b) => a.timeMs - b.timeMs);
+};
+
+/**
+ * Пересчитать петлю под новый темп.
+ *
+ * Пока человек хлопает, оценка темпа уточняется: сетка едет, и старые
+ * удары, записанные по старой сетке, должны переехать в новую. Иначе петля
+ * расползлась бы: один удар — на шаг позже, другой — раньше.
+ *
+ * Шаги масштабируются пропорционально длине шага, смещения сохраняются:
+ * микро-тайминг человека от темпа не зависит.
+ */
+export const reanchorPattern = (
+  pattern: LoopPattern,
+  previousGrid: GridSpec,
+): LoopPattern => {
+  const previousMs = stepDurationMs(previousGrid);
+  const currentMs = stepDurationMs(pattern.grid);
+  if (!Number.isFinite(previousMs) || previousMs <= 0 || currentMs <= 0) return pattern;
+  if (previousMs === currentMs) return pattern;
+
+  const ratio = previousMs / currentMs;
+  const total = stepsInLoop(pattern);
+  const hits = pattern.hits.map((hit) => ({
+    ...hit,
+    step: floorMod(Math.round(hit.step * ratio), total),
+  }));
+  return { ...pattern, hits };
 };
 
 /** Где шаг сидит внутри лупа: для оверлея и отчётов. */

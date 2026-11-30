@@ -433,6 +433,33 @@ describe('feedOnsetFrame — отбраковка «своего» звука', 
     expect(selfs).toHaveLength(0);
   });
 
+  it('широкополосный «свой» звук отбраковывается по одному времени', () => {
+    // Наш барабан — мембрана плюс шум: спектр широкий, и центроид хлопка,
+    // услышанного из колонок, не обязан совпасть с нашим. Сверяем по
+    // времени — иначе петля остаётся.
+    const state = noteSelfSound(initialOnsetDetectorState(), {
+      atMs: 100,
+      centroidHz: 600,
+      broadband: true,
+    });
+    const { onsets, selfs } = run([levelDb(-34, 0), levelDb(-6, 100, 2500)], state);
+
+    expect(onsets).toHaveLength(0);
+    expect(selfs).toHaveLength(1);
+  });
+
+  it('широкополосная отметка не съедает удар вдали по времени', () => {
+    const state = noteSelfSound(initialOnsetDetectorState(), {
+      atMs: 100,
+      centroidHz: 600,
+      broadband: true,
+    });
+    const { onsets, selfs } = run([levelDb(-34, 0), levelDb(-6, 300, 2500)], state);
+
+    expect(onsets).toHaveLength(1);
+    expect(selfs).toHaveLength(0);
+  });
+
   it('отметка «своего» звука не влияет на состояние детектора', () => {
     const state = noteSelfSound(initialOnsetDetectorState(), { atMs: 100, centroidHz: 500 });
 

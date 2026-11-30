@@ -86,6 +86,7 @@ const port: SoundPort = {
     // стоит в том же вызове триггера (M6).
     if (action === 'percussion.hit') pulseHaptic(strength);
   },
+  outputLatencyMs: () => engine?.port.outputLatencyMs?.() ?? 0,
 };
 
 // Калибровка высоты: если она есть, трекер, шкала оси и параметр голоса

@@ -193,6 +193,14 @@ export type MicCaptureOptions = {
 
 export type MicCaptureHandle = {
   readonly stop: () => void;
+  /**
+   * Время микрофонного контекста, мс.
+   *
+   * У захвата свой аудио-контекст и своя нулевая точка: чтобы сравнивать
+   * «звук приложения» с услышанным ударом, нужен перевод между часами
+   * контекста микрофона и часами воспроизведения.
+   */
+  readonly nowMs: () => number;
 };
 
 /**
@@ -558,5 +566,6 @@ export const startMicCapture = async (
       stopped = true;
       teardown();
     },
+    nowMs: (): number => ctx.currentTime * 1000,
   };
 };
