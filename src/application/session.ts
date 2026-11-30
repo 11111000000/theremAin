@@ -292,6 +292,9 @@ const BEATS_PER_BAR = 4;
 /** Шагов на долю: 1/16 — сетка FR-05. */
 const SUBDIVISION = 4;
 
+/** Сила удара штриха по струнам: заметная, но не форте. */
+const STRUM_HIT_STRENGTH = 0.8;
+
 /** Пауза не короче которой фраза не считается законченной, мс. */
 const MIN_CLOSE_GAP_MS = 350;
 
@@ -664,7 +667,12 @@ export const createSession = (deps: {
         fromMs,
         toMs,
       )) {
-        port.playNote(note.midi, note.durationMs, note.timeMs);
+        // Аккорд звучит всеми высотами одновременно: штрих — это жест, а
+        // не последовательность нот.
+        const pitches = note.midis ?? [note.midi];
+        for (const midi of pitches) {
+          port.playNote(midi, note.durationMs, note.timeMs);
+        }
       }
     }
 
@@ -857,7 +865,23 @@ export const createSession = (deps: {
       // Пока идёт запись, ноты кладутся в мелодию: потом они зазвучат в
       // ритме петли, на тех же местах, где человек их пел.
       if (recording) {
-        melody = recordMelodyNote(melody, event.startMs, event.midi, event.durationMs, currentGrid());
+        const recorded = recordMelodyNote(melody, event.startMs, event.midi, event.durationMs, currentGrid());
+        melody = recorded.melody;
+        if (recorded.mergedIntoChord) {
+          // Штрих — это ещё и удар ритма: гитарная фраза задаёт петлю так
+          // же, как хлопки, только вместе с аккордом.
+          //
+          // Удар ставится в МОМЕНТ АККОРДА (первая струна штриха), а не в
+          // момент текущей ноты: каскад струн — один жест.
+          const chordAtMs = melody.notes.find(
+            (note) => note.midis !== undefined && note.midis.includes(event.midi),
+          )?.atMs ?? event.startMs;
+          const strumHit = recordHit(pattern, chordAtMs, STRUM_HIT_STRENGTH);
+          if (strumHit !== null) {
+            pattern = strumHit.pattern;
+            ensureLoopRunning();
+          }
+        }
       }
       if (notes.length > NOTES_LIMIT) notes.splice(0, notes.length - NOTES_LIMIT);
       publishNow();
@@ -894,6 +918,7 @@ export const createSession = (deps: {
       atMs: note.atMs,
       midi: note.midi,
       durationMs: note.durationMs,
+      ...(note.midis === undefined ? {} : { midis: note.midis }),
     })),
   }, null, 2);
 

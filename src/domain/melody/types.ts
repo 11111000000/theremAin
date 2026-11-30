@@ -11,10 +11,17 @@
 export type MelodyNote = {
   /** Начало ноты, мс аудио-часов сценария (абсолютное время). */
   readonly atMs: number;
-  /** Высота в MIDI. */
+  /** Высота в MIDI: основная нота (самая низкая в аккорде). */
   readonly midi: number;
   /** Длительность, мс. */
   readonly durationMs: number;
+  /**
+   * Аккорд: все высоты штриха по возрастанию.
+   *
+   * Есть только у штриха по струнам — свист всегда одноголосный, и у его
+   * нот этого поля нет.
+   */
+  readonly midis?: readonly number[];
 };
 
 /** Мелодическая петля: записанные ноты. */
@@ -27,4 +34,6 @@ export type ScheduledMelodyNote = {
   readonly midi: number;
   readonly durationMs: number;
   readonly timeMs: number;
+  /** Аккорд: все высоты штриха, если нота — штрих. */
+  readonly midis?: readonly number[];
 };
