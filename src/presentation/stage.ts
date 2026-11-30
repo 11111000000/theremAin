@@ -432,7 +432,12 @@ export const createStage = (options: StageOptions): Stage => {
     const harmonyText = harmonyMidi === null ? '' : ` · подыгрывает: ${noteLabel(harmonyMidi)}`;
     const bassRoot = options.bass?.state().rootMidi ?? null;
     const bassText = bassRoot === null ? '' : ` · бас: ${noteLabel(bassRoot)}`;
-    caption.textContent = `${noteText}${harmonyText}${bassText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
+    // Тип последнего удара — в подписи: видно, ЧТО приложение услышало
+    // (click, kick, …), а не только сколько ударов в лупе.
+    const hitText = state.rhythm.lastHit === null
+      ? ''
+      : ` · удар: ${state.rhythm.lastHit.kind ?? '?'}`;
+    caption.textContent = `${noteText}${harmonyText}${bassText}${hitText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
     recordButton.textContent = recording ? 'Остановить запись' : 'Записать';
     recordButton.classList.toggle('stage__button--recording', recording);
   };

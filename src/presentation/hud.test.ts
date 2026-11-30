@@ -97,7 +97,7 @@ describe('представление индикатора', () => {
 
     const withLoop = hudView(makeState({
       rhythm: makeRhythm({
-        lastHit: { verdict: 'tight', deltaMs: 12 },
+        lastHit: { verdict: 'tight', deltaMs: 12, kind: 'kick' },
         pattern: {
           ...emptyLoop(2),
           hits: [{ step: 0, strength: 1 }, { step: 4, strength: 1 }, { step: 8, strength: 1 }],

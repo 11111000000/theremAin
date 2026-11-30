@@ -81,6 +81,14 @@ export type SessionMode = 'idle' | 'starting' | 'listening';
 export type SessionHit = {
   readonly verdict: TimingVerdict;
   readonly deltaMs: number;
+  /**
+   * Тип удара, как его определил детектор: kick / snare / hat / click.
+   *
+   * Нужен для разбора: «хлопок не влияет на ритм» и «хлопок влияет, но
+   * детектор зовёт его кик-ом» — это разные поломки, и по одному числу
+   * их не различить.
+   */
+  readonly kind: string | null;
 };
 
 /** Ритм-состояние сессии: луп, последний удар и отчёт по точности. */
@@ -641,6 +649,7 @@ export const createSession = (deps: {
       lastHit = {
         verdict: gradeTap(recorded.deltaMs).verdict,
         deltaMs: recorded.deltaMs,
+        kind: event.label ?? null,
       };
       hitDeltas.push(recorded.deltaMs);
       if (hitDeltas.length > HIT_DELTAS_LIMIT) {

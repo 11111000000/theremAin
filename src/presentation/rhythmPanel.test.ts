@@ -76,7 +76,7 @@ describe('панель ритма', () => {
 
   it('отчёт и вердикт последнего удара', () => {
     const view = rhythmPanelView(makeState(makeRhythm({
-      lastHit: { verdict: 'tight', deltaMs: 12 },
+      lastHit: { verdict: 'tight', deltaMs: 12, kind: 'kick' },
       report: buildTimingReport([10, 20]),
     })));
     expect(view.hitText).toBe('точно 12 мс');

@@ -383,6 +383,19 @@ describe('feedOnsetFrame — скользящий порог шума', () => {
     expect(onsets[0]?.atMs).toBe(10 * FRAME_MS - FRAME_MS / 2);
   });
 
+  it('очень резкий взлёт ниже порога шума — удар', () => {
+    // Пауза (−55 дБ), затем резкий щелчок (−37 дБ): взлёт +18 дБ за кадр.
+    // Уровень ниже скользящего порога шума (−31 дБ), но такой взлёт — это
+    // настоящий транзиент, а не возврат шума после паузы (+6 дБ).
+    const { onsets } = run([
+      ...background(-34, 10),
+      levelDb(-55, 10 * FRAME_MS),
+      levelDb(-37, 11 * FRAME_MS),
+    ]);
+
+    expect(onsets).toHaveLength(1);
+  });
+
   it('калибровка задаёт порог шума до накопления скользящей оценки', () => {
     const state = initialOnsetDetectorState(-30);
     const { onsets } = run([levelDb(-28, 100)], state);

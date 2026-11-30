@@ -500,7 +500,15 @@ export const startMicCapture = async (
 
         // Признакам задержка не важна: удар длится десятки миллисекунд.
         featureAnalyser.getFloatTimeDomainData(featureTimeBuffer);
-        const rms = computeRms(featureTimeBuffer);
+        // Уровень считаем по КОРОТКОМУ окну (буфер высоты, 1024 отсчёта —
+        // 23 мс), а не по широкому (46 мс). Разница для ровного звука нулевая,
+        // а для короткого транзиента — три дБ: восемь миллисекунд хлопка в
+        // окне 46 мс занимают пятую часть окна, и RMS от размазанного
+        // удара теряет столько же. Мягкий хлопок опускался под порог
+        // «фон + 3 дБ» и не доходил до детектора, пока гулкий стук
+        // проходил. Спектр при этом остаётся на широком окне: там важна
+        // ширина бина (21.5 Гц), по ней удары делятся на kick/snare/hat.
+        const rms = computeRms(pitchTimeBuffer);
         featureAnalyser.getFloatFrequencyData(frequencyBuffer);
 
         const level: LevelFrame = {
