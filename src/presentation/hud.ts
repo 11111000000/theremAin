@@ -105,9 +105,14 @@ export const hudView = (
   const styleLabel = rhythm.style === 'straight'
     ? ''
     : ` · ${RHYTHM_STYLES.find((style) => style.id === rhythm.style)?.label ?? ''}`;
+  // Ноты мелодии — отдельным счётом: человек должен видеть, что мелодия
+  // записана, а не только слышать её в петле.
+  const melodyText = rhythm.melodyNotes > 0
+    ? ` · ${rhythm.melodyNotes} ${pluralNotes(rhythm.melodyNotes)}`
+    : '';
   const loopText = rhythm.pattern.hits.length === 0
     ? ''
-    : `луп: ${rhythm.pattern.hits.length} ${pluralHits(rhythm.pattern.hits.length)} · ${Math.round(rhythm.tempoBpm)} BPM${styleLabel}`;
+    : `луп: ${rhythm.pattern.hits.length} ${pluralHits(rhythm.pattern.hits.length)} · ${Math.round(rhythm.tempoBpm)} BPM${melodyText}${styleLabel}`;
 
   return {
     noteText: note === null ? '—' : `${note.name} ${centsText}`,
@@ -122,6 +127,16 @@ export const hudView = (
 };
 
 /** Русское склонение: 1 удар, 2 удара, 5 ударов. */
+/** Русские окончания для счёта нот. */
+const pluralNotes = (count: number): string => {
+  const mod100 = count % 100;
+  const mod10 = count % 10;
+  if (mod100 >= 11 && mod100 <= 14) return 'нот';
+  if (mod10 === 1) return 'нота';
+  if (mod10 >= 2 && mod10 <= 4) return 'ноты';
+  return 'нот';
+};
+
 const pluralHits = (count: number): string => {
   const mod100 = count % 100;
   const mod10 = count % 10;

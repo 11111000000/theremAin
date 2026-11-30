@@ -16,6 +16,7 @@ const makeRhythm = (overrides: Partial<SessionRhythm> = {}): SessionRhythm => ({
   style: 'straight',
   recording: true,
   playheadMs: 0,
+  melodyNotes: 0,
   ...overrides,
 });
 

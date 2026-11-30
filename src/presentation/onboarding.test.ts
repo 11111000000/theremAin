@@ -17,6 +17,7 @@ const makeState = (overrides: Partial<SessionState> = {}): SessionState => {
     style: 'straight',
     recording: true,
     playheadMs: 0,
+  melodyNotes: 0,
   };
   return {
     mode: 'idle',
@@ -60,6 +61,7 @@ describe('первая подсказка', () => {
         style: 'straight',
         recording: true,
         playheadMs: 0,
+  melodyNotes: 0,
       },
     });
     expect(firstHintView(withHit, true).visible).toBe(false);
