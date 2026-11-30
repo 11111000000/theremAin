@@ -27,7 +27,6 @@
  */
 import { createRegistry } from '~/application/registry';
 import { loadPitchRange } from '~/application/calibration';
-import { createParrotMode } from '~/application/parrotMode';
 import { createHarmony } from '~/application/harmony';
 import { createBassDriver } from '~/application/bassDriver';
 import { createSession } from '~/application/session';
@@ -44,8 +43,6 @@ import type { SoundPort } from '~/domain/params/types';
 import { createAudioEngine } from '~/infrastructure/audio/engine';
 import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
-import { createRhythmOverlay } from '~/presentation/overlay';
-import { createParrotPanel } from '~/presentation/parrot';
 import { createBindingsEditor } from '~/presentation/bindings';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { pulseHaptic } from '~/infrastructure/haptics';
@@ -54,6 +51,8 @@ import { createNoiseMeter } from '~/presentation/noiseMeter';
 import { createCameraPanel } from '~/presentation/cameraPanel';
 import { createStage } from '~/presentation/stage';
 import { createCalibration } from '~/presentation/calibration';
+import { createRhythmPanel } from '~/presentation/rhythmPanel';
+import { createShell } from '~/presentation/shell';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
 let engine: AudioEngine | null = null;
@@ -94,15 +93,12 @@ const port: SoundPort = {
 const calibrationRange = loadPitchRange();
 const registry = createRegistry(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
 const params = createDefaultParamBank(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
-// Режим «Повторяй»: тот же отложенный порт (звука ещё нет — это нормально,
-// режим просто не сможет играть демо до первого включения микрофона).
-const parrot = createParrotMode({ port });
 // Гармония — партнёр под свистом: держит квинту ниже устойчивой ноты и
 // отпускает, когда человек замолчал.
 const harmony = createHarmony({ port });
 // Бас ведёт за голосом: корень и дрон берутся из устойчивой ноты человека.
 const bass = createBassDriver({ port });
-const session = createSession({ registry, port, params, parrot, harmony, bass });
+const session = createSession({ registry, port, params, harmony, bass });
 
 /**
  * Восстановить активный профиль: перезагрузка страницы не должна сбрасывать
@@ -156,8 +152,7 @@ const hud = createHud({
   },
 });
 
-const parrotPanel = createParrotPanel({ parrot });
-const rhythmOverlay = createRhythmOverlay({ session });
+const rhythmPanel = createRhythmPanel({ session });
 
 const bindingsEditor = createBindingsEditor({
   session,
@@ -203,30 +198,43 @@ const cameraPanel = createCameraPanel({ session });
 const firstHint = createFirstHint({ session });
 
 /**
- * «Ещё» — всё, что не нужно для первого звука.
- *
- * Экран держит один фокус: включил — играй. Второстепенное (камера, MIDI,
- * «Повторяй», привязки, разбор ритма) лежит под одной спокойной кнопкой и
- * не мешает играть. Это противоположность «простыни»: то, что нужно
- * новичку, видно сразу; то, что нужно знающему, — в одном движении.
+ * Управление в одной карточке: подсказка, индикатор, кнопки источников и
+ * сообщение о поломке. Разные модули — один блок: человек видит «здесь я
+ * играю», а не четыре разных виджета.
  */
-const more = document.createElement('details');
-more.className = 'more';
-const moreSummary = document.createElement('summary');
-moreSummary.textContent = 'ещё: камера, MIDI, «Повторяй», привязки';
-// Кнопки источников (камера, MIDI) — из «ещё» наверх: камера должна быть
-// видна, раз её включают, и включение не должно искаться под спойлером.
-more.append(moreSummary, calibration.element, noiseMeter.element, parrotPanel.element, rhythmOverlay.element, bindingsEditor.element);
+const controls = document.createElement('div');
+controls.className = 'controls';
+controls.append(firstHint.element, hud.element, sourceButtons.element, problem);
 
-const root = document.querySelector<HTMLElement>('main');
+/**
+ * Экран: один каркас, главное сверху, второстепенное — под «ещё».
+ *
+ * Порядок — по важности для игры: сцена (что звучит и что записано),
+ * управление (тот самый один фокус), ритм (темп и стиль), камера. Всё
+ * остальное — калибровка, шумомер, привязки — живёт под одной спокойной
+ * кнопкой и не мешает играть.
+ */
+const shell = createShell({
+  title: 'Термен',
+  lede: 'Свист — высота. Нащёкивание — ритм. Движение, клавиши и камера ведут звук.',
+  sections: [
+    { element: controls },
+    { element: stage.element },
+    { title: 'Ритм', hint: 'Слушаю удары и называю темп; стиль меняет манеру сетки.', element: rhythmPanel.element },
+    { element: cameraPanel.element },
+  ],
+  more: {
+    summary: 'ещё: калибровка, шумомер, привязки',
+    elements: [calibration.element, noiseMeter.element, bindingsEditor.element],
+  },
+});
+
+const root = document.querySelector<HTMLElement>('#app');
 
 if (root !== null) {
-  // Порядок — по важности для игры: сцена (что звучит и что записано),
-  // кнопка старта, камера (виден скелет руки), кнопки источников, и всё
-  // остальное под «ещё».
-  root.append(firstHint.element, stage.element, hud.element, cameraPanel.element, sourceButtons.element, more, problem);
+  root.append(shell.element);
 } else {
-  showProblem('Страница сломана: нет <main>, индикатору некуда встать.');
+  showProblem('Страница сломана: нет #app, приложению некуда встать.');
 }
 
 /**

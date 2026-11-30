@@ -1,0 +1,538 @@
+/*
+ * Оформление theremAin: один экран, одна система.
+ *
+ * Правила, из которых всё выведено:
+ *  - фон и карточка — две плоскости, карточка на фоне, граница вместо тени;
+ *  - размеры — по шкале 0.25rem, отступы кратны 0.75rem;
+ *  - текст: три уровня — заголовок, обычный, приглушённый (мелкие подписи);
+ *  - кнопки: капсула, обводка, без заливки; активное состояние — заливка;
+ *  - числа моноширинные по ширине (tabular-nums), чтобы темп не «прыгал».
+ *
+ * Правила в одном месте — иначе каждый новый экран приносит свой стиль,
+ * и через месяц это перестаёт быть одним приложением.
+ */
+
+:root {
+  color-scheme: dark;
+  --bg: #14130f;
+  --card: #1b1a15;
+  --fg: #e8e6e3;
+  --muted: #9a958e;
+  --border: #2c2a24;
+  --accent: #e8e6e3;
+  --gap: 0.75rem;
+  --radius: 14px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.55 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* ── Каркас ─────────────────────────────────────────────────────────── */
+
+.app {
+  display: grid;
+  gap: var(--gap);
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+.app__head {
+  display: grid;
+  gap: 0.2rem;
+  margin-bottom: 0.25rem;
+}
+
+.app__title {
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin: 0;
+}
+
+.app__lede {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+.card {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem 1rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.card__title {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.card__hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* ── Кнопки и поля ──────────────────────────────────────────────────── */
+
+.btn,
+.hud__button,
+.stage__button,
+.bindings__button,
+.chip {
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.35rem 1rem;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.btn:hover,
+.hud__button:hover,
+.stage__button:hover,
+.bindings__button:hover,
+.chip:hover {
+  border-color: var(--muted);
+}
+
+.btn:disabled,
+.hud__button:disabled,
+.stage__button:disabled,
+.chip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.chip {
+  padding: 0.25rem 0.75rem;
+  font-size: 0.8rem;
+}
+
+.chip--active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.field,
+.bindings__select,
+.bindings__input,
+.bindings__area {
+  font: inherit;
+  font-size: 0.82rem;
+  color: var(--fg);
+  background: #232119;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.3rem 0.5rem;
+  max-width: 100%;
+}
+
+.bindings__area {
+  width: 100%;
+  min-height: 4rem;
+  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/* ── Индикатор ──────────────────────────────────────────────────────── */
+
+.hud {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+}
+
+.hud__note {
+  font-size: 2.4rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  min-height: 1.2em;
+}
+
+.hud__level {
+  width: min(18rem, 78vw);
+  height: 0.4rem;
+  accent-color: var(--fg);
+}
+
+.hud__hit,
+.hud__loop {
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  min-height: 1.1em;
+}
+
+.hud__status {
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.hud__log {
+  color: var(--muted);
+  font-size: 0.75rem;
+  text-align: center;
+  min-height: 1.1em;
+}
+
+.hud__clear {
+  font: inherit;
+  font-size: 0.72rem;
+  color: var(--muted);
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 0;
+}
+
+.hud__clear:hover {
+  color: var(--fg);
+}
+
+/* ── Подсказка новичку ──────────────────────────────────────────────── */
+
+.hint {
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #1f1e18;
+}
+
+.hint__text {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+/* ── Сцена ──────────────────────────────────────────────────────────── */
+
+.stage {
+  display: grid;
+  gap: 0.6rem;
+}
+
+.stage__canvas {
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #10100c;
+  border: 1px solid var(--border);
+}
+
+.stage__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.stage__button--recording {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+.stage__caption {
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.patch {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.patch__row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 9rem) 1rem minmax(6rem, 9rem) 1fr;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.patch__row--action .patch__from {
+  color: var(--fg);
+}
+
+.patch__from,
+.patch__to {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.patch__arrow {
+  text-align: center;
+}
+
+.patch__track {
+  height: 0.3rem;
+  border-radius: 999px;
+  background: #232119;
+  overflow: hidden;
+}
+
+.patch__fill {
+  height: 100%;
+  background: var(--fg);
+}
+
+/* ── Панель ритма ───────────────────────────────────────────────────── */
+
+.rhythmPanel {
+  gap: 0.75rem;
+}
+
+.rhythmPanel__head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.rhythmPanel__bpm {
+  font-size: 2.2rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.rhythmPanel__confidence,
+.rhythmPanel__guess,
+.rhythmPanel__report {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.rhythmPanel__styles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.rhythmPanel__loop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+.step {
+  width: 0.5rem;
+  height: 1rem;
+  border-radius: 3px;
+  background: #26241e;
+  border: 1px solid var(--border);
+}
+
+.step--beat {
+  border-color: var(--muted);
+}
+
+.step--hit {
+  background: var(--fg);
+}
+
+/* ── Камера ─────────────────────────────────────────────────────────── */
+
+.camera {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.camera__title {
+  color: var(--muted);
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.camera__video {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #10100c;
+}
+
+.camera__video video {
+  display: block;
+  width: 100%;
+  transform: scaleX(-1);
+}
+
+.camera__overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.camera__metrics {
+  display: grid;
+  gap: 0.3rem;
+}
+
+.camera__metric {
+  display: grid;
+  grid-template-columns: 7rem 1fr;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.camera__metricTrack {
+  height: 0.3rem;
+  border-radius: 999px;
+  background: #232119;
+  overflow: hidden;
+}
+
+.camera__metricFill {
+  height: 100%;
+  background: var(--fg);
+}
+
+/* ── Шумомер, калибровка, привязки ──────────────────────────────────── */
+
+.noise,
+.calibration,
+.bindings {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.noise__value,
+.noise__hint,
+.calibration__status,
+.bindings__title {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.bindings__title {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-top: 0.4rem;
+}
+
+.bindings__rows {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.bindings__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.bindings__rowlabel {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bindings__controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.bindings__remove {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  padding: 0 0.2rem;
+}
+
+.bindings__remove:hover {
+  color: var(--fg);
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* ── «Ещё» ─────────────────────────────────────────────────────────── */
+
+.more {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  padding: 0.6rem 0.9rem;
+}
+
+.more > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.8rem;
+  list-style: none;
+}
+
+.more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.more[open] > summary {
+  color: var(--fg);
+}
+
+.more__body {
+  display: grid;
+  gap: 0.9rem;
+  margin-top: 0.7rem;
+}
+
+.more__body > * + * {
+  border-top: 1px solid var(--border);
+  padding-top: 0.9rem;
+}
+
+/* ── Телефон ────────────────────────────────────────────────────────── */
+
+@media (max-width: 30rem) {
+  .app {
+    padding: 1rem 0.75rem 3rem;
+  }
+
+  .rhythmPanel__bpm {
+    font-size: 1.8rem;
+  }
+
+  .patch__row {
+    grid-template-columns: minmax(5rem, 7rem) 0.8rem minmax(5rem, 7rem) 1fr;
+    font-size: 0.7rem;
+  }
+}

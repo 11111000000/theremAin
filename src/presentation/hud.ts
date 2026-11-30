@@ -11,6 +11,7 @@
 import type { Session, SessionMode, SessionState } from '~/application/session';
 import type { AudioStatus } from '~/infrastructure/audio/engine';
 import { hitTextOf } from '~/presentation/rhythmText';
+import { RHYTHM_STYLES } from '~/domain/pattern/style';
 
 /** Что индикатор показывает: тексты и числа, без DOM. */
 export type HudView = {
@@ -99,9 +100,14 @@ export const hudView = (
 
   const rhythm = state.rhythm;
   const hitText = hitTextOf(rhythm.lastHit);
+  // Стиль в строке лупа: человек должен видеть, в какой манере приложение
+  // играет его удары, — иначе переключатель стилей выглядит как декорация.
+  const styleLabel = rhythm.style === 'straight'
+    ? ''
+    : ` · ${RHYTHM_STYLES.find((style) => style.id === rhythm.style)?.label ?? ''}`;
   const loopText = rhythm.pattern.hits.length === 0
     ? ''
-    : `луп: ${rhythm.pattern.hits.length} ${pluralHits(rhythm.pattern.hits.length)} · ${Math.round(rhythm.tempoBpm)} BPM`;
+    : `луп: ${rhythm.pattern.hits.length} ${pluralHits(rhythm.pattern.hits.length)} · ${Math.round(rhythm.tempoBpm)} BPM${styleLabel}`;
 
   return {
     noteText: note === null ? '—' : `${note.name} ${centsText}`,
