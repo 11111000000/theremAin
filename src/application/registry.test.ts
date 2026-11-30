@@ -37,6 +37,7 @@ describe('реестр адаптеров и привязок', () => {
       'camera',
       'pad',
       'midi',
+      'light',
     ]);
   });
 
@@ -51,6 +52,8 @@ describe('реестр адаптеров и привязок', () => {
     expect(channels).toContain('motion.tilt');
     expect(channels).toContain('hand.height');
     expect(channels).toContain('hand.pinch');
+    expect(channels).toContain('light.level');
+    expect(channels).toContain('light.proximity');
   });
 
   it('привязки по умолчанию совпадают с ожидаемыми', () => {
