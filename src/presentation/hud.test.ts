@@ -126,6 +126,27 @@ describe('представление индикатора', () => {
     expect(hudView(makeState(), { audioStatus: 'running' }).statusText).toBe('');
   });
 
+  it('кнопка «замкнуть» есть, пока цикл открыт', () => {
+    const open = makeState({
+      rhythm: makeRhythm({
+        pattern: { ...emptyLoop(1), hits: [{ atMs: 0, strength: 1 }] },
+      }),
+    });
+    expect(hudView(open).canCloseLoop).toBe(true);
+
+    const closed = makeState({
+      rhythm: makeRhythm({
+        pattern: {
+          ...emptyLoop(1),
+          cycleStartMs: 0,
+          cycleMs: 1000,
+          hits: [{ atMs: 0, strength: 1 }],
+        },
+      }),
+    });
+    expect(hudView(closed).canCloseLoop).toBe(false);
+  });
+
   it('в режиме ожидания кнопка предлагает включить микрофон', () => {
     expect(hudView(makeState({ mode: 'idle' })).buttonText).toBe('Включить микрофон');
   });

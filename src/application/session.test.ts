@@ -1075,6 +1075,70 @@ describe('сессия: ритм', () => {
     expect(clockPort.notes.map((note) => [note[0], note[2]])).toEqual([[69, 2200]]);
   });
 
+  it('замкнуть петлю вручную: записанное становится повторяемым', async () => {
+    const adapter = makeAdapter();
+    const clockPort = makeClockPort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port: clockPort.port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    for (const atMs of [1000, 1400]) {
+      clockPort.setClock(atMs);
+      session.handleEvent({ ...triggerEvent(), tsMs: atMs });
+    }
+    // Цикл ещё открыт: человек не замолкал.
+    expect(session.state().rhythm.pattern.cycleMs).toBe(0);
+
+    session.closeLoopNow();
+
+    const pattern = session.state().rhythm.pattern;
+    expect(pattern.cycleStartMs).toBe(1000);
+    expect(pattern.cycleMs).toBeGreaterThan(0);
+  });
+
+  it('петля выгружается в JSON: моменты ударов и нот', async () => {
+    const adapter = makeAdapter();
+    const clockPort = makeClockPort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port: clockPort.port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    await session.start();
+    clockPort.setClock(1000);
+    session.handleEvent({ ...triggerEvent(), tsMs: 1000 });
+    clockPort.setClock(1200);
+    session.handleEvent({
+      kind: 'note',
+      source: 'mic',
+      channel: 'mic.note',
+      tsMs: 1200,
+      midi: 69,
+      cents: 0,
+      startMs: 1200,
+      durationMs: 400,
+      vibratoCents: 0,
+    });
+
+    const parsed = JSON.parse(session.loopJson()) as {
+      cycleStartMs: number;
+      cycleMs: number;
+      hits: { atMs: number; strength: number }[];
+      melody: { atMs: number; midi: number }[];
+    };
+    expect(parsed.hits).toEqual([{ atMs: 1000, strength: 0.8 }]);
+    expect(parsed.melody).toEqual([{ atMs: 1200, midi: 69, durationMs: 400 }]);
+    expect(typeof parsed.cycleStartMs).toBe('number');
+  });
+
   it('бас приходит вместе с замкнутым циклом и повторяет его', async () => {
     const adapter = makeAdapter();
     const clockPort = makeClockPort();

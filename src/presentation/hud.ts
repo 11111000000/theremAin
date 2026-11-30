@@ -33,6 +33,13 @@ export type HudView = {
   readonly hitText: string;
   /** «луп: 4 удара · 120 BPM» или пустая строка, пока лупа нет. */
   readonly loopText: string;
+  /**
+   * Можно ли замыкать петлю вручную.
+   *
+   * Пока цикл открыт (человек хлопает), кнопка «замкнуть» нужна: иногда
+   * ждать паузы не хочется — фраза уже кончилась.
+   */
+  readonly canCloseLoop: boolean;
   /** Статус звука; пустая строка, когда всё в порядке. */
   readonly statusText: string;
 };
@@ -113,6 +120,7 @@ export const hudView = (
   const loopText = rhythm.pattern.hits.length === 0
     ? ''
     : `луп: ${rhythm.pattern.hits.length} ${pluralHits(rhythm.pattern.hits.length)} · ${Math.round(rhythm.tempoBpm)} BPM${melodyText}${styleLabel}`;
+  const canCloseLoop = rhythm.pattern.hits.length > 0 && rhythm.pattern.cycleMs <= 0;
 
   return {
     noteText: note === null ? '—' : `${note.name} ${centsText}`,
@@ -122,6 +130,7 @@ export const hudView = (
     logText: lastLog ?? '',
     hitText,
     loopText,
+    canCloseLoop,
     statusText: audioStatusText(options.audioStatus),
   };
 };
@@ -214,10 +223,40 @@ export const createHud = (options: HudOptions): Hud => {
     session.clearLoop();
   });
 
+  // Замкнуть петлю вручную: пауза обычно закрывает цикл сама, но человек
+  // знает, где кончилась фраза, лучше машины.
+  const closeLoop = document.createElement('button');
+  closeLoop.className = 'hud__clear';
+  closeLoop.type = 'button';
+  closeLoop.textContent = '⏎';
+  closeLoop.title = 'Замкнуть петлю сейчас';
+  closeLoop.addEventListener('click', () => {
+    session.closeLoopNow();
+  });
+
+  // Выгрузка петли в JSON: ритм уходит в DAW или в другое приложение.
+  const copyLoop = document.createElement('button');
+  copyLoop.className = 'hud__clear';
+  copyLoop.type = 'button';
+  copyLoop.textContent = '⤓';
+  copyLoop.title = 'Скопировать петлю (JSON)';
+  copyLoop.addEventListener('click', () => {
+    const json = session.loopJson();
+    const clipboard = globalThis.navigator?.clipboard;
+    if (clipboard === undefined) {
+      session.pushLog('Буфер обмена недоступен: петлю не скопировать');
+      return;
+    }
+    void clipboard.writeText(json).then(
+      () => session.pushLog('Петля скопирована в буфер обмена'),
+      () => session.pushLog('Не удалось скопировать петлю'),
+    );
+  });
+
   const status = document.createElement('div');
   status.className = 'hud__status';
 
-  root.append(note, level, button, hit, loop, clear, status, log);
+  root.append(note, level, button, hit, loop, clear, closeLoop, copyLoop, status, log);
 
   const render = (state: SessionState): void => {
     const audioStatus = options.audioStatus?.();
@@ -231,6 +270,10 @@ export const createHud = (options: HudOptions): Hud => {
     // Кнопка очистки появляется вместе с лупом: пустой луп чистить нечего,
     // а лишний «×» на экране — только шум.
     clear.hidden = view.loopText === '';
+    // Замыкать нечего, пока фраза не записана; копировать нечего, пока
+    // лупа нет.
+    closeLoop.hidden = !view.canCloseLoop;
+    copyLoop.hidden = view.loopText === '';
     // Пока идёт запуск, кнопка не нажимается: второй клик запустил бы
     // микрофон второй раз, а один из захватов остался бы включённым.
     button.disabled = state.mode === 'starting';
