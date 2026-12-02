@@ -27,6 +27,8 @@
 
 import { createBindingEngine } from '~/domain/binding/engine';
 import { routeActions } from '~/domain/binding/actions';
+import { updateVoiceGate } from '~/domain/audio/envelope';
+import type { VoiceGateState } from '~/domain/audio/envelope';
 import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
 import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from '~/domain/bus/types';
 import type { ActionBinding, Binding } from '~/domain/binding/types';
@@ -435,6 +437,14 @@ export const createSession = (deps: {
   const log: string[] = [];
   const notes: ClosedNote[] = [];
   let note: SessionNote | null = null;
+  /**
+   * Гейт голоса: артикуляция ноты.
+   *
+   * Сессия знает про него, потому что «голос» — единственный звук, который
+   * обязан начинаться и заканчиваться: перкуссия уже имеет свою
+   * огибающую, бас и гармония играют нотами. Без гейта голос — дрон.
+   */
+  let voiceGate: VoiceGateState = { open: false };
   /** Смещения последних ударов: из них собирается отчёт точности. */
   const hitDeltas: number[] = [];
   /**
@@ -837,8 +847,18 @@ export const createSession = (deps: {
       if (event.confidence > 0) {
         const resolutions = engine.apply(event, registry.axisRange(event.channel));
         for (const resolution of resolutions) {
-          port.applyParam(resolution.paramId, resolution.value);
-          applied.set(resolution.paramId, resolution.value);
+          if (resolution.paramId === 'voice.level') {
+            // Гейт обновляется ДО решения о значении: громкое событие
+            // открывает ноту и звучит сразу, а не со следующего кадра.
+            voiceGate = updateVoiceGate(resolution.value, voiceGate);
+          }
+          // Уровень голоса проходит гейт: закрыт — нота молчит (в ноль),
+          // открыт — звучит. Рампы атаки/релиза — в движке.
+          const value = resolution.paramId === 'voice.level' && !voiceGate.open
+            ? 0
+            : resolution.value;
+          port.applyParam(resolution.paramId, value);
+          applied.set(resolution.paramId, value);
         }
       }
       updateNote(event);

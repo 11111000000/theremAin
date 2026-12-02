@@ -26,6 +26,13 @@ const WASM_BASE_PATH = '/vision/wasm';
 /** Путь к модели руки (раздаётся из public/). */
 const MODEL_PATH = '/vision/hand_landmarker.task';
 
+/** Одна рука: её точки и сторона. */
+export type TrackedHand = {
+  readonly landmarks: readonly HandPoint[];
+  /** 'left' | 'right' — handedness от MediaPipe. */
+  readonly hand: 'left' | 'right';
+};
+
 /** Трекер руки: то, что нужно адаптеру, и ничего больше. */
 export type HandTracker = {
   /** Загрузить wasm и модель; false — камера на этом устройстве недоступна. */
@@ -36,7 +43,7 @@ export type HandTracker = {
    * Возвращает массив рук; каждая рука — 21 landmark. Пустой массив —
    * руки в кадре нет. `timestampMs` должен расти между вызовами.
    */
-  readonly detect: (video: HTMLVideoElement, timestampMs: number) => readonly (readonly HandPoint[])[];
+  readonly detect: (video: HTMLVideoElement, timestampMs: number) => readonly TrackedHand[];
   /** Освободить ресурсы трекера. */
   readonly close: () => void;
 };
@@ -68,7 +75,8 @@ export const createHandTracker = (options?: HandTrackerOptions): HandTracker => 
         landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
           baseOptions: { ...baseOptions, delegate: 'GPU' },
           runningMode: 'VIDEO',
-          numHands: 1,
+          // Две руки — сам термен: высота и громкость живут на разных руках.
+          numHands: 2,
         });
       } catch {
         // GPU недоступен (драйвер, софтверный рендеринг) — CPU медленнее,
@@ -76,7 +84,7 @@ export const createHandTracker = (options?: HandTrackerOptions): HandTracker => 
         landmarker = await vision.HandLandmarker.createFromOptions(fileset, {
           baseOptions: { ...baseOptions, delegate: 'CPU' },
           runningMode: 'VIDEO',
-          numHands: 1,
+          numHands: 2,
         });
       }
       return true;
@@ -89,10 +97,18 @@ export const createHandTracker = (options?: HandTrackerOptions): HandTracker => 
   const detect = (
     video: HTMLVideoElement,
     timestampMs: number,
-  ): readonly (readonly HandPoint[])[] => {
+  ): readonly TrackedHand[] => {
     if (landmarker === null) return [];
     const result = landmarker.detectForVideo(video, timestampMs);
-    return result.landmarks;
+    const hands: TrackedHand[] = [];
+    for (let i = 0; i < result.landmarks.length; i += 1) {
+      const landmarks = result.landmarks[i];
+      // Handedness приходит списком категорий; берём первую.
+      const label = result.handedness?.[i]?.[0]?.categoryName;
+      if (landmarks === undefined) continue;
+      hands.push({ landmarks, hand: label === 'Left' ? 'left' : 'right' });
+    }
+    return hands;
   };
 
   const close = (): void => {

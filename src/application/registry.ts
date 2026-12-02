@@ -53,11 +53,10 @@ export type Registry = {
 };
 
 /**
- * Приоритет привязки высоты.
+ * Приоритет привязки высоты свиста.
  *
- * Выше остальных: когда к `voice.pitch` добавят привязку другого источника
- * (редактор привязок, M3), микрофон должен побеждать — «свист» и есть
- * основной способ играть на этом инструменте.
+ * Свист — основной способ играть без камеры, но руки термена выше (30):
+ * включил камеру — руки ведут, выключил — свист подхватывает высоту.
  */
 const PITCH_PRIORITY = 10;
 
@@ -75,6 +74,13 @@ const DEFAULT_PRIORITY = 5;
  * хлопок в профиле «Свист» (docs/INPUT-BUS.md §9) — это и есть ритм.
  */
 const HIT_PRIORITY = 10;
+
+/**
+ * Приоритет ручных привязок термена: руки побеждают свист (INPUT-BUS §8:
+ * камера 30, микрофон 20). Включил камеру — играешь руками; выключил —
+ * свистом, без перенастройки.
+ */
+const HAND_PRIORITY = 30;
 
 /**
  * Трансформация привязки высоты.
@@ -127,10 +133,10 @@ const makeActionBinding = (
 });
 
 /**
- * Привязки по умолчанию — профиль «Свист» (docs/INPUT-BUS.md §9).
- *
- * Их набор зафиксирован постановкой: свист задаёт высоту, громкость — тишину
- * голоса, яркость — тембр, дыхание — шумовой слой, вибрато — модуляцию.
+ * Привязки по умолчанию — профиль «Термен + свист» (T3 плана «собрать
+ * термен»). Руки — приоритет (INPUT-BUS §8: камера 30, микрофон 20):
+ * камера включена — руки ведут, выключена — свист. Так инструмент
+ * работает и с камерой, и без неё, и не «замерзает» без разрешения.
  */
 const defaultBindings = (source: SourceId): readonly Binding[] => [
   makeBinding(source, 'mic.pitchFast', 'voice.pitch', PITCH_PRIORITY, pitchTransform),
@@ -139,6 +145,17 @@ const defaultBindings = (source: SourceId): readonly Binding[] => [
   makeBinding(source, 'mic.breath', 'voice.noise', DEFAULT_PRIORITY, defaultTransform),
   makeBinding(source, 'mic.vibrato', 'voice.vibratoDepth', DEFAULT_PRIORITY, defaultTransform),
   makeBinding(source, 'mic.vibratoRate', 'voice.vibratoRate', DEFAULT_PRIORITY, defaultTransform),
+];
+
+/**
+ * Ручные привязки термена: правая рука — высота, левая — громкость и
+ * тембр. Deadzone у высоты ноль: мёртвая зона на музыкальной шкале
+ * сдвигает строй, как и у свиста.
+ */
+const thereminBindings = (): readonly Binding[] => [
+  makeBinding('camera', 'right.height', 'voice.pitch', HAND_PRIORITY, pitchTransform),
+  makeBinding('camera', 'left.depth', 'voice.level', HAND_PRIORITY, defaultTransform),
+  makeBinding('camera', 'left.openness', 'tone.cutoff', DEFAULT_PRIORITY, defaultTransform),
 ];
 
 /**
@@ -201,11 +218,10 @@ export const createRegistry = (options?: {
 
   const axisScale = (channel: string): ChannelScale | undefined => scales.get(channel);
 
-  // Профиль «Свист» — микрофонный (docs/POSTANOVKA.md §15, вопрос 2):
-  // новые источники только объявляют каналы, и привязки к ним игрок
-  // создаёт сам в редакторе (M3). Привязывать их «по умолчанию» значило
-  // бы размывать связь «моё движение → звук».
-  const bindings: readonly Binding[] = defaultBindings('mic');
+  // «Термен + свист»: руки ведут (приоритет 30), свист подхватывает (10
+  // и ниже) — камера выключена не ломает инструмент, а возвращает его
+  // голосу.
+  const bindings: readonly Binding[] = [...defaultBindings('mic'), ...thereminBindings()];
   const actionBindings: readonly ActionBinding[] = defaultActionBindings('mic');
 
   return { adapters, capabilities, axisRange, axisScale, bindings, actionBindings };

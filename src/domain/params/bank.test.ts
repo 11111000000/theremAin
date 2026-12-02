@@ -22,6 +22,7 @@ const EXPECTED_IDS = [
   'voice.vibratoDepth',
   'voice.vibratoRate',
   'voice.noise',
+  'voice.glide',
   'tone.cutoff',
   'tone.resonance',
   'tone.drive',
