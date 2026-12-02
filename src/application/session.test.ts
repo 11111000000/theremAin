@@ -414,6 +414,32 @@ describe('сессия', () => {
     expect(session.state().channels.get('mic.level')).toBe(1);
   });
 
+  it('гейт голоса: тихий уровень закрывает ноту в ноль', () => {
+    const adapter = makeAdapter();
+    const { port, calls } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [binding('test.axis', 'voice.level')]),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    // 0.05 ниже порога открытия: нота не начинается.
+    session.handleEvent(axisEvent('test.axis', 0.05));
+    expect(calls).toEqual([['voice.level', 0]]);
+
+    // 0.5 открывает гейт: уровень звучит как есть.
+    session.handleEvent(axisEvent('test.axis', 0.5));
+    expect(calls[1]).toEqual(['voice.level', 0.5]);
+
+    // 0.10 в зоне гистерезиса: гейт ещё открыт, уровень честный.
+    session.handleEvent(axisEvent('test.axis', 0.1));
+    expect(calls[2]).toEqual(['voice.level', 0.1]);
+
+    // 0.03 ниже порога закрытия: нота закрыта.
+    session.handleEvent(axisEvent('test.axis', 0.03));
+    expect(calls[3]).toEqual(['voice.level', 0]);
+  });
+
   it('триггер не ломает сессию и ничего не меняет', () => {
     const adapter = makeAdapter();
     const { port, calls } = makePort();

@@ -194,6 +194,36 @@ describe('createAudioEngine — порт звука', () => {
     expect(lastCall(paramOf(parts(mock).voiceOutput, 'gain'))?.value).toBeCloseTo(0.6, 6);
   });
 
+  it('огибающая: рост уровня — атака, спад — релиз', () => {
+    const engine = createAudioEngine();
+    const mock = created[0];
+    if (engine === null || mock === undefined) throw new Error('движок не создан');
+
+    engine.port.applyParam('time.attack', 0.1);
+    engine.port.applyParam('time.release', 1);
+    engine.port.applyParam('voice.level', 0.6);
+    const attack = lastCall(paramOf(parts(mock).voiceOutput, 'gain'));
+    expect(attack?.timeConstant).toBeCloseTo(0.1 / 3, 6);
+
+    engine.port.applyParam('voice.level', 0.2);
+    const release = lastCall(paramOf(parts(mock).voiceOutput, 'gain'));
+    expect(release?.timeConstant).toBeCloseTo(1 / 3, 6);
+  });
+
+  it('глайд высоты не короче рампы высоты', () => {
+    const engine = createAudioEngine();
+    const mock = created[0];
+    if (engine === null || mock === undefined) throw new Error('движок не создан');
+
+    engine.port.applyParam('voice.glide', 0.2);
+    engine.port.applyParam('voice.pitch', 69);
+
+    const oscillator = parts(mock).oscillators[0];
+    if (oscillator === undefined) throw new Error('нет осциллятора');
+    // 200 мс глайда: рампа частоты едет к ноте, а не прыгает.
+    expect(lastCall(paramOf(oscillator, 'frequency'))?.time).toBeCloseTo(0.2, 6);
+  });
+
   it('тембр меняет волну осциллятора', () => {
     const engine = createAudioEngine();
     const mock = created[0];

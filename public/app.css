@@ -536,3 +536,11 @@ body {
     font-size: 0.7rem;
   }
 }
+
+.camera__readout {
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.25rem;
+  min-height: 1.1em;
+}

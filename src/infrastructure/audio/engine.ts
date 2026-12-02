@@ -146,19 +146,51 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
   /** Время рампы параметра: из банка, чтобы звук шёл так, как описано. */
   const rampMsOf = (id: ParamId): number => bank.get(id)?.rampMs ?? 0;
 
+  /**
+   * Атака и релиз голоса: время.attack/time.release, наконец, звучат.
+   *
+   * Параметры хранятся здесь, а не читаются из банка на каждом кадре:
+   * привязка может менять их на лету, и движок обязан видеть текущее
+   * значение, а не дефолт.
+   */
+  let attackMs = (bank.get('time.attack')?.default ?? 0.02) * 1000;
+  let releaseMs = (bank.get('time.release')?.default ?? 0.15) * 1000;
+  /** Последний уровень голоса: направление смены решает, атака это или релиз. */
+  let lastVoiceLevel = bank.get('voice.level')?.default ?? 0;
+  /** Глайд высоты: свисту 15 мс, руке можно задать плавнее. */
+  let glideMs = (bank.get('voice.glide')?.default ?? 0.015) * 1000;
+
   const applyParam = (id: ParamId, value: number): void => {
     // Неизвестный параметр и «не число» — не ошибка движка: приложение
     // может прислать что угодно, а звук от этого не должен падать.
     if (!Number.isFinite(value)) return;
     switch (id) {
       case 'voice.pitch':
-        voice.setPitch(value, rampMsOf(id));
+        // Глайд не короче рампы высоты: иначе быстрый трекинг свиста
+        // потерялся бы в плавном ходе руки.
+        voice.setPitch(value, Math.max(rampMsOf(id), glideMs));
+        return;
+      case 'voice.glide':
+        glideMs = value * 1000;
         return;
       case 'voice.timbre':
         voice.setTimbre(value, rampMsOf(id));
         return;
       case 'voice.level':
-        voice.setLevel(value, rampMsOf(id));
+      {
+        // Огибающая: рост уровня — атака, спад — релиз. Ровно так живёт
+        // нота термена: открыл громче — атака, прикрыл — релиз.
+        const envelopeMs = value >= lastVoiceLevel ? attackMs : releaseMs;
+        lastVoiceLevel = value;
+        voice.setLevel(value, envelopeMs);
+        return;
+      }
+        return;
+      case 'time.attack':
+        attackMs = value * 1000;
+        return;
+      case 'time.release':
+        releaseMs = value * 1000;
         return;
       case 'voice.vibratoDepth':
         voice.setVibratoDepth(value, rampMsOf(id));

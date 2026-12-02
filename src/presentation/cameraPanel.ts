@@ -48,6 +48,29 @@ export const handMetrics = (channels: ReadonlyMap<string, number>): HandMetrics 
   present: (channels.get('hand.presence') ?? 0) > 0,
 });
 
+/**
+ * Замерная строка T0: числа осей с двумя знаками.
+ *
+ * Полосы дают форму, числа — величину: «джиттер 0.03 или 0.30» по полосе
+ * не видно, а для выбора канала громкости (depth vs openness) нужна
+ * именно величина.
+ */
+export const handMetricsText = (channels: ReadonlyMap<string, number>): string => {
+  const metrics = handMetrics(channels);
+  const two = (value: number): string => value.toFixed(2);
+  return `h ${two(metrics.height)} · d ${two(metrics.depth)} · o ${two(metrics.openness)}`;
+};
+
+/** Частота кадров с рукой: оценка по моментам публикации состояния. */
+export const estimateFps = (timestampsMs: readonly number[]): number | null => {
+  if (timestampsMs.length < 2) return null;
+  const first = timestampsMs[0] ?? 0;
+  const last = timestampsMs[timestampsMs.length - 1] ?? 0;
+  const spanMs = last - first;
+  if (spanMs <= 0) return null;
+  return ((timestampsMs.length - 1) / spanMs) * 1000;
+};
+
 /** Зеркальная координата X: фронтальная камера показывается как зеркало. */
 export const mirroredX = (x: number): number => 1 - x;
 
@@ -63,6 +86,12 @@ export type CameraPanel = {
 /** Ширина панели, px: кадр камеры 4:3. */
 const VIDEO_WIDTH = 240;
 const VIDEO_HEIGHT = 180;
+
+/** Сколько кадров помнит FPS-оценка: ~2 секунды при 30 fps. */
+const FRAME_WINDOW = 60;
+
+/** Моменты кадров с рукой для оценки FPS (T0). */
+const frameTimes: number[] = [];
 
 /** Создать панель камеры над сессией. */
 export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
@@ -88,6 +117,9 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
   const metrics = document.createElement('div');
   metrics.className = 'camera__metrics';
 
+  const readout = document.createElement('div');
+  readout.className = 'camera__readout';
+
   const bars = new Map<string, { fill: HTMLDivElement; label: HTMLElement }>();
   for (const [key, text] of [
     ['hand.height', 'высота'],
@@ -109,7 +141,7 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
     bars.set(key, { fill, label });
   }
 
-  root.append(title, videoBox, metrics);
+  root.append(title, videoBox, metrics, readout);
   videoBox.append(overlay);
 
   const ctx = overlay.getContext('2d');
@@ -146,6 +178,11 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
   };
 
   const render = (state: SessionState): void => {
+    // Моменты кадров с рукой: по ним считается FPS детекции (T0).
+    if (handMetrics(state.channels).present) {
+      frameTimes.push(performance.now());
+      if (frameTimes.length > FRAME_WINDOW) frameTimes.shift();
+    }
     drawSkeleton(state.points.get('hand.points') ?? []);
     const metricsNow = handMetrics(state.channels);
     for (const [key, bar] of bars) {
@@ -154,6 +191,10 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
       bar.fill.style.width = `${Math.round(Math.min(Math.max(shown, 0), 1) * 100)}%`;
     }
     title.textContent = metricsNow.present ? 'Камера · рука в кадре' : 'Камера · руки нет';
+    const fps = estimateFps(frameTimes);
+    readout.textContent = fps === null
+      ? handMetricsText(state.channels)
+      : `${handMetricsText(state.channels)} · ${Math.round(fps)} fps`;
   };
 
   const unsubscribe = session.subscribe(render);
