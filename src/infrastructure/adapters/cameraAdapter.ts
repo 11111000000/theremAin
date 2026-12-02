@@ -1,12 +1,17 @@
 /**
  * Камерный адаптер: ладонь перед камерой как источник осей (FR-08).
  *
- * Каналы:
- *   `hand.height`    — ось: высота ладони в кадре (0…1)
- *   `hand.depth`     — ось: расстояние до камеры по видимой кисти (0…1)
- *   `hand.openness`  — ось: раскрытость ладони (0…1)
- *   `hand.presence`  — ось: есть ли рука в кадре (0/1)
- *   `hand.pinch`     — триггер: щипок (большой к указательному)
+ * Каналы (на каждую руку — свой набор, T2 «собрать термен»):
+ *   `right.height`   — ось: высота правой ладони в кадре (0…1)
+ *   `right.depth`    — ось: расстояние правой руки до камеры (0…1)
+ *   `right.openness` — ось: раскрытость правой ладони (0…1)
+ *   `right.pinch`    — триггер: щипок правой рукой
+ *   `left.*`         — то же для левой
+ *   `hand.points`    — скелет правой руки (для превью)
+ *   `left.points`    — скелет левой руки (для превью)
+ *
+ * Стороны — физические (handedness MediaPipe), а не «ведущая/громкость»:
+ * роли назначают привязки, не код адаптера (FR-15).
  *
  * Что измеряется — решает `vision/handGeometry.ts` (чистые функции), что
  * это значит для звука — привязки. Адаптер знает только камеру.
@@ -22,8 +27,11 @@
  */
 
 import { measureHand } from '~/infrastructure/vision/handGeometry';
-import type { HandPoint } from '~/infrastructure/vision/handGeometry';
 import { createHandTracker } from '~/infrastructure/vision/handTracker';
+import type { TrackedHand } from '~/infrastructure/vision/handTracker';
+import { filterOneEuro } from '~/domain/util/oneEuro';
+import { initialOneEuroState } from '~/domain/util/oneEuro';
+import type { OneEuroConfig, OneEuroState } from '~/domain/util/oneEuro';
 import type {
   AdapterContext,
   Capability,
@@ -36,7 +44,7 @@ export type CameraTracker = {
   readonly detect: (
     video: HTMLVideoElement,
     timestampMs: number,
-  ) => readonly (readonly HandPoint[])[];
+  ) => readonly TrackedHand[];
   readonly close: () => void;
 };
 
@@ -62,6 +70,33 @@ const PINCH_OFF = 0.6;
 const PINCH_FULL_STRENGTH = 0.15;
 
 /**
+ * Конфигурация 1€-фильтра для осей руки.
+ *
+ * Рука дрожит (джиттер трекинга), а термен требует плавности. 1€ —
+ * адаптивный: на быстром движении не тормозит (minCutoff низкий только
+ * для медленного хода), на месте — давит дрожь (beta реагирует на скорость).
+ */
+const HAND_ONE_EURO: OneEuroConfig = { minCutoff: 1.2, beta: 0.03, dCutoff: 1 };
+
+/** Сколько кадров рука может пропасть, прежде чем оси уйдут в «руки нет». */
+const HAND_GRACE_FRAMES = 8;
+
+/** Состояние осей одной руки. */
+type HandChannelState = {
+  readonly prefix: 'right' | 'left';
+  /** Фильтры осей: высота/глубина/раскрытость. */
+  readonly filters: {
+    height: OneEuroState;
+    depth: OneEuroState;
+    openness: OneEuroState;
+  };
+  /** Сколько последних кадров руки не было. */
+  missingFrames: number;
+  /** Щипок замкнут: триггер на переход, а не на каждый кадр. */
+  pinching: boolean;
+};
+
+/**
  * Контейнер, куда адаптер кладёт видео для показа на экране.
  *
  * Адаптер не знает про интерфейс и не строит его сам: он только опускает
@@ -82,12 +117,16 @@ export type CameraAdapterOptions = {
 export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapter => {
   const sourceId = options?.sourceId ?? 'camera';
 
+  const handCapability = (prefix: 'right' | 'left', title: string): readonly Capability[] => [
+    { channel: `${prefix}.height`, label: `${title}: высота`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.depth`, label: `${title}: близость`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.openness`, label: `${title}: раскрытие`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.pinch`, label: `${title}: щипок`, kind: 'trigger' },
+  ];
+
   const capabilities: readonly Capability[] = [
-    { channel: 'hand.height', label: 'Высота ладони', kind: 'axis', range: { min: 0, max: 1 } },
-    { channel: 'hand.depth', label: 'Расстояние до камеры', kind: 'axis', range: { min: 0, max: 1 } },
-    { channel: 'hand.openness', label: 'Раскрытость ладони', kind: 'axis', range: { min: 0, max: 1 } },
-    { channel: 'hand.presence', label: 'Рука в кадре', kind: 'axis', range: { min: 0, max: 1 } },
-    { channel: 'hand.pinch', label: 'Щипок', kind: 'trigger' },
+    ...handCapability('right', 'Правая рука'),
+    ...handCapability('left', 'Левая рука'),
   ];
 
   let context: AdapterContext | null = null;
@@ -95,9 +134,23 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
   let stream: MediaStream | null = null;
   let frameHandle: number | null = null;
   let lastDetectMs = Number.NEGATIVE_INFINITY;
-  /** Щипок замкнут: триггер срабатывает на замыкание, а не на каждый кадр. */
-  let pinching = false;
-  /**
+  /** Состояние осей каждой руки: фильтры, гистерезис щипка, грейс потери. */
+  const handStates: Record<'right' | 'left', HandChannelState> = {
+    right: {
+      prefix: 'right',
+      filters: { height: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
+      missingFrames: HAND_GRACE_FRAMES,
+      pinching: false,
+    },
+    left: {
+      prefix: 'left',
+      filters: { height: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
+      missingFrames: HAND_GRACE_FRAMES,
+      pinching: false,
+    },
+  };
+
+ /**
    * Адаптер остановлен: поздние шаги асинхронного старта не должны ни
    * включать камеру, ни запускать цикл детекции (та же схема, что у
    * микрофонного адаптера).
@@ -118,47 +171,63 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     if (ctx === null || video === null) return;
 
     const hands = tracker.detect(video, performance.now());
-    const landmarks = hands[0];
-    const measurements = landmarks === undefined ? null : measureHand(landmarks);
+    for (const side of ['right', 'left'] as const) {
+      const hand = hands.find((candidate) => candidate.hand === side);
+      const state = handStates[side];
+      const pointsChannel = side === 'right' ? 'hand.points' : 'left.points';
 
-    if (landmarks !== undefined) {
-      // Скелет руки уходит на шину: интерфейс рисует его на экране, иначе
-      // камера работает вслепую — человек не видит, что именно он делает.
+      if (hand === undefined) {
+        // Грейс потери: одиночный глитч трекинга не должен обрывать ноту.
+        // После HAND_GRACE_FRAMES рука считается ушедшей: близость честно
+        // падает в ноль (FR-12: параметр плавно к нейтрали, не замерзает).
+        state.missingFrames += 1;
+        if (state.missingFrames >= HAND_GRACE_FRAMES) {
+          emitAxis(`${side}.depth`, 0, 1);
+          emitAxis(`${side}.height`, 0, 0);
+          emitAxis(`${side}.openness`, 0, 0);
+          state.pinching = false;
+        }
+        continue;
+      }
+
+      state.missingFrames = 0;
+      // Скелет руки уходит на шину: интерфейс рисует его, иначе камера
+      // работает вслепую.
       ctx.emit({
         kind: 'points',
         source: sourceId,
-        channel: 'hand.points',
+        channel: pointsChannel,
         tsMs: ctx.nowMs(),
-        points: landmarks.map((point) => ({ x: point.x, y: point.y, z: point.z })),
+        points: hand.landmarks.map((point) => ({ x: point.x, y: point.y, z: point.z })),
       });
-    }
 
-    if (measurements === null) {
-      // Руки нет — это честное измерение (presence 0), а значения остальных
-      // осей не существует: уверенность 0 держит параметры на месте.
-      emitAxis('hand.presence', 0, 1);
-      emitAxis('hand.height', 0, 0);
-      emitAxis('hand.depth', 0, 0);
-      emitAxis('hand.openness', 0, 0);
-      pinching = false;
-      return;
-    }
+      const measurements = measureHand(hand.landmarks);
+      if (measurements === null) continue;
 
-    emitAxis('hand.presence', 1, 1);
-    emitAxis('hand.height', measurements.height, 1);
-    emitAxis('hand.depth', measurements.depth, 1);
-    emitAxis('hand.openness', measurements.openness, 1);
+      // Оси проходят 1€-фильтр: дрожь трекинга гасится, взмах — нет.
+      const nowMs = performance.now();
+      const height = filterOneEuro(measurements.height, nowMs, state.filters.height, HAND_ONE_EURO);
+      const depth = filterOneEuro(measurements.depth, nowMs, state.filters.depth, HAND_ONE_EURO);
+      const openness = filterOneEuro(measurements.openness, nowMs, state.filters.openness, HAND_ONE_EURO);
+      state.filters.height = height.state;
+      state.filters.depth = depth.state;
+      state.filters.openness = openness.state;
 
-    if (!pinching && measurements.pinchDistance <= PINCH_ON) {
-      pinching = true;
-      const strength = clamp01(
-        (PINCH_ON - measurements.pinchDistance) / (PINCH_ON - PINCH_FULL_STRENGTH),
-      );
-      emitTrigger('hand.pinch', strength, 'hand.pinch');
-    } else if (pinching && measurements.pinchDistance >= PINCH_OFF) {
-      // Гистерезис: между ON и OFF щипок считается ещё замкнутым, иначе
-      // дрожащие пальцы дали бы очередь триггеров.
-      pinching = false;
+      emitAxis(`${side}.height`, clamp01(height.value), 1);
+      emitAxis(`${side}.depth`, clamp01(depth.value), 1);
+      emitAxis(`${side}.openness`, clamp01(openness.value), 1);
+
+      if (!state.pinching && measurements.pinchDistance <= PINCH_ON) {
+        state.pinching = true;
+        const strength = clamp01(
+          (PINCH_ON - measurements.pinchDistance) / (PINCH_ON - PINCH_FULL_STRENGTH),
+        );
+        emitTrigger(`${side}.pinch`, strength, `${side}.pinch`);
+      } else if (state.pinching && measurements.pinchDistance >= PINCH_OFF) {
+        // Гистерезис: между ON и OFF щипок считается ещё замкнутым, иначе
+        // дрожащие пальцы дали бы очередь триггеров.
+        state.pinching = false;
+      }
     }
   };
 
@@ -252,7 +321,13 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
 
       context = ctx;
       lastDetectMs = Number.NEGATIVE_INFINITY;
-      pinching = false;
+      for (const side of ['right', 'left'] as const) {
+        handStates[side].missingFrames = HAND_GRACE_FRAMES;
+        handStates[side].pinching = false;
+        handStates[side].filters.height = initialOneEuroState();
+        handStates[side].filters.depth = initialOneEuroState();
+        handStates[side].filters.openness = initialOneEuroState();
+      }
       frameHandle = requestAnimationFrame(loop);
     },
 

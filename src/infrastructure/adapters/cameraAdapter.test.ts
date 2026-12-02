@@ -68,7 +68,7 @@ const makeEnvironment = () => {
 };
 
 const makeTracker = (
-  hands: (readonly (readonly HandPoint[])[])[] = [],
+  hands: { landmarks: readonly HandPoint[]; hand: 'left' | 'right' }[][] = [],
   loadResult = true,
 ) => {
   const tracker: CameraTracker = {
@@ -133,9 +133,9 @@ describe('cameraAdapter', () => {
     expect(env.track.stop).toHaveBeenCalled();
   });
 
-  it('кадр с рукой отдаёт presence и оси с полной уверенностью', async () => {
+  it('кадр с рукой отдаёт оси правой руки с полной уверенностью', async () => {
     const env = makeEnvironment();
-    const tracker = makeTracker([[openHand()]]);
+    const tracker = makeTracker([[{ landmarks: openHand(), hand: 'right' }]]);
     const adapter = createCameraAdapter({ tracker });
     const { ctx, events } = makeContext();
 
@@ -146,36 +146,75 @@ describe('cameraAdapter', () => {
       const axis = e as { channel: string; value: number; confidence: number };
       return [axis.channel, axis];
     }));
-    expect(byChannel.get('hand.presence')).toMatchObject({ value: 1, confidence: 1 });
-    expect(byChannel.get('hand.height')?.confidence).toBe(1);
-    expect(byChannel.get('hand.depth')?.confidence).toBe(1);
-    expect(byChannel.get('hand.openness')?.confidence).toBe(1);
+    expect(byChannel.get('right.height')?.confidence).toBe(1);
+    expect(byChannel.get('right.depth')?.confidence).toBe(1);
+    expect(byChannel.get('right.openness')?.confidence).toBe(1);
   });
 
-  it('кадр без руки: presence 0, оси с нулевой уверенностью', async () => {
+  it('левая рука отдаёт свои каналы, правая — свои', async () => {
     const env = makeEnvironment();
-    const tracker = makeTracker([[]]);
+    const tracker = makeTracker([[
+      { landmarks: openHand(), hand: 'right' },
+      { landmarks: openHand(), hand: 'left' },
+    ]]);
     const adapter = createCameraAdapter({ tracker });
     const { ctx, events } = makeContext();
 
     await adapter.start(ctx);
     env.tick(1000);
 
-    const byChannel = new Map(events.filter((e) => e.kind === 'axis').map((e) => {
-      const axis = e as { channel: string; value: number; confidence: number };
-      return [axis.channel, axis];
-    }));
-    expect(byChannel.get('hand.presence')).toMatchObject({ value: 0, confidence: 1 });
-    expect(byChannel.get('hand.height')).toMatchObject({ confidence: 0 });
+    const channels = events.filter((e) => e.kind === 'axis').map((e) => (e as { channel: string }).channel);
+    expect(channels).toContain('right.height');
+    expect(channels).toContain('left.height');
+    expect(channels).not.toContain('hand.height');
+  });
+
+  it('грейс потери: один пустой кадр не роняет руку, восемь — роняют', async () => {
+    const env = makeEnvironment();
+    const tracker = makeTracker([
+      [{ landmarks: openHand(), hand: 'right' }],
+      [], // глитч
+      [{ landmarks: openHand(), hand: 'right' }],
+    ]);
+    const adapter = createCameraAdapter({ tracker });
+    const { ctx, events } = makeContext();
+
+    await adapter.start(ctx);
+    env.tick(1000);
+    env.tick(100);
+    env.tick(100);
+
+    // После глитча рука вернулась: близость не падала в ноль.
+    const depths = events.filter((e) => e.kind === 'axis' && (e as { channel: string }).channel === 'right.depth');
+    expect(depths.every((e) => (e as { value: number }).value > 0)).toBe(true);
+  });
+
+  it('рука ушла: после грейса близость честно падает в ноль', async () => {
+    const env = makeEnvironment();
+    const tracker = makeTracker([
+      [{ landmarks: openHand(), hand: 'right' }],
+      [], [], [], [], [], [], [], [], [],
+    ]);
+    const adapter = createCameraAdapter({ tracker });
+    const { ctx, events } = makeContext();
+
+    await adapter.start(ctx);
+    env.tick(1000);
+    for (let i = 0; i < 9; i += 1) env.tick(100);
+
+    const depth = events.filter((e) => e.kind === 'axis' && (e as { channel: string }).channel === 'right.depth').at(-1);
+    expect(depth).toMatchObject({ value: 0, confidence: 1 });
+    const height = events.filter((e) => e.kind === 'axis' && (e as { channel: string }).channel === 'right.height').at(-1);
+    expect(height).toMatchObject({ confidence: 0 });
   });
 
   it('щипок срабатывает на замыкание и на каждый кадр не повторяется', async () => {
     const env = makeEnvironment();
     const tracker = makeTracker([
-      [openHand(0.05)], // замкнут
-      [openHand(0.05)], // ещё замкнут — без повторного триггера
-      [openHand(0.8)], // разомкнут
-      [openHand(0.05)], // снова замкнут — второй триггер
+      [{ landmarks: openHand(0.05), hand: 'right' }], // замкнут
+      [{ landmarks: openHand(0.05), hand: 'right' }], // ещё замкнут
+      [{ landmarks: openHand(0.8), hand: 'right' }], // разомкнут
+      [{ landmarks: openHand(0.05), hand: 'right' }], // снова замкнут
     ]);
     const adapter = createCameraAdapter({ tracker });
     const { ctx, events } = makeContext();
@@ -189,13 +228,13 @@ describe('cameraAdapter', () => {
     const pinches = events.filter((e) => e.kind === 'trigger');
     expect(pinches).toHaveLength(2);
     // Нормированный зазор 0.25: сила (0.45−0.25)/(0.45−0.15) ≈ 0.67.
-    expect(pinches[0]).toMatchObject({ channel: 'hand.pinch' });
+    expect(pinches[0]).toMatchObject({ channel: 'right.pinch' });
     expect((pinches[0] as { strength: number }).strength).toBeCloseTo(2 / 3, 3);
   });
 
   it('частота детекции ограничена 30 fps', async () => {
     const env = makeEnvironment();
-    const tracker = makeTracker([[openHand()]]);
+    const tracker = makeTracker([[{ landmarks: openHand(), hand: 'right' }]]);
     const adapter = createCameraAdapter({ tracker });
     const { ctx } = makeContext();
 
@@ -225,7 +264,7 @@ describe('cameraAdapter', () => {
 
   it('stop глушит цикл, камеру и трекер', async () => {
     const env = makeEnvironment();
-    const tracker = makeTracker([[openHand()]]);
+    const tracker = makeTracker([[{ landmarks: openHand(), hand: 'right' }]]);
     const adapter = createCameraAdapter({ tracker });
     const { ctx, events } = makeContext();
 

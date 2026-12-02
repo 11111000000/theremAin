@@ -5,10 +5,9 @@ import { HAND_EDGES, handMetrics, mirroredX } from '~/presentation/cameraPanel';
 describe('панель камеры', () => {
   it('метрики читаются из осей камеры', () => {
     const metrics = handMetrics(new Map([
-      ['hand.height', 0.4],
-      ['hand.depth', 0.7],
-      ['hand.openness', 0.2],
-      ['hand.presence', 1],
+      ['right.height', 0.4],
+      ['right.depth', 0.7],
+      ['right.openness', 0.2],
     ]));
 
     expect(metrics.height).toBe(0.4);

@@ -11,7 +11,10 @@ import { createHandTracker } from '~/infrastructure/vision/handTracker';
  */
 const visionMock = vi.hoisted(() => {
   const landmarker = {
-    detectForVideo: vi.fn(() => ({ landmarks: [[{ x: 0.1, y: 0.2, z: 0 }]] })),
+    detectForVideo: vi.fn(() => ({
+      landmarks: [[{ x: 0.1, y: 0.2, z: 0 }]],
+      handedness: [[{ categoryName: 'Right' }]],
+    })),
     close: vi.fn(),
   };
   const calls = {
@@ -106,7 +109,8 @@ describe('handTracker', () => {
     await tracker.load();
     const hands = tracker.detect(video, 100);
     expect(hands).toHaveLength(1);
-    expect(hands[0]?.[0]).toEqual({ x: 0.1, y: 0.2, z: 0 });
+    expect(hands[0]?.hand).toBe('right');
+    expect(hands[0]?.landmarks[0]).toEqual({ x: 0.1, y: 0.2, z: 0 });
   });
 
   it('close закрывает landmarker и сбрасывает трекер', async () => {

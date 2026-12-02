@@ -31,21 +31,21 @@ export const HAND_EDGES: readonly (readonly [number, number])[] = [
   [0, 17],
 ];
 
-/** Метрики ладони из осей камеры. */
+/** Метрики ладони из осей камеры (одна рука: правая или левая). */
 export type HandMetrics = {
   readonly height: number;
   readonly depth: number;
   readonly openness: number;
-  /** Рука в кадре (уверенность > 0). */
+  /** Рука в кадре (близость приходит с уверенностью). */
   readonly present: boolean;
 };
 
-/** Прочитать метрики из осей сессии. */
-export const handMetrics = (channels: ReadonlyMap<string, number>): HandMetrics => ({
-  height: channels.get('hand.height') ?? 0,
-  depth: channels.get('hand.depth') ?? 0,
-  openness: channels.get('hand.openness') ?? 0,
-  present: (channels.get('hand.presence') ?? 0) > 0,
+/** Прочитать метрики одной руки из осей сессии. */
+export const handMetrics = (channels: ReadonlyMap<string, number>, prefix: 'right' | 'left' = 'right'): HandMetrics => ({
+  height: channels.get(`${prefix}.height`) ?? 0,
+  depth: channels.get(`${prefix}.depth`) ?? 0,
+  openness: channels.get(`${prefix}.openness`) ?? 0,
+  present: channels.get(`${prefix}.depth`) !== undefined,
 });
 
 /**
@@ -122,9 +122,12 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
 
   const bars = new Map<string, { fill: HTMLDivElement; label: HTMLElement }>();
   for (const [key, text] of [
-    ['hand.height', 'высота'],
-    ['hand.depth', 'близость'],
-    ['hand.openness', 'раскрытие'],
+    ['right.height', 'высота'],
+    ['right.depth', 'близость'],
+    ['right.openness', 'раскрытие'],
+    ['left.height', 'высота л'],
+    ['left.depth', 'близость л'],
+    ['left.openness', 'раскрытие л'],
   ] as const) {
     const row = document.createElement('div');
     row.className = 'camera__metric';
@@ -179,11 +182,12 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
 
   const render = (state: SessionState): void => {
     // Моменты кадров с рукой: по ним считается FPS детекции (T0).
-    if (handMetrics(state.channels).present) {
+    if (handMetrics(state.channels).present || handMetrics(state.channels, 'left').present) {
       frameTimes.push(performance.now());
       if (frameTimes.length > FRAME_WINDOW) frameTimes.shift();
     }
     drawSkeleton(state.points.get('hand.points') ?? []);
+    drawSkeleton(state.points.get('left.points') ?? []);
     const metricsNow = handMetrics(state.channels);
     for (const [key, bar] of bars) {
       const value = metricsNow[key as keyof typeof metricsNow];

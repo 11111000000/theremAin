@@ -24,6 +24,9 @@ const EXPECTED_BINDINGS: readonly {
   { channel: 'mic.breath', target: 'voice.noise', priority: 5, deadzone: 0.05 },
   { channel: 'mic.vibrato', target: 'voice.vibratoDepth', priority: 5, deadzone: 0.05 },
   { channel: 'mic.vibratoRate', target: 'voice.vibratoRate', priority: 5, deadzone: 0.05 },
+  { channel: 'right.height', target: 'voice.pitch', priority: 30, deadzone: 0 },
+  { channel: 'left.depth', target: 'voice.level', priority: 30, deadzone: 0.05 },
+  { channel: 'left.openness', target: 'tone.cutoff', priority: 5, deadzone: 0.05 },
 ];
 
 describe('реестр адаптеров и привязок', () => {
@@ -50,8 +53,9 @@ describe('реестр адаптеров и привязок', () => {
     expect(channels).toContain('pointer.x');
     expect(channels).toContain('keys.key');
     expect(channels).toContain('motion.tilt');
-    expect(channels).toContain('hand.height');
-    expect(channels).toContain('hand.pinch');
+    expect(channels).toContain('right.height');
+    expect(channels).toContain('left.depth');
+    expect(channels).toContain('right.pinch');
     expect(channels).toContain('light.level');
     expect(channels).toContain('light.proximity');
   });
@@ -67,11 +71,14 @@ describe('реестр адаптеров и привязок', () => {
     expect(actual).toEqual(EXPECTED_BINDINGS);
   });
 
-  it('все привязки включены и принадлежат источнику микрофона', () => {
+  it('все привязки включены; ручные — камере, свистовые — микрофону', () => {
     const registry = createRegistry();
     for (const binding of registry.bindings) {
       expect(binding.enabled, binding.id).toBe(true);
-      expect(binding.source, binding.id).toBe('mic');
+      const expectedSource = binding.channel.startsWith('right.') || binding.channel.startsWith('left.')
+        ? 'camera'
+        : 'mic';
+      expect(binding.source, binding.id).toBe(expectedSource);
     }
   });
 

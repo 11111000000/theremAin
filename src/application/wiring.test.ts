@@ -208,4 +208,26 @@ describe('M1: индикатор ноты', () => {
     expect(rhythm.pattern.hits).toHaveLength(1);
     expect(rhythm.lastHit?.verdict).toBe('late');
   });
+
+  it('термен: высота правой руки ведёт голос, левая — громкость', () => {
+    const { session, calls } = createSpySession();
+
+    session.handleEvent({
+      ...axisEvent('right.height', 0.5),
+      source: 'camera',
+    });
+    session.handleEvent({
+      ...axisEvent('left.depth', 0.7),
+      source: 'camera',
+    });
+
+    const pitch = calls.find((call) => call.id === 'voice.pitch');
+    // 0.5 шкалы руки — середина диапазона голоса (MIDI).
+    expect(pitch?.value).toBeGreaterThan(50);
+    expect(pitch?.value).toBeLessThan(99);
+
+    const level = calls.find((call) => call.id === 'voice.level');
+    // Гейт открыт: близость 0.7 выше порога, уровень звучит.
+    expect(level?.value).toBeGreaterThan(0.6);
+  });
 });
