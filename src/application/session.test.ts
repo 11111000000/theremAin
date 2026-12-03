@@ -1043,17 +1043,16 @@ describe('сессия: ритм', () => {
     clockPort.setClock(2900);
     loop.fire(2900, 3020);
 
-    // Длина цикла: 1200 мс фразы + хвост в один шаг. Темп приложение
-    // услышало само (удары через 400 мс → 150 BPM → шаг 100 мс), поэтому
-    // хвост 100 мс и цикл 1300 мс.
+    // Длина цикла: 1200 мс фразы + фиксированный хвост 120 мс. Темп
+    // приложения — не сетка: цикл ровно такой, как человек хлопал.
     const pattern = session.state().rhythm.pattern;
     expect(pattern.cycleStartMs).toBe(1000);
-    expect(pattern.cycleMs).toBe(1300);
+    expect(pattern.cycleMs).toBe(1320);
 
-    // Первый удар фразы повторяется через 1300 мс после начала — ровно так,
+    // Первый удар фразы повторяется через 1320 мс после начала — ровно так,
     // как человек хлопал.
     loop.fire(2290, 2400);
-    expect(clockPort.triggers).toEqual([['percussion.hit', 0.8, 2300]]);
+    expect(clockPort.triggers).toEqual([['percussion.hit', 0.8, 2320]]);
   });
 
   it('свист записывается в мелодию и повторяется в ритме петли', async () => {
@@ -1094,11 +1093,12 @@ describe('сессия: ритм', () => {
     clockPort.notes.length = 0;
 
     // Мелодия повторяется в цикле: нота была на 1200, цикл начался на 1000
-    // и длится 500 мс (400 мс фразы + 100 мс хвоста — темп приложение
-    // услышало само: удары через 400 мс → 150 BPM → шаг 100 мс). Фаза ноты
-    // 200 мс, значит она звучит на 1200, 1700, 2200…
+    // и длится 520 мс (400 мс фразы + 120 мс хвоста — свободный темп, без
+    // сетки). Фаза ноты 200 мс — она звучит на 1200, 1720, 2240… В окно
+    // попадает и бас: он пульсирует четвертями ЦИКЛА (130 мс), root 45 +
+    // пентатоника → нота 48 на 2170.
     loop.fire(2150, 2260);
-    expect(clockPort.notes.map((note) => [note[0], note[2]])).toEqual([[69, 2200]]);
+    expect(clockPort.notes.map((note) => [note[0], note[2]])).toEqual([[69, 2240], [48, 2170]]);
   });
 
   it('замкнуть петлю вручную: записанное становится повторяемым', async () => {
@@ -1239,7 +1239,8 @@ describe('сессия: ритм', () => {
     expect(clockPort.notes).toHaveLength(0);
 
     // Человек замолчал — цикл замкнулся, и бас пошёл по нему: пульс на
-    // долях цикла, повторяющийся вместе с ним.
+    // ЧЕТВЕРТЯХ ЦИКЛА (свободный темп: цикл 520 мс → доля 130 мс), и
+    // повторяется вместе с ним.
     clockPort.setClock(2100);
     loop.fire(1000, 3000);
     expect(clockPort.notes.length).toBeGreaterThan(0);
@@ -1247,13 +1248,12 @@ describe('сессия: ритм', () => {
     // Нота баса — низкая MIDI-нота.
     expect(first?.[0]).toBeGreaterThanOrEqual(40);
     expect(first?.[0]).toBeLessThanOrEqual(60);
-    // Бас повторяется с длиной цикла: интервалы между нотами — это длина
-    // цикла, а не длина такта сетки.
+    // Интервал между соседними нотами баса — четверть цикла, не шаг сетки.
     const cycleMs = session.state().rhythm.pattern.cycleMs;
     expect(cycleMs).toBeGreaterThan(0);
     const second = clockPort.notes[1];
     if (second !== undefined && first !== undefined) {
-      expect(second[2]! - first[2]!).toBe(cycleMs);
+      expect(second[2]! - first[2]!).toBeCloseTo(cycleMs / 4, 0);
     }
   });
 

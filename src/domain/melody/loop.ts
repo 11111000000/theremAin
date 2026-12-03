@@ -1,6 +1,4 @@
 import { canFormChord, mergeChordNotes } from '~/domain/audio/chord';
-import { stepDurationMs } from '~/domain/grid/quantize';
-import type { GridSpec } from '~/domain/grid/types';
 import type { MelodyLoop, MelodyNote, ScheduledMelodyNote } from '~/domain/melody/types';
 
 /**
@@ -13,6 +11,9 @@ import type { MelodyLoop, MelodyNote, ScheduledMelodyNote } from '~/domain/melod
 
 /** Минимальная длительность ноты, мс: короче — щелчок, а не нота. */
 const MIN_NOTE_DURATION_MS = 60;
+
+/** Окно замены ноты, мс: свистнул тот же момент — уточнил, а не добавил. */
+const MELODY_REPLACE_WINDOW_MS = 60;
 
 /** Пустая мелодия. */
 export const emptyMelody = (): MelodyLoop => ({ notes: [] });
@@ -53,14 +54,11 @@ export const recordMelodyNote = (
   atMs: number,
   midi: number,
   durationMs: number,
-  grid: GridSpec,
 ): RecordMelodyResult => {
   if (!Number.isFinite(atMs) || !Number.isFinite(midi)) {
     return { melody, mergedIntoChord: false };
   }
 
-  const stepMs = stepDurationMs(grid);
-  const halfStep = Number.isFinite(stepMs) ? stepMs / 2 : 0;
   const incoming: MelodyNote = { atMs, midi, durationMs: sanitizeDuration(durationMs, 0) };
 
   // Приоритет — аккорд: штрих важнее «замены того же момента».
@@ -79,7 +77,9 @@ export const recordMelodyNote = (
     return { melody: { notes }, mergedIntoChord: true };
   }
 
-  const same = melody.notes.find((existing) => Math.abs(existing.atMs - atMs) <= halfStep);
+  const same = melody.notes.find(
+    (existing) => Math.abs(existing.atMs - atMs) <= MELODY_REPLACE_WINDOW_MS,
+  );
   const notes = same === undefined
     ? [...melody.notes, incoming].sort((a, b) => a.atMs - b.atMs)
     : melody.notes.map((existing) => (existing.atMs === same.atMs ? incoming : existing));

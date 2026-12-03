@@ -24,6 +24,9 @@ const MIN_HIT_STRENGTH = 0;
 /** Максимальная сила удара: шкала триггера — 0…1. */
 const MAX_HIT_STRENGTH = 1;
 
+/** Окно замены удара, мс: удар ближе этого — то же место, а не новое. */
+const HIT_REPLACE_WINDOW_MS = 60;
+
 /** Долей в такте: 4/4 — умолчание сетки, заявленное постановкой. */
 const BEATS_PER_BAR = 4;
 
@@ -100,7 +103,7 @@ export const phaseInCycle = (pattern: LoopPattern, timeMs: number): number => {
  * Записать удар в луп.
  *
  * Удар кладётся по времени. Если такой момент уже записан (в пределах
- * половины шага) — он заменяет прежний: человек стукнул ещё раз, значит
+ * окна замены) — он заменяет прежний: человек стукнул ещё раз, значит
  * уточнил силу, а не добавил второй голос.
  *
  * Когда цикл закрыт, удар попадает в СВОЮ позицию цикла: переигрывание
@@ -113,8 +116,6 @@ export const recordHit = (
 ): RecordHitResult | null => {
   if (!Number.isFinite(timeMs)) return null;
 
-  const stepMs = stepDurationMs(pattern.grid);
-  const halfStep = Number.isFinite(stepMs) ? stepMs / 2 : 0;
   const level = sanitizeStrength(strength);
 
   const phaseMs = phaseInCycle(pattern, timeMs);
@@ -124,7 +125,10 @@ export const recordHit = (
   const sameSpot = pattern.hits.find((hit) => {
     const phase = phaseOfHit(pattern, hit);
     const distance = Math.abs(phase - phaseMs);
-    return distance <= halfStep || (pattern.cycleMs > 0 && distance >= pattern.cycleMs - halfStep);
+    // Окно замены — по времени, а не по сетке: свободный темп значит, что
+    // «тот же момент» определяется миллисекундами, а не шагом сетки.
+    return distance <= HIT_REPLACE_WINDOW_MS
+      || (pattern.cycleMs > 0 && distance >= pattern.cycleMs - HIT_REPLACE_WINDOW_MS);
   });
 
   const hit: LoopHit = { atMs: timeMs, strength: level };

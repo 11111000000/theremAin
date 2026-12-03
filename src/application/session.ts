@@ -324,6 +324,13 @@ const STRUM_HIT_STRENGTH = 0.8;
 /** Пауза не короче которой фраза не считается законченной, мс. */
 const MIN_CLOSE_GAP_MS = 350;
 
+/** Резерв закрытия при одном-единственном ударе, мс: сетке здесь нечего
+ *  говорить — у человека один интервал, и он ещё не сыгран. */
+const CLOSE_GAP_FALLBACK_MS = 900;
+
+/** Хвост закрытого цикла, мс: немного тишины после последнего удара. */
+const TAIL_CLOSE_MS = 120;
+
 /** Резервный темп, BPM: для параметра, которого нет в банке. */
 
 /**
@@ -719,7 +726,6 @@ export const createSession = (deps: {
     // Корень берётся у голоса: бас играет в тональности человека.
     const root = deps.bass?.rootMidi() ?? undefined;
     for (const note of bassNotesInCycle(
-      currentGrid(),
       pattern.cycleStartMs,
       pattern.cycleMs,
       fromMs,
@@ -737,22 +743,25 @@ export const createSession = (deps: {
    * половины фразы означает, что человек закончил и ждёт. Нижняя граница
    * (350 мс) спасает от того, чтобы тишина между двумя ударами в одном
    * такте закрыла цикл.
+   *
+   * Один удар — интервалов нет: резерв фиксированный, а не от сетки.
    */
   const closeGapMs = (): number => {
     const hits = pattern.hits;
     const last = hits[hits.length - 1];
     const previous = hits[hits.length - 2];
     const interval = last !== undefined && previous !== undefined ? last.atMs - previous.atMs : 0;
-    const beatMs = 60000 / currentGrid().bpm;
-    const gap = interval > 0 ? interval * 1.5 : beatMs * 1.5;
+    const gap = interval > 0 ? interval * 1.5 : CLOSE_GAP_FALLBACK_MS;
     return Math.max(gap, MIN_CLOSE_GAP_MS);
   };
 
   /**
-   * Хвост цикла, мс: один шаг, чтобы последний удар не оказался ровно на
-   * границе и не прозвучал дважды — в конце повтора и в начале следующего.
+   * Хвост цикла, мс: немного тишины после последнего удара, чтобы он не
+   * оказался ровно на границе и не прозвучал дважды — в конце повтора и в
+   * начале следующего. Фиксированный: свободный темп не должен зависеть
+   * от шага сетки.
    */
-  const tailMs = (): number => stepDurationMs(currentGrid());
+  const tailMs = (): number => TAIL_CLOSE_MS;
 
   const loopScheduler = createLoopScheduler({
     nowMs: () => port.nowMs(),
@@ -911,7 +920,7 @@ export const createSession = (deps: {
       // Пока идёт запись, ноты кладутся в мелодию: потом они зазвучат в
       // ритме петли, на тех же местах, где человек их пел.
       if (recording) {
-        const recorded = recordMelodyNote(melody, event.startMs, event.midi, event.durationMs, currentGrid());
+        const recorded = recordMelodyNote(melody, event.startMs, event.midi, event.durationMs);
         melody = recorded.melody;
         if (recorded.mergedIntoChord) {
           // Штрих — это ещё и удар ритма: гитарная фраза задаёт петлю так

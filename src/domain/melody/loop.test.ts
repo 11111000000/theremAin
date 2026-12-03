@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_GRID } from '~/domain/pattern/loop';
 import {
   emptyMelody,
   melodyNoteCount,
@@ -10,7 +9,7 @@ import {
 
 /** Записать ноту и вернуть мелодию. */
 const put = (melody: ReturnType<typeof emptyMelody>, atMs: number, midi: number, durationMs = 400): ReturnType<typeof emptyMelody> =>
-  recordMelodyNote(melody, atMs, midi, durationMs, DEFAULT_GRID).melody;
+  recordMelodyNote(melody, atMs, midi, durationMs).melody;
 
 describe('recordMelodyNote — запись ноты', () => {
   it('нота помнит момент, высоту и длительность', () => {
@@ -37,7 +36,7 @@ describe('recordMelodyNote — запись ноты', () => {
   });
 
   it('битые значения не попадают в мелодию', () => {
-    const melody = recordMelodyNote(emptyMelody(), Number.NaN, 69, 400, DEFAULT_GRID).melody;
+    const melody = recordMelodyNote(emptyMelody(), Number.NaN, 69, 400).melody;
     expect(melody.notes).toHaveLength(0);
   });
 });
@@ -53,7 +52,7 @@ describe('melodyNotesInRange — мелодия в ритме петли', () =>
   });
 
   it('нота не переживает свой круг', () => {
-    const melody = recordMelodyNote(emptyMelody(), 1100, 69, 5000, DEFAULT_GRID).melody;
+    const melody = recordMelodyNote(emptyMelody(), 1100, 69, 5000).melody;
     const scheduled = melodyNotesInRange(melody, 1000, 1000, 1000, 1200);
 
     expect(scheduled[0]?.durationMs).toBe(900);
@@ -117,5 +116,17 @@ describe('recordMelodyNote — аккорд штриха', () => {
     expect(scheduled).toHaveLength(1);
     expect(scheduled[0]?.midis).toEqual([64, 69]);
     expect(scheduled[0]?.timeMs).toBe(2100);
+  });
+});
+
+describe('recordMelodyNote — окно замены по времени, не по сетке', () => {
+  it('нота ближе 60 мс заменяет, дальше — добавляется', () => {
+    const base = put(emptyMelody(), 1000, 69, 300);
+    const replaced = recordMelodyNote(base, 1040, 71, 300);
+    expect(replaced.melody.notes).toHaveLength(1);
+    expect(replaced.melody.notes[0]?.midi).toBe(71);
+
+    const added = recordMelodyNote(base, 1080, 71, 300);
+    expect(added.melody.notes).toHaveLength(2);
   });
 });
