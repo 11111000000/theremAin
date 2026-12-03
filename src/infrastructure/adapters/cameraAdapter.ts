@@ -9,6 +9,9 @@
  *   `left.*`         — то же для левой
  *   `hand.points`    — скелет правой руки (для превью)
  *   `left.points`    — скелет левой руки (для превью)
+ *   `face.tilt`      — ось: наклон головы (0…1, 0.5 — уровень)
+ *   `face.presence`  — ось: лицо в кадре (0/1)
+ *   `face.blink`     — триггер: моргание (blendshapes, гистерезис)
  *
  * Стороны — физические (handedness MediaPipe), а не «ведущая/громкость»:
  * роли назначают привязки, не код адаптера (FR-15).
@@ -29,6 +32,9 @@
 import { measureHand } from '~/infrastructure/vision/handGeometry';
 import { createHandTracker } from '~/infrastructure/vision/handTracker';
 import type { TrackedHand } from '~/infrastructure/vision/handTracker';
+import { createFaceTracker } from '~/infrastructure/vision/faceTracker';
+import type { FaceTracker } from '~/infrastructure/vision/faceTracker';
+import { faceTilt } from '~/infrastructure/vision/faceGeometry';
 import { filterOneEuro } from '~/domain/util/oneEuro';
 import { initialOneEuroState } from '~/domain/util/oneEuro';
 import type { OneEuroConfig, OneEuroState } from '~/domain/util/oneEuro';
@@ -47,6 +53,9 @@ export type CameraTracker = {
   ) => readonly TrackedHand[];
   readonly close: () => void;
 };
+
+/** Трекер лица: та же схема замены; null — лицо выключено совсем. */
+export type CameraFaceTracker = FaceTracker;
 
 /** Верхняя граница частоты детекции, кадров/с. */
 const FPS_CAP = 30;
@@ -81,6 +90,12 @@ const HAND_ONE_EURO: OneEuroConfig = { minCutoff: 1.2, beta: 0.03, dCutoff: 1 };
 /** Сколько кадров рука может пропасть, прежде чем оси уйдут в «руки нет». */
 const HAND_GRACE_FRAMES = 8;
 
+/** Порог моргания: пересёк сверху — моргнул (blendshapes 0…1). */
+const BLINK_ON = 0.5;
+
+/** Отпускание моргания: гистерезис против дрожи век. */
+const BLINK_OFF = 0.25;
+
 /** Состояние осей одной руки. */
 type HandChannelState = {
   readonly prefix: 'right' | 'left';
@@ -111,6 +126,11 @@ const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : valu
 export type CameraAdapterOptions = {
   readonly sourceId?: string;
   readonly tracker?: CameraTracker;
+  /**
+   * Трекер лица: не указан — дефолтный MediaPipe; null — лицо выключено
+   * (тесты, устройства без модели).
+   */
+  readonly faceTracker?: CameraFaceTracker | null;
 };
 
 /** Создать камерный адаптер. Источник при создании не активен. */
@@ -127,6 +147,9 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
   const capabilities: readonly Capability[] = [
     ...handCapability('right', 'Правая рука'),
     ...handCapability('left', 'Левая рука'),
+    { channel: 'face.tilt', label: 'Наклон головы', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'face.presence', label: 'Лицо в кадре', kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: 'face.blink', label: 'Моргание', kind: 'trigger' },
   ];
 
   let context: AdapterContext | null = null;
@@ -156,6 +179,16 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
    * микрофонного адаптера).
    */
   let stopped = false;
+  /**
+   * Лицо — опция внутри камеры: модель лица не загрузилась — руки
+   * продолжают работать. Поэтому отдельный флаг, а не общий на камеру.
+   */
+  let faceEnabled = false;
+  let faceTracker: CameraFaceTracker | null = null;
+  let faceMissingFrames = 0;
+  /** Моргание замкнуто: триггер на переход, как у щипка. */
+  let blinking = false;
+  let faceTiltFilter: OneEuroState = initialOneEuroState();
 
   const emitAxis = (channel: string, value: number, confidence: number): void => {
     context?.emit({ kind: 'axis', source: sourceId, channel, value, tsMs: context.nowMs(), confidence });
@@ -169,6 +202,38 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
   const processFrame = (): void => {
     const ctx = context;
     if (ctx === null || video === null) return;
+
+    if (faceEnabled && faceTracker !== null) {
+      const face = faceTracker.detect(video, performance.now());
+      if (face === null) {
+        faceMissingFrames += 1;
+        if (faceMissingFrames >= HAND_GRACE_FRAMES) {
+          emitAxis('face.presence', 0, 1);
+          emitAxis('face.tilt', 0, 0);
+          blinking = false;
+        }
+      } else {
+        faceMissingFrames = 0;
+        emitAxis('face.presence', 1, 1);
+        const tiltRaw = faceTilt(face.landmarks);
+        if (tiltRaw !== null) {
+          const nowMs = performance.now();
+          const tilt = filterOneEuro(tiltRaw, nowMs, faceTiltFilter, HAND_ONE_EURO);
+          faceTiltFilter = tilt.state;
+          emitAxis('face.tilt', clamp01(tilt.value), 1);
+        }
+        if (!blinking && face.blink >= BLINK_ON) {
+          blinking = true;
+          emitTrigger(
+            'face.blink',
+            clamp01((face.blink - BLINK_OFF) / (BLINK_ON - BLINK_OFF)),
+            'face.blink',
+          );
+        } else if (blinking && face.blink <= BLINK_OFF) {
+          blinking = false;
+        }
+      }
+    }
 
     const hands = tracker.detect(video, performance.now());
     for (const side of ['right', 'left'] as const) {
@@ -241,6 +306,8 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
   };
 
   const tracker: CameraTracker = options?.tracker ?? createHandTracker();
+  const defaultFaceTracker: CameraFaceTracker | null =
+    options?.faceTracker === undefined ? createFaceTracker() : options.faceTracker;
 
   /** Остановить видео и цикл: источник выключен — камера обязана молчать. */
   const stopVideo = (): void => {
@@ -300,6 +367,21 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
         return;
       }
 
+      // Лицо — опция: не загрузилось — руки продолжают, лицо тихо выключается.
+      if (defaultFaceTracker !== null) {
+        faceEnabled = await defaultFaceTracker.load();
+        if (!faceEnabled) {
+          ctx.log('Камера: модель лица недоступна — лицо выключено');
+          defaultFaceTracker.close();
+          faceTracker = null;
+        } else {
+          faceTracker = defaultFaceTracker;
+          faceMissingFrames = HAND_GRACE_FRAMES;
+          blinking = false;
+          faceTiltFilter = initialOneEuroState();
+        }
+      }
+
       video = documentRef.createElement('video');
       video.muted = true;
       video.playsInline = true;
@@ -338,6 +420,9 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       video?.remove();
       video = null;
       tracker.close();
+      if (faceEnabled) faceTracker?.close();
+      faceTracker = null;
+      faceEnabled = false;
     },
   };
 };

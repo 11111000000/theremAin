@@ -289,7 +289,7 @@ export type Binding = {
 | Адаптер | Что отдаёт | API | Доступность | Этап |
 |---|---|---|---|---|
 | **Микрофон** | высота (`mic.pitch` — сглаженная, `mic.pitchFast` — быстрая), громкость (`mic.level`), тембр (`mic.centroid`), удары (`mic.hit`), нота (`mic.note`), вибрато (`mic.vibrato` — глубина, `mic.vibratoRate` — частота), шум/дыхание (`mic.breath`) | `getUserMedia` + `AnalyserNode` + `pitchy` (MPM) | везде, нужен HTTPS | M1 |
-| **Камера** | ладони: высота, ширина, глубина, щипок, раскрытость; лицо: наклон, взгляд; тело: смещение плеч | `getUserMedia` + `@mediapipe/tasks-vision` (HandLandmarker, FaceLandmarker, PoseLandmarker) | везде, где есть камера; wasm и модель — локально, грузится лениво | M4 |
+| **Камера** | ладони: высота, близость, раскрытие, щипок (право/лево); лицо: наклон головы, моргание, присутствие; тело: смещение плеч, размах рук (планируется) | `getUserMedia` + `@mediapipe/tasks-vision` (HandLandmarker, FaceLandmarker, PoseLandmarker) | везде, где есть камера; wasm и модель — локально, грузится лениво | M4 |
 | **Движение устройства** | наклон (`motion.tilt`), поворот (`motion.yaw`), встряхивание (`motion.shake`), ускорение (`motion.accel`) | `DeviceOrientationEvent` (Chrome 7+, Firefox 6+, Safari 17+, iOS Safari 4.2+) | везде; `requestPermission()` — iOS Safari 14.5+ и Chrome 152+, в Firefox/desktop Safari её нет | M3 |
 | **Касание и мышь** | позиция, скорость, давление, мультитач | `PointerEvent` | везде | M3 |
 | **Клавиатура** | клавиши, скорость набора, аккорды | `KeyboardEvent` | везде | M3 |
