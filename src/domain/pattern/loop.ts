@@ -160,6 +160,22 @@ export const closeLoop = (pattern: LoopPattern, tailMs: number): LoopPattern => 
   return { ...pattern, cycleStartMs: first, cycleMs };
 };
 
+/**
+ * Обрезать или удлинить цикл.
+ *
+ * Укорачивание выбрасывает удары за новым концом: их фаза в новом цикле
+ * переехала бы в начало и звучала бы «чужим» моментом. Удлинение ничего
+ * не выбрасывает — в хвосте просто тишина. Фаза каждого удара считается
+ * по СТАРОМУ циклу: пере-нормировать до фильтра значило бы завернуть
+ * «лишние» удары в начало.
+ */
+export const cutHitsToCycle = (pattern: LoopPattern, newCycleMs: number): LoopPattern => {
+  if (pattern.cycleMs <= 0) return pattern;
+  const cycleMs = Number.isFinite(newCycleMs) && newCycleMs > 0 ? newCycleMs : pattern.cycleMs;
+  const hits = pattern.hits.filter((hit) => phaseOfHit(pattern, hit) < cycleMs);
+  return { ...pattern, cycleMs, hits };
+};
+
 /** Цикл открыт (растёт) — ещё нечем повторять. */
 export const isLoopOpen = (pattern: LoopPattern): boolean => pattern.cycleMs <= 0;
 

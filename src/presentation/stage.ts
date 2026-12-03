@@ -216,6 +216,50 @@ export const createStage = (options: StageOptions): Stage => {
   const recordButton = document.createElement('button');
   recordButton.className = 'stage__button';
   recordButton.type = 'button';
+  recordButton.textContent = 'Удерживай и свисти';
+
+  // Лупер: нажал — запись с чистого листа, свистишь мелодию, отжал —
+  // через короткий хвост цикл замыкается и мелодия повторяется.
+  const startHold = (): void => {
+    session.clearLoop();
+    session.setRecording(true);
+  };
+  const endHold = (): void => {
+    session.finishRecording();
+  };
+  recordButton.addEventListener('pointerdown', startHold);
+  recordButton.addEventListener('pointerup', endHold);
+  recordButton.addEventListener('pointercancel', endHold);
+  recordButton.addEventListener('pointerleave', endHold);
+  // Клавиатура: то же удержание пробелом или Enter.
+  recordButton.addEventListener('keydown', (event) => {
+    if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
+      event.preventDefault();
+      startHold();
+    }
+  });
+  recordButton.addEventListener('keyup', (event) => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      endHold();
+    }
+  });
+
+  const shorterButton = document.createElement('button');
+  shorterButton.className = 'stage__button';
+  shorterButton.type = 'button';
+  shorterButton.textContent = 'Короче ×2';
+  shorterButton.addEventListener('click', () => {
+    session.setCycleLength(0.5);
+  });
+
+  const longerButton = document.createElement('button');
+  longerButton.className = 'stage__button';
+  longerButton.type = 'button';
+  longerButton.textContent = 'Длиннее ×2';
+  longerButton.addEventListener('click', () => {
+    session.setCycleLength(2);
+  });
 
   const clearButton = document.createElement('button');
   clearButton.className = 'stage__button';
@@ -225,7 +269,7 @@ export const createStage = (options: StageOptions): Stage => {
     session.clearLoop();
   });
 
-  controls.append(recordButton, clearButton);
+  controls.append(recordButton, shorterButton, longerButton, clearButton);
 
   const caption = document.createElement('div');
   caption.className = 'stage__caption';
@@ -438,14 +482,15 @@ export const createStage = (options: StageOptions): Stage => {
       ? ''
       : ` · удар: ${state.rhythm.lastHit.kind ?? '?'}`;
     caption.textContent = `${noteText}${harmonyText}${bassText}${hitText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
-    recordButton.textContent = recording ? 'Остановить запись' : 'Записать';
+    recordButton.textContent = recording
+      ? 'Свисти! Отпусти — зациклится'
+      : 'Удерживай и свисти';
     recordButton.classList.toggle('stage__button--recording', recording);
+    // Длина цикла меняется, только когда цикл закрыт: у открытой записи
+    // длины ещё нет.
+    shorterButton.disabled = pattern.cycleMs <= 0;
+    longerButton.disabled = pattern.cycleMs <= 0;
   };
-
-  recordButton.addEventListener('click', () => {
-    const recording = session.state().rhythm.recording;
-    session.setRecording(!recording);
-  });
 
   const unsubscribe = session.subscribe(render);
   render(session.state());

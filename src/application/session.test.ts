@@ -1571,3 +1571,133 @@ describe('сессия: отметка своих звуков', () => {
     expect(() => session.handleEvent(triggerEvent())).not.toThrow();
   });
 });
+
+describe('сессия: лупер «нажал — свистишь — отжал»', () => {
+  const hitBinding = (enabled = true): ActionBinding => ({
+    id: 'test.test.hit=>percussion.hit',
+    source: 'test',
+    channel: 'test.hit',
+    action: 'percussion.hit',
+    enabled,
+    priority: 10,
+  });
+
+  const makeLoopScheduler = (): LoopSchedulerFactory => (options) => ({
+    start: () => options.onWindow(0, 0),
+    stop: () => undefined,
+  });
+
+  it('finishRecording закрывает цикл с хвостом, hit цикл замыкается', async () => {
+    vi.useFakeTimers();
+    try {
+      const adapter = makeAdapter();
+      const { port } = makePort();
+      const session = createSession({
+        registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+        port,
+        params: createDefaultParamBank(),
+        createLoopScheduler: makeLoopScheduler(),
+      });
+
+      session.setRecording(true);
+      session.handleEvent(triggerEvent()); // удар в 300 мс
+      expect(session.state().rhythm.pattern.cycleMs).toBe(0); // цикл открыт
+
+      session.finishRecording();
+      // Хвост: запись ещё горит.
+      expect(session.state().rhythm.recording).toBe(true);
+      vi.advanceTimersByTime(500);
+      expect(session.state().rhythm.recording).toBe(false);
+      expect(session.state().rhythm.pattern.cycleMs).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('повторное нажатие во время хвоста отменяет закрытие', async () => {
+    vi.useFakeTimers();
+    try {
+      const adapter = makeAdapter();
+      const { port } = makePort();
+      const session = createSession({
+        registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+        port,
+        params: createDefaultParamBank(),
+        createLoopScheduler: makeLoopScheduler(),
+      });
+
+      session.setRecording(true);
+      session.finishRecording();
+      session.setRecording(true); // человек начал новую попытку
+      vi.advanceTimersByTime(500);
+
+      expect(session.state().rhythm.recording).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('setCycleLength ×2 удлиняет цикл, ноты остаются', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    session.handleEvent(triggerEvent()); // удар в 300
+    session.handleEvent({ ...triggerEvent(), tsMs: 700 }); // удар в 700
+    session.handleEvent(noteEvent(69, 0)); // нота мелодии start 100
+    session.closeLoopNow();
+
+    const closed = session.state().rhythm.pattern;
+    expect(closed.cycleMs).toBeGreaterThan(0);
+
+    session.setCycleLength(2);
+    const doubled = session.state().rhythm.pattern;
+    expect(doubled.cycleMs).toBeCloseTo(closed.cycleMs * 2, 0);
+    expect(doubled.hits).toHaveLength(2);
+    expect(session.state().rhythm.melodyNotes).toBe(1);
+  });
+
+  it('setCycleLength ÷2 режет удары и ноты за новым концом', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    session.handleEvent(triggerEvent()); // 300
+    session.handleEvent({ ...triggerEvent(), tsMs: 1500 }); // 1500
+    session.closeLoopNow();
+
+    const closed = session.state().rhythm.pattern;
+    const half = session.state();
+    session.setCycleLength(0.5);
+
+    const cut = session.state().rhythm.pattern;
+    expect(cut.cycleMs).toBe(Math.round(closed.cycleMs / 2));
+    // Удар за новым концом выброшен: остался один.
+    expect(cut.hits.length).toBeLessThan(closed.hits.length);
+    void half;
+  });
+
+  it('setCycleLength у открытого цикла — пустой номер', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], []),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: makeLoopScheduler(),
+    });
+
+    expect(() => session.setCycleLength(0.5)).not.toThrow();
+    expect(session.state().rhythm.pattern.cycleMs).toBe(0);
+  });
+});
