@@ -37,6 +37,7 @@ import type { GridSpec } from '~/domain/grid/types';
 import { bassNotesInCycle } from '~/domain/bass/line';
 import {
   closeLoop,
+  cutHitsToCycle,
   emptyLoop,
   hitsInRange,
   isLoopOpen,
@@ -240,6 +241,21 @@ export type Session = {
   /** Включить или выключить запись ударов в луп. */
   readonly setRecording: (armed: boolean) => void;
   /**
+   * Закончить запись с хвостом (кнопка «удерживай и свисти»).
+   *
+   * Последняя свистнутая нота закрывается ПОСЛЕ отпускания кнопки: запись
+   * гаснет не мгновенно, а через короткий хвост, чтобы нота успела
+   * «дозреть», после чего цикл замыкается и начинает повторяться.
+   */
+  readonly finishRecording: () => void;
+  /**
+   * Изменить длину закрытого цикла.
+   *
+   * @param ratio 0.5 — короче вдвое (ноты за новым концом выбрасываются),
+   *              2 — длиннее вдвое (добавляется тишина)
+   */
+  readonly setCycleLength: (ratio: number) => void;
+  /**
    * Записать сообщение в журнал сессии.
    *
    * Нужно интерфейсу: без него результат действия («петля скопирована»)
@@ -279,6 +295,14 @@ const LOG_LIMIT = 50;
  * ритма (M2): без предела он рос бы всю сессию.
  */
 const NOTES_LIMIT = 20;
+
+/**
+ * Хвост записи после отпускания кнопки, мс.
+ *
+ * Нота свиста закрывается ПОСЛЕ отпускания (детектор заметил тишину) —
+ * гасить запись мгновенно значило терять последний звук фразы.
+ */
+const RECORDING_GRACE_MS = 400;
 
 /**
  * Сколько смещений ударов помнить.
@@ -461,6 +485,8 @@ export const createSession = (deps: {
   let report: TimingReport = buildTimingReport(hitDeltas);
   /** Запись ударов в луп включена по умолчанию: луп должен наполняться сам. */
   let recording = true;
+  /** Таймер хвоста записи: отпускание → пауза → закрыть цикл. */
+  let finishHandle: ReturnType<typeof setTimeout> | null = null;
   /** Последние точки геометрии по каналам (скелет руки). */
   const points = new Map<string, readonly Point3[]>();
   const listeners = new Set<(state: SessionState) => void>();
@@ -943,6 +969,10 @@ export const createSession = (deps: {
   }, null, 2);
 
   const clearLoop = (): void => {
+    if (finishHandle !== null) {
+      clearTimeout(finishHandle);
+      finishHandle = null;
+    }
     pattern = emptyLoop(loopBars(), currentGrid());
     melody = emptyMelody();
     lastHit = null;
@@ -952,7 +982,42 @@ export const createSession = (deps: {
   };
 
   const setRecording = (armed: boolean): void => {
+    // Повторное нажатие во время хвоста отменяет закрытие: человек начал
+    // новую попытку, а не закончил старую.
+    if (armed && finishHandle !== null) {
+      clearTimeout(finishHandle);
+      finishHandle = null;
+    }
     recording = armed;
+    publishNow();
+  };
+
+  const finishRecording = (): void => {
+    if (!recording || finishHandle !== null) return;
+    finishHandle = setTimeout(() => {
+      finishHandle = null;
+      if (!recording) return;
+      recording = false;
+      closeLoopNow();
+      publishNow();
+    }, RECORDING_GRACE_MS);
+  };
+
+  const setCycleLength = (ratio: number): void => {
+    if (pattern.cycleMs <= 0) return;
+    const nextMs = Math.round(pattern.cycleMs * ratio);
+    // Минимальный цикл: два шага сетки — короче уже не ритм, а треск.
+    const minMs = Math.max(500, stepDurationMs(currentGrid()) * 2);
+    if (!Number.isFinite(nextMs) || nextMs < minMs) return;
+
+    // Мелодия режется той же фазой, что и удары: ноты и удары — одна
+    // музыка, и половина лупа без половины мелодии врала бы.
+    const keptMelody = melody.notes.filter((note) => {
+      const phase = ((note.atMs - pattern.cycleStartMs) % pattern.cycleMs + pattern.cycleMs) % pattern.cycleMs;
+      return phase < nextMs;
+    });
+    pattern = cutHitsToCycle(pattern, nextMs);
+    melody = { notes: keptMelody };
     publishNow();
   };
 
@@ -1078,6 +1143,13 @@ export const createSession = (deps: {
     // не должна перейти в «слушает» — источника уже нет.
     startEpoch += 1;
 
+    // Хвост записи при остановке сессии не нужен: закрываем таймер, чтобы
+    // он не «дозаписывал» в выключенный инструмент.
+    if (finishHandle !== null) {
+      clearTimeout(finishHandle);
+      finishHandle = null;
+    }
+
     // Планировщик останавливается первым: его окна наполняют будущее звуком,
     // и держать их после остановки — значит доигрывать луп без источника.
     stopLoop();
@@ -1126,6 +1198,8 @@ export const createSession = (deps: {
     stopSource,
     clearLoop,
     setRecording,
+    finishRecording,
+    setCycleLength,
     pushLog: appendLog,
     closeLoopNow,
     loopJson,
