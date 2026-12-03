@@ -105,3 +105,12 @@ describe('measureHand', () => {
     expect(measureHand(hand)).toBeNull();
   });
 });
+
+describe('measureHand — palmX', () => {
+  it('ладонь слева — X около нуля, справа — около единицы', () => {
+    const left = measureHand(makeHand({ palmY: 0.5 }).map((point) => ({ ...point, x: point.x - 0.4 })));
+    const right = measureHand(makeHand({ palmY: 0.5 }).map((point) => ({ ...point, x: point.x + 0.4 })));
+    expect(left?.palmX).toBeLessThan(0.3);
+    expect(right?.palmX).toBeGreaterThan(0.7);
+  });
+});

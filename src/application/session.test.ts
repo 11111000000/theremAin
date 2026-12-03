@@ -1701,3 +1701,22 @@ describe('сессия: лупер «нажал — свистишь — отж�
     expect(session.state().rhythm.pattern.cycleMs).toBe(0);
   });
 });
+
+describe('сессия: доступ к текущим привязкам', () => {
+  it('bindings/actionBindings отражают setBindings', () => {
+    const adapter = makeAdapter();
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([adapter], [binding('test.axis', 'voice.level')]),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    expect(session.bindings().map((binding) => binding.id)).toEqual(['test.test.axis->voice.level']);
+
+    const next = [binding('test.axis', 'voice.vibratoDepth')];
+    session.setBindings(next);
+    expect(session.bindings()).toEqual(next);
+    expect(session.actionBindings()).toEqual([]);
+  });
+});

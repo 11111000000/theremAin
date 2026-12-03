@@ -224,6 +224,10 @@ export type Session = {
    * звучать — меняется только «что на что».
    */
   readonly setBindings: (bindings: readonly Binding[], actionBindings?: readonly ActionBinding[]) => void;
+  /** Действующие привязки осей: режимам для восстановления своего набора. */
+  readonly bindings: () => readonly Binding[];
+  /** Действующие привязки действий. */
+  readonly actionBindings: () => readonly ActionBinding[];
   /**
    * Переключить стиль ритма (docs/INPUT-BUS.md §7).
    *
@@ -457,6 +461,8 @@ export const createSession = (deps: {
   const scheduler = deps.scheduler ?? defaultScheduler;
   const createLoopScheduler = deps.createLoopScheduler ?? createStepScheduler;
   let engine = createBindingEngine(registry.bindings, params);
+  /** Действующие привязки осей: реестр — начальное значение. */
+  let axisBindings: readonly Binding[] = registry.bindings;
   /** Действующие привязки осей: реестр — только начальное значение. */
   let actionBindings: readonly ActionBinding[] = registry.actionBindings;
 
@@ -1041,9 +1047,13 @@ export const createSession = (deps: {
 
   const setBindings = (bindings: readonly Binding[], nextActionBindings?: readonly ActionBinding[]): void => {
     engine = createBindingEngine(bindings, params);
+    axisBindings = bindings;
     if (nextActionBindings !== undefined) actionBindings = nextActionBindings;
     publishNow();
   };
+
+  const getBindings = (): readonly Binding[] => axisBindings;
+  const getActionBindings = (): readonly ActionBinding[] => actionBindings;
 
   const start = async (): Promise<void> => {
     // Повторный вход — пустой номер: два запуска подряд означали бы два
@@ -1214,6 +1224,8 @@ export const createSession = (deps: {
     loopJson,
     handleEvent,
     setBindings,
+    bindings: getBindings,
+    actionBindings: getActionBindings,
     setStyle,
     // Живой снимок, а не последний опубликованный: публикация склеивается в
     // кадр, и читать состояние «как есть» полезнее, чем ждать кадра.
