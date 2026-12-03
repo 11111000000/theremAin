@@ -22,6 +22,8 @@ export type HandPoint = {
 export type HandMeasurements = {
   /** Высота ладони: 0 — рука внизу кадра, 1 — вверху. */
   readonly height: number;
+  /** Центр ладони по горизонтали: 0 — левый край кадра, 1 — правый. */
+  readonly palmX: number;
   /** Видимый размер кисти: 0 — далеко, 1 — вплотную к камере. */
   readonly depth: number;
   /** Раскрытость: 0 — кулак, 1 — раскрытая ладонь. */
@@ -110,6 +112,9 @@ export const measureHand = (
     let palmY = 0;
     for (const index of PALM) palmY += point(landmarks, index).y;
     palmY /= PALM.length;
+    let palmX = 0;
+    for (const index of PALM) palmX += point(landmarks, index).x;
+    palmX /= PALM.length;
 
     let tipsSpan = 0;
     for (const index of FINGER_TIPS) {
@@ -120,6 +125,8 @@ export const measureHand = (
     return {
       // Линейная карта palmY: TOP → 1 (рука вверху), BOTTOM → 0.
       height: clamp01((HEIGHT_BOTTOM_Y - palmY) / (HEIGHT_BOTTOM_Y - HEIGHT_TOP_Y)),
+      // X кадра уже 0…1: кламп на случай выхода ладони за край.
+      palmX: clamp01(palmX),
       depth: clamp01((handSize - DEPTH_MIN) / (DEPTH_MAX - DEPTH_MIN)),
       openness: clamp01((tipsSpan / handSize - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
       pinchDistance: distance2D(thumbTip, indexTip) / handSize,

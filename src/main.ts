@@ -45,6 +45,7 @@ import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
 import { createBindingsEditor } from '~/presentation/bindings';
 import { createSourceButtons } from '~/presentation/sourceButtons';
+import { createThereminPanel } from '~/presentation/theremin';
 import { pulseHaptic } from '~/infrastructure/haptics';
 import { createFirstHint } from '~/presentation/onboarding';
 import { createNoiseMeter } from '~/presentation/noiseMeter';
@@ -175,6 +176,7 @@ const bindingsEditor = createBindingsEditor({
  * собирается из реестра — новый «ручной» источник появляется сам.
  */
 const sourceButtons = createSourceButtons({ session, registry });
+const thereminPanel = createThereminPanel({ session, port });
 const noiseMeter = createNoiseMeter({ session });
 /**
  * Живой спектр микрофона: буфер анализатора.
@@ -226,7 +228,7 @@ const shell = createShell({
   ],
   more: {
     summary: 'ещё: калибровка, шумомер, привязки',
-    elements: [calibration.element, noiseMeter.element, bindingsEditor.element],
+    elements: [thereminPanel.element, calibration.element, noiseMeter.element, bindingsEditor.element],
   },
 });
 

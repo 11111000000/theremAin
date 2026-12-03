@@ -102,6 +102,7 @@ type HandChannelState = {
   /** Фильтры осей: высота/глубина/раскрытость. */
   readonly filters: {
     height: OneEuroState;
+    x: OneEuroState;
     depth: OneEuroState;
     openness: OneEuroState;
   };
@@ -139,6 +140,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
 
   const handCapability = (prefix: 'right' | 'left', title: string): readonly Capability[] => [
     { channel: `${prefix}.height`, label: `${title}: высота`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.x`, label: `${title}: по горизонтали`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.depth`, label: `${title}: близость`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.openness`, label: `${title}: раскрытие`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.pinch`, label: `${title}: щипок`, kind: 'trigger' },
@@ -161,13 +163,13 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
   const handStates: Record<'right' | 'left', HandChannelState> = {
     right: {
       prefix: 'right',
-      filters: { height: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
+      filters: { height: initialOneEuroState(), x: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
       missingFrames: HAND_GRACE_FRAMES,
       pinching: false,
     },
     left: {
       prefix: 'left',
-      filters: { height: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
+      filters: { height: initialOneEuroState(), x: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
       missingFrames: HAND_GRACE_FRAMES,
       pinching: false,
     },
@@ -249,6 +251,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
         if (state.missingFrames >= HAND_GRACE_FRAMES) {
           emitAxis(`${side}.depth`, 0, 1);
           emitAxis(`${side}.height`, 0, 0);
+          emitAxis(`${side}.x`, 0, 0);
           emitAxis(`${side}.openness`, 0, 0);
           state.pinching = false;
         }
@@ -272,13 +275,16 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       // Оси проходят 1€-фильтр: дрожь трекинга гасится, взмах — нет.
       const nowMs = performance.now();
       const height = filterOneEuro(measurements.height, nowMs, state.filters.height, HAND_ONE_EURO);
+      const x = filterOneEuro(measurements.palmX, nowMs, state.filters.x, HAND_ONE_EURO);
       const depth = filterOneEuro(measurements.depth, nowMs, state.filters.depth, HAND_ONE_EURO);
       const openness = filterOneEuro(measurements.openness, nowMs, state.filters.openness, HAND_ONE_EURO);
       state.filters.height = height.state;
+      state.filters.x = x.state;
       state.filters.depth = depth.state;
       state.filters.openness = openness.state;
 
       emitAxis(`${side}.height`, clamp01(height.value), 1);
+      emitAxis(`${side}.x`, clamp01(x.value), 1);
       emitAxis(`${side}.depth`, clamp01(depth.value), 1);
       emitAxis(`${side}.openness`, clamp01(openness.value), 1);
 

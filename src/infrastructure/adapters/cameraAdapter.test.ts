@@ -278,3 +278,25 @@ describe('cameraAdapter', () => {
     expect(events).toHaveLength(0);
   });
 });
+
+describe('cameraAdapter — горизонтальная ось руки', () => {
+  it('правая рука отдаёт right.x, левая — left.x', async () => {
+    const env = makeEnvironment();
+    const hand21 = openHand();
+    const tracker = makeTracker([
+      [
+        { hand: 'right' as const, landmarks: hand21 },
+        { hand: 'left' as const, landmarks: hand21 },
+      ],
+    ]);
+    const adapter = createCameraAdapter({ tracker });
+    const { ctx, events } = makeContext();
+
+    await adapter.start(ctx);
+    env.tick(1000);
+
+    const channels = events.filter((e) => e.kind === 'axis').map((e) => (e as { channel: string }).channel);
+    expect(channels).toContain('right.x');
+    expect(channels).toContain('left.x');
+  });
+});
