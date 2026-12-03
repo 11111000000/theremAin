@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { BASS_ROOT_MIDI, BASS_SCALE, bassLine, bassNotesInRange } from '~/domain/bass/line';
+import { BASS_ROOT_MIDI, BASS_SCALE, bassLine, bassNotesInRange, bassNotesInCycle } from '~/domain/bass/line';
 import { DEFAULT_GRID } from '~/domain/pattern/loop';
 
 describe('bassLine', () => {
@@ -42,5 +42,22 @@ describe('bassNotesInRange', () => {
   it('вывернутое окно — пусто', () => {
     expect(bassNotesInRange(DEFAULT_GRID, 1, 500, 400)).toEqual([]);
     expect(bassNotesInRange(DEFAULT_GRID, 1, Number.NaN, 400)).toEqual([]);
+  });
+});
+
+describe('bassNotesInCycle — свободный темп', () => {
+  it('четыре доли ЧЕТВЕРТЯМИ ЦИКЛА, сетка не важна', () => {
+    // Цикл 3.2 с (насвистел свободно) — доли по 800 мс, не по сетке.
+    const notes = bassNotesInCycle(1000, 3200, 1000, 4200);
+    expect(notes.map((note) => note.timeMs)).toEqual([1000, 1800, 2600, 3400]);
+    const first = notes[0]!;
+    const second = notes[1]!;
+    // Интервал между нотами — четверть цикла.
+    expect(second.timeMs - first.timeMs).toBe(800);
+  });
+
+  it('короткий цикл — короткие доли, тот же пульс четвертями', () => {
+    const notes = bassNotesInCycle(1000, 520, 1000, 1520);
+    expect(notes.map((note) => note.timeMs)).toEqual([1000, 1130, 1260, 1390]);
   });
 });

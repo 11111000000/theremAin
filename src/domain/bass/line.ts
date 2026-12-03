@@ -24,6 +24,12 @@ export const BASS_STEP_STEPS = 4;
 /** Сколько шагов звучит нота баса. */
 export const BASS_NOTE_STEPS = 3.5;
 
+/** Долей баса в цикле лупа: пульс четвертями самого цикла. */
+export const BASS_BEATS_PER_CYCLE = 4;
+
+/** Длительность ноты баса в долях цикла: чуть короче доли — стаккато. */
+export const BASS_NOTE_BEATS = 0.85;
+
 /** Ступень октавы вверх на сильной доле: такта слышно без акцента. */
 export const BASS_ACCENT_SEMITONES = 7;
 
@@ -118,7 +124,6 @@ export const bassNotesInRange = (
  * рассыпается. Нота на каждой доле цикла; акцент — на первой доле цикла.
  */
 export const bassNotesInCycle = (
-  grid: GridSpec,
   cycleStartMs: number,
   cycleMs: number,
   fromMs: number,
@@ -128,12 +133,14 @@ export const bassNotesInCycle = (
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return [];
   if (!Number.isFinite(cycleMs) || cycleMs <= 0) return [];
 
-  const stepMs = stepDurationMs(grid);
-  const beatMs = stepMs * BASS_STEP_STEPS;
-  const beats = Math.max(1, Math.round(cycleMs / beatMs));
+  // Свободный темп: доли — ЧЕТВЕРТИ САМОГО ЦИКЛА, а не сетки. Человек
+  // насвистел фразу 3.2 с — бас пульсирует четырьмя долями по 800 мс и
+  // никогда не разъезжается с тем, что он слышит.
+  const beatMs = cycleMs / BASS_BEATS_PER_CYCLE;
+  const durationMs = beatMs * BASS_NOTE_BEATS;
 
   const notes: ScheduledBassNote[] = [];
-  for (let beat = 0; beat < beats; beat += 1) {
+  for (let beat = 0; beat < BASS_BEATS_PER_CYCLE; beat += 1) {
     const scaleStep = BASS_SCALE[beat % BASS_SCALE.length] ?? 0;
     const accent = beat === 0 ? BASS_ACCENT_SEMITONES : 0;
     const baseMs = cycleStartMs + beat * beatMs;
@@ -145,7 +152,7 @@ export const bassNotesInCycle = (
         notes.push({
           midi: rootMidi + scaleStep + accent,
           timeMs,
-          durationMs: BASS_NOTE_STEPS * stepMs,
+          durationMs,
         });
       }
     }

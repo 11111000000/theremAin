@@ -31,7 +31,7 @@ import type { Registry } from '~/application/registry';
 import type { Session, SessionState } from '~/application/session';
 import type { ParamBank, ParamId } from '~/domain/params/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
-import { hitSteps, stepsInLoop } from '~/domain/pattern/loop';
+import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
 
 /** Логический размер сцены, px. */
 export const STAGE_WIDTH = 720;
@@ -425,10 +425,12 @@ export const createStage = (options: StageOptions): Stage => {
     }
 
     // ── Таймлайн лупа ────────────────────────────────────────────────
+    // Свободный темп: таймлайн — время цикла, пропорциональное, без сетки.
     const { pattern, recording, playheadMs } = state.rhythm;
-    const totalSteps = stepsInLoop(pattern);
-    const stepMs = stepDurationMs(pattern.grid);
-    const periodMs = totalSteps * stepMs;
+    const closed = pattern.cycleMs > 0;
+    const periodMs = closed
+      ? pattern.cycleMs
+      : stepsInLoop(pattern) * stepDurationMs(pattern.grid);
 
     ctx.fillStyle = COLOR_MUTED;
     ctx.fillText('луп', timeline.x + 12, timeline.y + 18);
@@ -439,29 +441,41 @@ export const createStage = (options: StageOptions): Stage => {
       ctx.fill();
     }
 
-    // Сетка: каждая доля — светлее, каждый шаг — тусклее.
-    for (let step = 0; step < totalSteps; step += 1) {
-      const x = stepX(step, totalSteps, timeline);
-      const isBeat = step % 4 === 0;
-      ctx.strokeStyle = isBeat ? 'rgba(232, 230, 227, 0.22)' : 'rgba(232, 230, 227, 0.08)';
+    // Доли: у закрытого цикла — четверти ЦИКЛА (свободный темп); у открытой
+    // записи — сетка, потому что фазы ещё нет.
+    const beatCount = closed ? 4 : Math.max(1, Math.round(stepsInLoop(pattern) / 4));
+    for (let beat = 0; beat < beatCount; beat += 1) {
+      const x = timeline.x + (beat / beatCount) * timeline.width;
+      ctx.strokeStyle = 'rgba(232, 230, 227, 0.22)';
       ctx.beginPath();
       ctx.moveTo(x, timeline.y + 26);
       ctx.lineTo(x, timeline.y + timeline.height - 22);
       ctx.stroke();
     }
 
-    // Записанные удары: чем сильнее, тем крупнее точка.
-    for (const hit of hitSteps(pattern)) {
-      const x = stepX(hit.step, totalSteps, timeline);
+    // Записанные удары: положение — ФАЗА в цикле, а не шаг сетки. Чем
+    // сильнее, тем крупнее точка.
+    const hitX = (hit: { readonly atMs: number }): number => {
+      if (!closed) {
+        const total = stepsInLoop(pattern);
+        return stepX(stepsInLoop(pattern) > 0 ? Math.floor(phaseInCycle(pattern, hit.atMs) / 4) : 0, total, timeline);
+      }
+      const phase = ((hit.atMs - pattern.cycleStartMs) % pattern.cycleMs + pattern.cycleMs) % pattern.cycleMs;
+      return timeline.x + (phase / pattern.cycleMs) * timeline.width;
+    };
+    for (const hit of pattern.hits) {
       const y = timeline.y + timeline.height / 2;
       ctx.fillStyle = COLOR_INK;
       ctx.beginPath();
-      ctx.arc(x, y, 4 + hit.strength * 6, 0, Math.PI * 2);
+      ctx.arc(hitX(hit), y, 4 + hit.strength * 6, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Бегунок: где цикл прямо сейчас.
-    const headX = playheadX(playheadMs, periodMs, timeline);
+    // Бегунок: где цикл прямо сейчас (фаза playhead в цикле).
+    const headPhase = closed
+      ? ((playheadMs - pattern.cycleStartMs) % pattern.cycleMs + pattern.cycleMs) % pattern.cycleMs
+      : playheadMs;
+    const headX = playheadX(headPhase, periodMs, timeline);
     ctx.strokeStyle = COLOR_REC;
     ctx.lineWidth = 2;
     ctx.beginPath();
