@@ -111,7 +111,7 @@ describe('cameraAdapter', () => {
     const env = makeEnvironment();
     env.getUserMedia.mockRejectedValue(new Error('denied'));
     const tracker = makeTracker();
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, logs } = makeContext();
 
     await adapter.start(ctx);
@@ -123,7 +123,7 @@ describe('cameraAdapter', () => {
   it('модель не загрузилась — камера останавливается', async () => {
     const env = makeEnvironment();
     const tracker = makeTracker([], false);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, logs } = makeContext();
 
     await adapter.start(ctx);
@@ -136,7 +136,7 @@ describe('cameraAdapter', () => {
   it('кадр с рукой отдаёт оси правой руки с полной уверенностью', async () => {
     const env = makeEnvironment();
     const tracker = makeTracker([[{ landmarks: openHand(), hand: 'right' }]]);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, events } = makeContext();
 
     await adapter.start(ctx);
@@ -157,7 +157,7 @@ describe('cameraAdapter', () => {
       { landmarks: openHand(), hand: 'right' },
       { landmarks: openHand(), hand: 'left' },
     ]]);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, events } = makeContext();
 
     await adapter.start(ctx);
@@ -176,7 +176,7 @@ describe('cameraAdapter', () => {
       [], // глитч
       [{ landmarks: openHand(), hand: 'right' }],
     ]);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, events } = makeContext();
 
     await adapter.start(ctx);
@@ -195,7 +195,7 @@ describe('cameraAdapter', () => {
       [{ landmarks: openHand(), hand: 'right' }],
       [], [], [], [], [], [], [], [], [],
     ]);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, events } = makeContext();
 
     await adapter.start(ctx);
@@ -216,7 +216,7 @@ describe('cameraAdapter', () => {
       [{ landmarks: openHand(0.8), hand: 'right' }], // разомкнут
       [{ landmarks: openHand(0.05), hand: 'right' }], // снова замкнут
     ]);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, events } = makeContext();
 
     await adapter.start(ctx);
@@ -235,7 +235,7 @@ describe('cameraAdapter', () => {
   it('частота детекции ограничена 30 fps', async () => {
     const env = makeEnvironment();
     const tracker = makeTracker([[{ landmarks: openHand(), hand: 'right' }]]);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx } = makeContext();
 
     await adapter.start(ctx);
@@ -254,7 +254,7 @@ describe('cameraAdapter', () => {
     const container = { append: vi.fn() };
     (globalThis.document as unknown as { getElementById: ReturnType<typeof vi.fn> }).getElementById
       .mockReturnValue(container);
-    const adapter = createCameraAdapter({ tracker: makeTracker() });
+    const adapter = createCameraAdapter({ tracker: makeTracker(), faceTracker: null });
     const { ctx } = makeContext();
 
     await adapter.start(ctx);
@@ -265,7 +265,7 @@ describe('cameraAdapter', () => {
   it('stop глушит цикл, камеру и трекер', async () => {
     const env = makeEnvironment();
     const tracker = makeTracker([[{ landmarks: openHand(), hand: 'right' }]]);
-    const adapter = createCameraAdapter({ tracker });
+    const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx, events } = makeContext();
 
     await adapter.start(ctx);
