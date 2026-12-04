@@ -168,7 +168,14 @@ body {
   font-size: 2.4rem;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
-  min-height: 1.2em;
+  /* Стабильный бокс: имя ноты бывает разной ширины (♯ — фолбэк-шрифт),
+     и без фиксированной высоты весь экран «дышал» на каждой ноте. */
+  height: 1.25em;
+  min-width: 9ch;
+  white-space: nowrap;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
 }
 
 .hud__level {
@@ -260,6 +267,7 @@ body {
   color: var(--muted);
   font-size: 0.78rem;
   text-align: center;
+  min-height: 1.2em;
 }
 
 .patch {
@@ -327,6 +335,7 @@ body {
 .rhythmPanel__report {
   color: var(--muted);
   font-size: 0.82rem;
+  min-height: 1.2em;
 }
 
 .rhythmPanel__styles {
@@ -485,6 +494,30 @@ body {
   gap: 0.4rem;
 }
 
+/* ── Терменвокс ─────────────────────────────────────────────────────── */
+
+.theremin {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.theremin .hud__button {
+  width: 100%;
+  padding: 0.6rem 1rem;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.theremin__hints {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.theremin__hint {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 /* ── «Ещё» ─────────────────────────────────────────────────────────── */
 
 .more {
@@ -523,12 +556,78 @@ body {
 /* ── Телефон ────────────────────────────────────────────────────────── */
 
 @media (max-width: 30rem) {
+  /* Телефон: всё главное — на одном экране без прокрутки. Плотные
+     отступы, компактная шапка, крупные цели нажатия (≥ 2.4rem). */
   .app {
-    padding: 1rem 0.75rem 3rem;
+    gap: 0.5rem;
+    padding: 0.5rem 0.6rem 2rem;
+    max-width: none;
+  }
+
+  .app__head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .app__title {
+    font-size: 1.05rem;
+  }
+
+  .app__lede {
+    font-size: 0.72rem;
+    text-align: right;
+  }
+
+  .card {
+    gap: 0.45rem;
+    padding: 0.6rem 0.7rem 0.7rem;
+    border-radius: 10px;
+  }
+
+  .hud {
+    gap: 0.35rem;
+  }
+
+  .hud__note {
+    font-size: 2rem;
+  }
+
+  .hud__level {
+    width: 100%;
+  }
+
+  .btn,
+  .hud__button,
+  .stage__button,
+  .chip {
+    padding: 0.55rem 1rem;
+    font-size: 0.95rem;
+    min-height: 2.4rem;
+  }
+
+  .controls,
+  .stage,
+  .rhythmPanel,
+  .camera {
+    gap: 0.45rem;
   }
 
   .rhythmPanel__bpm {
     font-size: 1.8rem;
+  }
+
+  .hint {
+    padding: 0.45rem 0.6rem;
+  }
+
+  .hint__text {
+    font-size: 0.8rem;
+  }
+
+  .theremin__hint {
+    font-size: 0.72rem;
   }
 
   .patch__row {
