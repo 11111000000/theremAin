@@ -402,6 +402,23 @@ describe('micAdapter — быстрая высота', () => {
     expect(fast?.label).toBe('Высота звука (быстро)');
   });
 
+  it('в лад: нота вне ступеней прилипает к ближайшей (B4 → C5 до-пентатоники)', async () => {
+    const events: InputEvent[] = [];
+    const adapter = createMicAdapter({
+      scaleHolder: { get: () => ({ kind: 'pentatonic', tonic: 0 }) },
+    });
+    await adapter.start(createContext(events));
+
+    captureMock.onLevel?.(levelFrame(120));
+    captureMock.onPitch?.(pitchFrame(493.88, 120)); // си B4 = MIDI 71
+
+    const fast = eventsOf(events, 'mic.pitchFast');
+    const event = fast[0];
+    if (event === undefined || event.kind !== 'axis') throw new Error('ожидалась ось высоты');
+    // Си вне до-пентатоники — прилипает к до C5 (72).
+    expect(event.value).toBeCloseTo(pitchToUnit(72, DEFAULT_PITCH_TUNE), 5);
+  });
+
   it('высота приходит событием по каналу mic.pitchFast', async () => {
     const events: InputEvent[] = [];
     const adapter = createMicAdapter();
