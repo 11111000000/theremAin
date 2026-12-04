@@ -207,7 +207,9 @@ const firstHint = createFirstHint({ session });
  */
 const controls = document.createElement('div');
 controls.className = 'controls';
-controls.append(firstHint.element, hud.element, sourceButtons.element, problem);
+// Терменвокс — главный режим на камере, и его кнопка должна быть видна
+// сразу, а не в свёрнутом «ещё»: пользователь искал её и не находил.
+controls.append(firstHint.element, hud.element, thereminPanel.element, sourceButtons.element, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».
@@ -228,7 +230,7 @@ const shell = createShell({
   ],
   more: {
     summary: 'ещё: калибровка, шумомер, привязки',
-    elements: [thereminPanel.element, calibration.element, noiseMeter.element, bindingsEditor.element],
+    elements: [calibration.element, noiseMeter.element, bindingsEditor.element],
   },
 });
 
