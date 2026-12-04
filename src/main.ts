@@ -27,6 +27,7 @@
  */
 import { createRegistry } from '~/application/registry';
 import { loadPitchRange } from '~/application/calibration';
+import { createScaleHolder, loadScaleSetting, saveScaleSetting } from '~/application/scaleSnap';
 import { createHarmony } from '~/application/harmony';
 import { createBassDriver } from '~/application/bassDriver';
 import { createSession } from '~/application/session';
@@ -46,6 +47,7 @@ import { createHud } from '~/presentation/hud';
 import { createBindingsEditor } from '~/presentation/bindings';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { createThereminPanel } from '~/presentation/theremin';
+import { createScaleToggle } from '~/presentation/scaleToggle';
 import { pulseHaptic } from '~/infrastructure/haptics';
 import { createFirstHint } from '~/presentation/onboarding';
 import { createNoiseMeter } from '~/presentation/noiseMeter';
@@ -93,7 +95,13 @@ const port: SoundPort = {
 // Калибровка высоты: если она есть, трекер, шкала оси и параметр голоса
 // сужаются вместе. Нет калибровки — штатный диапазон 150…2500 Гц.
 const calibrationRange = loadPitchRange();
-const registry = createRegistry(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
+// Лад («всегда в лад»): холдер читается адаптером микрофона каждый кадр
+// высоты — переключение действует сразу, без перезапуска источника.
+const scaleHolder = createScaleHolder(loadScaleSetting());
+const registry = createRegistry({
+  ...(calibrationRange === null ? {} : { pitchRange: calibrationRange }),
+  scaleHolder,
+});
 const params = createDefaultParamBank(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
 // Гармония — партнёр под свистом: держит квинту ниже устойчивой ноты и
 // отпускает, когда человек замолчал.
@@ -209,7 +217,8 @@ const controls = document.createElement('div');
 controls.className = 'controls';
 // Терменвокс — главный режим на камере, и его кнопка должна быть видна
 // сразу, а не в свёрнутом «ещё»: пользователь искал её и не находил.
-controls.append(firstHint.element, hud.element, thereminPanel.element, sourceButtons.element, problem);
+const scaleToggle = createScaleToggle({ holder: scaleHolder, save: saveScaleSetting });
+controls.append(firstHint.element, hud.element, thereminPanel.element, scaleToggle.element, sourceButtons.element, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».

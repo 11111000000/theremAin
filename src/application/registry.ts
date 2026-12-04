@@ -24,6 +24,7 @@ import { createCameraAdapter } from '~/infrastructure/adapters/cameraAdapter';
 import { createGamepadAdapter } from '~/infrastructure/adapters/gamepadAdapter';
 import { createMidiAdapter } from '~/infrastructure/adapters/midiAdapter';
 import { createLightAdapter } from '~/infrastructure/adapters/lightAdapter';
+import type { ScaleSetting } from '~/domain/audio/scale';
 
 export type Registry = {
   /** Источники входа: их сессия запускает и останавливает. */
@@ -178,13 +179,22 @@ export const createRegistry = (options?: {
    * микрофона совпадает с диапазоном параметра голоса (см. bank.ts).
    */
   readonly pitchRange?: PitchRange;
+  /**
+   * Живой лад («всегда в лад»): адаптер микрофона читает настройку каждый
+   * кадр высоты, переключение действует сразу.
+   */
+  readonly scaleHolder?: { readonly get: () => ScaleSetting };
 }): Registry => {
   const range = options?.pitchRange;
   const pitchTune = range === undefined
     ? undefined
     : { ...DEFAULT_PITCH_TUNE, minHz: range.minHz, maxHz: range.maxHz };
+  const scaleHolder = options?.scaleHolder;
   const adapters: readonly InputAdapter[] = [
-    createMicAdapter(pitchTune === undefined ? undefined : { pitchTune }),
+    createMicAdapter({
+      ...(pitchTune === undefined ? {} : { pitchTune }),
+      ...(scaleHolder === undefined ? {} : { scaleHolder }),
+    }),
     createPointerAdapter(),
     createKeysAdapter(),
     createMotionAdapter(),

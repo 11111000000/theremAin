@@ -65,6 +65,8 @@ import type { VibratoSample } from '~/domain/audio/features';
 import { midiScaleFromHz, midiToUnit } from '~/domain/audio/noteMath';
 import { DEFAULT_PITCH_TUNE, closePitchNote, feedPitchFrame, initialPitchTrackerState } from '~/domain/audio/pitchTracker';
 import type { PitchTrackerState, PitchTrackerTune } from '~/domain/audio/pitchTracker';
+import { snapMidi } from '~/domain/audio/scale';
+import type { ScaleSetting } from '~/domain/audio/scale';
 import type { LevelFrame, TrackedNote } from '~/domain/audio/types';
 import type {
   AdapterContext,
@@ -88,6 +90,12 @@ export type MicAdapterOptions = {
   readonly pitchTune?: PitchTrackerTune;
   /** Настройки детектора ударов. */
   readonly onsetTune?: OnsetDetectorTune;
+  /**
+   * Живой лад: адаптер читает настройку на каждом кадре высоты, поэтому
+   * переключение в интерфейсе действует сразу — без пересоздания адаптера
+   * и перезапуска микрофона. Без холдера — «свободно».
+   */
+  readonly scaleHolder?: { readonly get: () => ScaleSetting };
 };
 
 /**
@@ -285,14 +293,29 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
    * и привязка к сетке должна знать, когда звук закончился, а не когда он
    * начался.
    */
+  /**
+   * Привязать ноту к ладу.
+   *
+   * Центы пересчитываются относительно ПРИЛИПШЕЙ ноты: иначе после прилипа
+   * индикатор показывал бы отклонение от прежней, несуществующей ноты.
+   * Вибрато остаётся сырым — прилипание не отменяет выразительность.
+   */
+  const snapNote = (midi: number, cents: number): { readonly midi: number; readonly cents: number } => {
+    const scale = options?.scaleHolder?.get();
+    if (scale === undefined) return { midi, cents };
+    const snapped = snapMidi(midi, scale);
+    return { midi: snapped, cents: cents + (midi - snapped) * 100 };
+  };
+
   const emitNote = (note: TrackedNote): void => {
+    const snapped = snapNote(note.midi, note.cents);
     const event: NoteEvent = {
       kind: 'note',
       source: sourceId,
       channel: 'mic.note',
       tsMs: note.startMs + note.durationMs,
-      midi: note.midi,
-      cents: note.cents,
+      midi: snapped.midi,
+      cents: snapped.cents,
       startMs: note.startMs,
       durationMs: note.durationMs,
       vibratoCents: note.vibratoCents,
@@ -389,9 +412,10 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
       }
 
       if (pitchUpdate.smoothedMidi !== null) {
+        const smoothed = snapNote(pitchUpdate.smoothedMidi, 0);
         emitAxis(
           'mic.pitch',
-          pitchToUnit(pitchUpdate.smoothedMidi, pitchTune),
+          pitchToUnit(smoothed.midi, pitchTune),
           pitch.timestampMs,
           pitch.clarity,
         );
@@ -405,9 +429,10 @@ export const createMicAdapter = (options?: MicAdapterOptions): InputAdapter => {
       // догоняет свист за десятки миллисекунд (FR-01). Голос привязывают к
       // ней, индикатор ноты — к сглаженной.
       if (pitchUpdate.fastMidi !== null) {
+        const fast = snapNote(pitchUpdate.fastMidi, 0);
         emitAxis(
           'mic.pitchFast',
-          pitchToUnit(pitchUpdate.fastMidi, pitchTune),
+          pitchToUnit(fast.midi, pitchTune),
           pitch.timestampMs,
           pitch.clarity,
         );
