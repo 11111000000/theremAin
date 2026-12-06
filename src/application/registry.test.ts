@@ -20,6 +20,7 @@ const EXPECTED_BINDINGS: readonly {
 }[] = [
   { channel: 'mic.pitchFast', target: 'voice.pitch', priority: 10, deadzone: 0 },
   { channel: 'mic.level', target: 'voice.level', priority: 5, deadzone: 0.05 },
+  { channel: 'mic.breath', target: 'voice.level', priority: 5, deadzone: 0.05 },
   { channel: 'mic.centroid', target: 'tone.cutoff', priority: 5, deadzone: 0.05 },
   { channel: 'mic.breath', target: 'voice.noise', priority: 5, deadzone: 0.05 },
   { channel: 'mic.vibrato', target: 'voice.vibratoDepth', priority: 5, deadzone: 0.05 },

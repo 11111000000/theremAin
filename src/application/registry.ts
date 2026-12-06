@@ -142,6 +142,11 @@ const makeActionBinding = (
 const defaultBindings = (source: SourceId): readonly Binding[] => [
   makeBinding(source, 'mic.pitchFast', 'voice.pitch', PITCH_PRIORITY, pitchTransform),
   makeBinding(source, 'mic.level', 'voice.level', DEFAULT_PRIORITY, defaultTransform),
+  // Дыхание — вторая дорога к громкости (IDEAS §3): свист и дыхание
+  // складываются (INPUT-BUS §8, режим «сложить»), и вдох даёт крещендо
+  // поверх громкости свиста. Мёртвая зона 5 % гасит фоновое шуханье,
+  // self-sound защита — петлю «услышал себя — задышал громче».
+  makeBinding(source, 'mic.breath', 'voice.level', DEFAULT_PRIORITY, defaultTransform),
   makeBinding(source, 'mic.centroid', 'tone.cutoff', DEFAULT_PRIORITY, defaultTransform),
   makeBinding(source, 'mic.breath', 'voice.noise', DEFAULT_PRIORITY, defaultTransform),
   makeBinding(source, 'mic.vibrato', 'voice.vibratoDepth', DEFAULT_PRIORITY, defaultTransform),

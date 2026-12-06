@@ -136,6 +136,14 @@ body {
   font-weight: 600;
 }
 
+.presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  justify-content: center;
+  margin: 0.3rem 0;
+}
+
 .field,
 .bindings__select,
 .bindings__input,
