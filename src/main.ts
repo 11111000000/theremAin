@@ -48,6 +48,7 @@ import { createBindingsEditor } from '~/presentation/bindings';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { createThereminPanel } from '~/presentation/theremin';
 import { createScaleToggle } from '~/presentation/scaleToggle';
+import { createTonePresets } from '~/presentation/tonePresets';
 import { pulseHaptic } from '~/infrastructure/haptics';
 import { createFirstHint } from '~/presentation/onboarding';
 import { createNoiseMeter } from '~/presentation/noiseMeter';
@@ -218,7 +219,15 @@ controls.className = 'controls';
 // Терменвокс — главный режим на камере, и его кнопка должна быть видна
 // сразу, а не в свёрнутом «ещё»: пользователь искал её и не находил.
 const scaleToggle = createScaleToggle({ holder: scaleHolder, save: saveScaleSetting });
-controls.append(firstHint.element, hud.element, thereminPanel.element, scaleToggle.element, sourceButtons.element, problem);
+// Пресеты тембра — рядом с ладом: оба решают «как звучит», одним тапом.
+const tonePresets = createTonePresets({
+  onApply: (preset) => {
+    for (const [id, value] of Object.entries(preset.values)) {
+      port.applyParam(id, value);
+    }
+  },
+});
+controls.append(firstHint.element, hud.element, thereminPanel.element, scaleToggle.element, tonePresets.element, sourceButtons.element, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».
