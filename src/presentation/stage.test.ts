@@ -2,15 +2,51 @@ import { describe, expect, it } from 'vitest';
 
 import {
   fieldMarker,
+  handOrb,
+  loopStatusText,
   noteY,
   patchRows,
   playheadX,
+  soundingNote,
   spectrumCurve,
   stageLayout,
   stepX,
 } from '~/presentation/stage';
 import { createRegistry } from '~/application/registry';
 import { createDefaultParamBank } from '~/domain/params/bank';
+import type { SessionState } from '~/application/session';
+import type { Point3 } from '~/domain/bus/types';
+import { emptyLoop } from '~/domain/pattern/loop';
+import { buildTimingReport } from '~/domain/timing/grade';
+
+const makeState = (overrides: {
+  params?: ReadonlyMap<string, number>;
+  note?: SessionState['note'];
+  rhythm?: Partial<SessionState['rhythm']>;
+} = {}): SessionState => ({
+  mode: 'idle',
+  channels: new Map<string, number>(),
+  note: overrides.note ?? null,
+  notes: [],
+  log: [],
+  params: overrides.params ?? new Map<string, number>(),
+  sources: new Map<string, boolean>(),
+  rhythm: {
+    pattern: emptyLoop(2),
+    lastHit: null,
+    report: buildTimingReport([]),
+    melodyNotes: 0,
+    tempoBpm: 120,
+    detectedBpm: null,
+    tempoConfidence: 0,
+    styleGuess: null,
+    style: 'straight',
+    recording: false,
+    playheadMs: 0,
+    ...overrides.rhythm,
+  },
+  points: new Map<string, readonly Point3[]>(),
+});
 
 describe('сцена', () => {
   const layout = stageLayout(720, 320);
@@ -43,6 +79,20 @@ describe('сцена', () => {
     const last = stepX(31, 32, layout.timeline);
     expect(first).toBeLessThan(last);
     expect(last).toBeLessThanOrEqual(layout.timeline.x + layout.timeline.width);
+  });
+
+  it('орба руки: поднятая рука — выше, правая и левая не совпадают', () => {
+    const up = handOrb(1, 'right', layout.field);
+    const down = handOrb(0, 'right', layout.field);
+    const left = handOrb(0.5, 'left', layout.field);
+    expect(up.y).toBeLessThan(down.y);
+    expect(left.x).toBeGreaterThan(up.x);
+  });
+
+  it('орба руки без сигнала тускнеет к полу', () => {
+    const orb = handOrb(undefined, 'right', layout.field);
+    expect(orb.active).toBe(false);
+    expect(orb.y).toBeGreaterThan(layout.field.y + layout.field.height - 30);
   });
 
   it('Y ноты совпадает с Y точки: гармония и голос на одном поле', () => {
@@ -97,5 +147,36 @@ describe('патч источник → параметр', () => {
     const action = rows.find((row) => row.isAction);
     expect(action?.from).toBe('mic.hit');
     expect(action?.to).toBe('перкуссия');
+  });
+
+  it('звучащая нота: применённый параметр важнее оси', () => {
+    const byPitch = soundingNote(makeState({
+      params: new Map([['voice.pitch', 69]]),
+      note: { midi: 60, name: 'C4', cents: 0 },
+    }));
+    expect(byPitch?.text).toBe('A4');
+
+    const byAxis = soundingNote(makeState({
+      note: { midi: 60, name: 'C4', cents: 7 },
+    }));
+    expect(byAxis?.text).toBe('C4');
+    expect(byAxis?.cents).toBe(7);
+
+    expect(soundingNote(makeState())).toBeNull();
+  });
+
+  it('статус лупа объясняет, что происходит с ритмом', () => {
+    const empty = loopStatusText(makeState().rhythm);
+    expect(empty).toContain('НАЧНУ С ПЕРВОГО УДАРА');
+
+    const open = loopStatusText(makeState({
+      rhythm: { pattern: { ...emptyLoop(2), hits: [{ atMs: 100, strength: 1 }] } },
+    }).rhythm);
+    expect(open).toContain('ЗАПИСЫВАЮ');
+
+    const closed = loopStatusText(makeState({
+      rhythm: { pattern: { ...emptyLoop(2), cycleMs: 2000, cycleStartMs: 0, hits: [{ atMs: 100, strength: 1 }] } },
+    }).rhythm);
+    expect(closed).toContain('ЛУП ЗАМКНУТ');
   });
 });
