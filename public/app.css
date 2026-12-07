@@ -14,12 +14,13 @@
 
 :root {
   color-scheme: dark;
-  --bg: #14130f;
-  --card: #1b1a15;
-  --fg: #e8e6e3;
-  --muted: #9a958e;
-  --border: #2c2a24;
-  --accent: #e8e6e3;
+  /* Космос: глубокий холодный фон, свет — циан и фиолет. */
+  --bg: #07080f;
+  --card: rgba(13, 16, 28, 0.72);
+  --fg: #eaf7ff;
+  --muted: #9eb2cc;
+  --border: rgba(126, 240, 255, 0.16);
+  --accent: #7ef0ff;
   --gap: 0.75rem;
   --radius: 14px;
 }
@@ -28,13 +29,34 @@
   box-sizing: border-box;
 }
 
+html {
+  background: var(--bg);
+}
+
 body {
   margin: 0;
   min-height: 100dvh;
-  background: var(--bg);
+  background: transparent;
   color: var(--fg);
   font: 16px/1.55 system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-text-size-adjust: 100%;
+  overflow-x: hidden;
+}
+
+/* Звёздное небо за приложением: canvas, положение fixed. */
+.cosmos {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  z-index: 0;
+  pointer-events: none;
+}
+
+/* Приложение — над небом: космос виден сквозь стекло карточек. */
+#app {
+  position: relative;
+  z-index: 1;
 }
 
 /* ── Каркас ─────────────────────────────────────────────────────────── */
@@ -73,6 +95,9 @@ body {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 0 32px rgba(64, 56, 140, 0.14), inset 0 1px 0 rgba(234, 247, 255, 0.05);
 }
 
 .card__title {
@@ -88,6 +113,17 @@ body {
   margin: 0;
   color: var(--muted);
   font-size: 0.8rem;
+}
+
+
+/* ── Сцена: свет инструмента ───────────────────────────────────────── */
+
+.stage {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: rgba(7, 8, 15, 0.35);
+  box-shadow: 0 0 40px rgba(126, 240, 255, 0.08);
+  overflow: hidden;
 }
 
 /* ── Кнопки и поля ──────────────────────────────────────────────────── */

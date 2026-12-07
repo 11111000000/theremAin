@@ -31,6 +31,7 @@ import type { Registry } from '~/application/registry';
 import type { Session, SessionState } from '~/application/session';
 import type { ParamBank, ParamId } from '~/domain/params/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
+import { centsFromMidi } from '~/domain/audio/noteMath';
 import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
 
 /** Логический размер сцены, px. */
@@ -133,6 +134,67 @@ export const spectrumCurve = (
   return points;
 };
 
+/**
+ * Орб руки на поле высоты.
+ *
+ * Обе руки видны всегда, когда камера их держит: правая — холодный свет,
+ * левая — тёплый. Высота оси 0…1 ложится на поле так же, как нота:
+ * поднятая рука — выше на экране.
+ */
+export const handOrb = (
+  height: number | undefined,
+  side: 'right' | 'left',
+  bounds: Bounds,
+): { readonly x: number; readonly y: number; readonly active: boolean } => {
+  if (height === undefined || !Number.isFinite(height)) {
+    // Руки нет: орб тускнеет к полу, но остаётся на месте — видно, откуда
+    // она пропала, а не «что-то исчезло».
+    const resting = side === 'right' ? 0.26 : 0.74;
+    return { x: bounds.x + bounds.width * resting, y: bounds.y + bounds.height - 24, active: false };
+  }
+  const clamped = Math.min(Math.max(height, 0), 1);
+  const resting = side === 'right' ? 0.26 : 0.74;
+  return {
+    x: bounds.x + bounds.width * resting,
+    y: bounds.y + bounds.height - 24 - clamped * (bounds.height - 48),
+    active: true,
+  };
+};
+
+/**
+ * Нота, которая звучит прямо сейчас.
+ *
+ * Приоритет — применённый параметр `voice.pitch`: это честный «что слышно»,
+ * независимо от того, кто ведёт высоту (свист, рука, клавиша). Нота из оси
+  * высоты — запас, пока привязка не сработала.
+ */
+export const soundingNote = (
+  state: SessionState,
+): { readonly text: string; readonly cents: number } | null => {
+  const appliedPitch = state.params.get('voice.pitch');
+  if (appliedPitch !== undefined && Number.isFinite(appliedPitch)) {
+    return { text: noteLabel(appliedPitch), cents: centsFromMidi(appliedPitch) };
+  }
+  if (state.note !== null) return { text: state.note.name, cents: state.note.cents };
+  return null;
+};
+
+/**
+ * Статус лупа — одна строка, которая отвечает на вопрос «что происходит с
+ * моим ритмом»: стучу — записываю; замолчал — луп замкнулся и повторяется.
+ */
+export const loopStatusText = (
+  rhythm: SessionState['rhythm'],
+): string => {
+  const open = rhythm.pattern.cycleMs <= 0;
+  if (open) {
+    return rhythm.pattern.hits.length > 0
+      ? `СТУЧИ — ЗАПИСЫВАЮ · ${rhythm.pattern.hits.length}`
+      : 'СТУЧИ — НАЧНУ С ПЕРВОГО УДАРА';
+  }
+  return `ЛУП ЗАМКНУТ · ${rhythm.pattern.hits.length} УДАРОВ`;
+};
+
 export type StageOptions = {
   readonly session: Session;
   readonly registry: Registry;
@@ -192,13 +254,16 @@ export type Stage = {
   readonly destroy: () => void;
 };
 
-/** Цвета сцены: тёплый фон, холодная подпись, акцент — запись. */
-const COLOR_FIELD = '#1a1814';
-const COLOR_TIMELINE = '#161512';
-const COLOR_INK = '#e8e6e3';
-const COLOR_MUTED = 'rgba(154, 149, 142, 0.9)';
-const COLOR_REC = '#d4574a';
-const COLOR_HARMONY = 'rgba(154, 149, 142, 0.85)';
+/** Палитра сцены: космос — глубокий фон, свет — акценты. */
+const COLOR_FIELD = 'rgba(10, 12, 22, 0.62)';
+const COLOR_TIMELINE = 'rgba(8, 10, 18, 0.62)';
+const COLOR_INK = '#eaf7ff';
+const COLOR_MUTED = 'rgba(158, 178, 204, 0.9)';
+const COLOR_REC = '#ff6b5e';
+const COLOR_HARMONY = '#b48cff';
+const COLOR_VOICE = '#7ef0ff';
+const COLOR_HAND_RIGHT = '#7ef0ff';
+const COLOR_HAND_LEFT = '#ffc46b';
 
 /** Создать сцену над сессией. */
 export const createStage = (options: StageOptions): Stage => {
@@ -360,7 +425,7 @@ export const createStage = (options: StageOptions): Stage => {
     ctx.fillRect(timeline.x, timeline.y, timeline.width, timeline.height);
 
     // ── Поле высоты ──────────────────────────────────────────────────
-    ctx.strokeStyle = 'rgba(232, 230, 227, 0.10)';
+    ctx.strokeStyle = 'rgba(126, 240, 255, 0.10)';
     ctx.lineWidth = 1;
     for (let i = 0; i <= 4; i += 1) {
       const y = field.y + 24 + (i / 4) * (field.height - 48);
@@ -379,17 +444,45 @@ export const createStage = (options: StageOptions): Stage => {
     if (spectrum !== null && spectrum.length > 0) {
       const points = spectrumCurve(spectrum, field);
       if (points.length > 1) {
-        ctx.strokeStyle = 'rgba(212, 87, 74, 0.55)';
-        ctx.lineWidth = 1.5;
+        // Аврора: спектр — живой свет, а не линия на приборе.
+        const aurora = ctx.createLinearGradient(field.x, 0, field.x + field.width, 0);
+        aurora.addColorStop(0, 'rgba(126, 240, 255, 0.6)');
+        aurora.addColorStop(0.6, 'rgba(180, 140, 255, 0.55)');
+        aurora.addColorStop(1, 'rgba(255, 196, 107, 0.5)');
+        ctx.strokeStyle = aurora;
+        ctx.lineWidth = 1.8;
+        ctx.shadowColor = 'rgba(126, 240, 255, 0.5)';
+        ctx.shadowBlur = 8;
         ctx.beginPath();
         ctx.moveTo(points[0]?.x ?? 0, points[0]?.y ?? 0);
         for (const point of points) ctx.lineTo(point.x, point.y);
         ctx.stroke();
+        ctx.shadowBlur = 0;
       }
     }
 
     const level = state.channels.get('mic.level') ?? 0;
     const marker = fieldMarker(state.note?.midi ?? null, level, field, pitchScale);
+
+    // ── Обе руки: холодная и тёплая орбы ─────────────────────────────
+    // Камера держит две руки, и обе должны быть видны: человек играет
+    // двумя, а видит — тоже двумя.
+    const hands: readonly { side: 'right' | 'left'; height: number | undefined; color: string }[] = [
+      { side: 'right', height: state.channels.get('right.height'), color: COLOR_HAND_RIGHT },
+      { side: 'left', height: state.channels.get('left.height'), color: COLOR_HAND_LEFT },
+    ];
+    for (const hand of hands) {
+      const orb = handOrb(hand.height, hand.side, field);
+      ctx.globalAlpha = orb.active ? 1 : 0.28;
+      ctx.fillStyle = hand.color;
+      ctx.shadowColor = hand.color;
+      ctx.shadowBlur = orb.active ? 16 : 0;
+      ctx.beginPath();
+      ctx.arc(orb.x, orb.y, orb.active ? 8 : 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
+    }
 
     // ── Гармония: чем приложение подыгрывает ────────────────────────
     const harmonyMidi = options.harmony?.state().activeMidi ?? null;
@@ -403,20 +496,30 @@ export const createStage = (options: StageOptions): Stage => {
       ctx.lineTo(marker.x, harmonyY);
       ctx.stroke();
       ctx.fillStyle = COLOR_HARMONY;
+      ctx.shadowColor = COLOR_HARMONY;
+      ctx.shadowBlur = 12;
       ctx.beginPath();
       ctx.arc(marker.x, harmonyY, 6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
     }
 
     if (marker.active) {
-      ctx.fillStyle = COLOR_INK;
+      // Голос — светящаяся орба с гало: «звук» на экране, а не точка.
+      const halo = ctx.createRadialGradient(marker.x, marker.y, 2, marker.x, marker.y, 22);
+      halo.addColorStop(0, 'rgba(126, 240, 255, 0.85)');
+      halo.addColorStop(1, 'rgba(126, 240, 255, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(marker.x, marker.y, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = COLOR_VOICE;
+      ctx.shadowColor = COLOR_VOICE;
+      ctx.shadowBlur = 18;
       ctx.beginPath();
       ctx.arc(marker.x, marker.y, 9, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = 'rgba(232, 230, 227, 0.35)';
-      ctx.beginPath();
-      ctx.arc(marker.x, marker.y, 16, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.shadowBlur = 0;
     } else {
       ctx.strokeStyle = 'rgba(154, 149, 142, 0.6)';
       ctx.beginPath();
@@ -432,13 +535,25 @@ export const createStage = (options: StageOptions): Stage => {
       ? pattern.cycleMs
       : stepsInLoop(pattern) * stepDurationMs(pattern.grid);
 
+    // Статус — главный ответ на «что с моим ритмом»: строка светится и
+    // меняется в момент замыкания цикла, а не прячется в панели ниже.
+    ctx.fillStyle = closed ? COLOR_VOICE : COLOR_REC;
+    ctx.font = '600 12px system-ui, sans-serif';
+    ctx.fillText(loopStatusText(state.rhythm), timeline.x + 12, timeline.y + 20);
     ctx.fillStyle = COLOR_MUTED;
-    ctx.fillText('луп', timeline.x + 12, timeline.y + 18);
+    ctx.font = '11px system-ui, sans-serif';
+    ctx.fillText(`${Math.round(state.rhythm.tempoBpm)} BPM`, timeline.x + 12, timeline.y + timeline.height - 10);
     if (recording) {
+      const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 180);
+      ctx.globalAlpha = pulse;
       ctx.fillStyle = COLOR_REC;
+      ctx.shadowColor = COLOR_REC;
+      ctx.shadowBlur = 10;
       ctx.beginPath();
       ctx.arc(timeline.x + timeline.width - 22, timeline.y + 14, 5, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
+      ctx.globalAlpha = 1;
     }
 
     // Доли: у закрытого цикла — четверти ЦИКЛА (свободный темп); у открытой
@@ -466,9 +581,12 @@ export const createStage = (options: StageOptions): Stage => {
     for (const hit of pattern.hits) {
       const y = timeline.y + timeline.height / 2;
       ctx.fillStyle = COLOR_INK;
+      ctx.shadowColor = COLOR_VOICE;
+      ctx.shadowBlur = 9;
       ctx.beginPath();
       ctx.arc(hitX(hit), y, 4 + hit.strength * 6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.shadowBlur = 0;
     }
 
     // Бегунок: где цикл прямо сейчас (фаза playhead в цикле).
@@ -478,10 +596,38 @@ export const createStage = (options: StageOptions): Stage => {
     const headX = playheadX(headPhase, periodMs, timeline);
     ctx.strokeStyle = COLOR_REC;
     ctx.lineWidth = 2;
+    ctx.shadowColor = COLOR_REC;
+    ctx.shadowBlur = 8;
     ctx.beginPath();
     ctx.moveTo(headX, timeline.y + 24);
     ctx.lineTo(headX, timeline.y + timeline.height - 20);
     ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // ── Большая нота: что звучит прямо сейчас ──────────────────────
+    const sounding = soundingNote(state);
+    if (sounding !== null) {
+      const centerX = field.x + field.width / 2;
+      const centerY = field.y + field.height * 0.42;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = COLOR_INK;
+      ctx.shadowColor = COLOR_VOICE;
+      ctx.shadowBlur = 24;
+      ctx.font = `700 ${Math.round(field.width * 0.17)}px system-ui, sans-serif`;
+      ctx.fillText(sounding.text, centerX, centerY);
+      ctx.shadowBlur = 0;
+      ctx.font = '600 13px system-ui, sans-serif';
+      ctx.fillStyle = COLOR_MUTED;
+      const sign = sounding.cents >= 0 ? '+' : '−';
+      ctx.fillText(`${sign}${Math.abs(Math.round(sounding.cents))}¢`, centerX, centerY + 22);
+      ctx.textAlign = 'left';
+    } else {
+      ctx.textAlign = 'center';
+      ctx.fillStyle = COLOR_MUTED;
+      ctx.font = '600 15px system-ui, sans-serif';
+      ctx.fillText('подай сигнал', field.x + field.width / 2, field.y + field.height * 0.42);
+      ctx.textAlign = 'left';
+    }
 
     // ── Патч и подписи ──────────────────────────────────────────────
     renderPatch(state);

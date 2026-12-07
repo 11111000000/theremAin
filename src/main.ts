@@ -54,6 +54,7 @@ import { createFirstHint } from '~/presentation/onboarding';
 import { createNoiseMeter } from '~/presentation/noiseMeter';
 import { createCameraPanel } from '~/presentation/cameraPanel';
 import { createStage } from '~/presentation/stage';
+import { createCosmos } from '~/presentation/cosmos';
 import { createCalibration } from '~/presentation/calibration';
 import { createRhythmPanel } from '~/presentation/rhythmPanel';
 import { createShell } from '~/presentation/shell';
@@ -254,8 +255,12 @@ const shell = createShell({
 
 const root = document.querySelector<HTMLElement>('#app');
 
+// Космос за инструментом: небо живёт за приложением и не мешает вводу.
+const cosmos = createCosmos();
+
 if (root !== null) {
   root.append(shell.element);
+  document.body.append(cosmos.element);
 } else {
   showProblem('Страница сломана: нет #app, приложению некуда встать.');
 }
