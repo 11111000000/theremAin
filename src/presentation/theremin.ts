@@ -14,6 +14,7 @@
  */
 
 import type { Binding } from '~/domain/binding/types';
+import type { ParamId } from '~/domain/params/types';
 import { defaultTransform } from '~/domain/binding/types';
 
 /** Приоритет терменвокс-привязок: выше свиста (10) и ритма. */
@@ -80,8 +81,17 @@ export type ThereminPanelOptions = {
   };
   /** Порт: терменвоксу нужен длинный портаменто и живое вибрато. */
   readonly port: {
-    readonly applyParam: (id: string, value: number) => void;
+    readonly applyParam: (id: ParamId, value: number) => void;
   };
+  /**
+   * Разбудить звук ДО включения режима.
+   *
+   * Звуковой движок создаётся лениво (autoplay policy), и кнопка
+   * терменвокса — такой же жест пользователя, как кнопка микрофона. Без
+   * пробуждения камера ловит руку, сцена рисует скелет, а порт молчит:
+   * движка ещё нет, привязки уходят в пустоту — «рука ловится, звука нет».
+   */
+  readonly onStart?: () => void | Promise<void>;
 };
 
 export type ThereminPanel = {
@@ -126,6 +136,8 @@ export const createThereminPanel = (options: ThereminPanelOptions): ThereminPane
   );
 
   let savedBindings: readonly Binding[] | null = null;
+  /** Активация идёт: второй клик до её конца не должен дублировать старт. */
+  let activating = false;
 
   button.addEventListener('click', () => {
     if (savedBindings !== null) {
@@ -133,17 +145,32 @@ export const createThereminPanel = (options: ThereminPanelOptions): ThereminPane
       savedBindings = null;
       port.applyParam('voice.glide', DEFAULT_GLIDE_S);
       port.applyParam('voice.vibratoRate', DEFAULT_VIBRATO_HZ);
-    } else {
+      button.textContent = thereminView(false).buttonText;
+      return;
+    }
+    if (activating) return;
+    activating = true;
+
+    const activate = async (): Promise<void> => {
+      // Звук — первым: иначе высота и громкость придут в несуществующий
+      // движок, и «рука ловится, а звука нет».
+      await Promise.resolve(options.onStart?.());
       savedBindings = session.bindings();
       session.setBindings(mergeThereminBindings(savedBindings));
       port.applyParam('voice.glide', THEREMIN_GLIDE_S);
       port.applyParam('voice.vibratoRate', THEREMIN_VIBRATO_HZ);
       // Камера — источник терменвокса: если ещё не включена, включить.
       if (!(session.state().sources.get('camera') ?? false)) {
-        void session.startSource('camera');
+        await session.startSource('camera');
       }
-    }
-    button.textContent = thereminView(savedBindings !== null).buttonText;
+      activating = false;
+      button.textContent = thereminView(true).buttonText;
+    };
+
+    void activate().catch(() => {
+      activating = false;
+      button.textContent = thereminView(false).buttonText;
+    });
   });
 
   root.append(button, hints);

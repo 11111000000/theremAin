@@ -138,30 +138,39 @@ const showProblem = (message: string): void => {
   problem.textContent = message;
 };
 
+/**
+ * Разбудить звук.
+ *
+ * Один и тот же жест для микрофона и терменвокса: движок создаётся лениво
+ * (autoplay policy), и любая кнопка «начать играть» обязана его поднять —
+ * иначе источник работает, а порт молчит.
+ */
+const wakeAudio = (): void => {
+  if (engine === null) {
+    const created = createAudioEngine();
+    if (created === null) {
+      showProblem('Браузер не дал запустить звук: Web Audio недоступен.');
+      return;
+    }
+    engine = created;
+    // Нейтраль — значения банка по умолчанию. Без этого движок начал бы со
+    // своих нулей, а банк — со своих: две разные «тишины», и параметр не
+    // смог бы вернуться туда, куда должен.
+    for (const spec of DEFAULT_PARAM_SPECS) {
+      port.applyParam(spec.id, spec.default);
+    }
+  }
+  // Контекст мог остаться suspended (браузер поднял его не сразу) —
+  // просыпаем, не дожидаясь результата: звук нужен сейчас.
+  void engine.resume();
+};
+
 const hud = createHud({
   session,
   // Статус звука: браузер может не дать контексту звучать без жеста, и
   // человек должен видеть это как подсказку, а не как поломку.
   audioStatus: () => engine?.status() ?? 'suspended',
-  onStart: () => {
-    if (engine === null) {
-      const created = createAudioEngine();
-      if (created === null) {
-        showProblem('Браузер не дал запустить звук: Web Audio недоступен.');
-        return;
-      }
-      engine = created;
-      // Нейтраль — значения банка по умолчанию. Без этого движок начал бы со
-      // своих нулей, а банк — со своих: две разные «тишины», и параметр не
-      // смог бы вернуться туда, куда должен.
-      for (const spec of DEFAULT_PARAM_SPECS) {
-        port.applyParam(spec.id, spec.default);
-      }
-    }
-    // Контекст мог остаться suspended (браузер поднял его не сразу) —
-    // просыпаем, не дожидаясь результата: звук нужен сейчас.
-    void engine.resume();
-  },
+  onStart: wakeAudio,
 });
 
 const rhythmPanel = createRhythmPanel({ session });
@@ -186,7 +195,7 @@ const bindingsEditor = createBindingsEditor({
  * собирается из реестра — новый «ручной» источник появляется сам.
  */
 const sourceButtons = createSourceButtons({ session, registry });
-const thereminPanel = createThereminPanel({ session, port });
+const thereminPanel = createThereminPanel({ session, port, onStart: wakeAudio });
 const noiseMeter = createNoiseMeter({ session });
 /**
  * Живой спектр микрофона: буфер анализатора.
