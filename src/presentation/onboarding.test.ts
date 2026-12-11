@@ -34,11 +34,11 @@ const makeState = (overrides: Partial<SessionState> = {}): SessionState => {
 };
 
 describe('первая подсказка', () => {
-  it('на первом запуске видна и говорит про звук', () => {
+  it('на первом запуске видна и говорит про руки', () => {
     const view = firstHintView(makeState(), true);
     expect(view.visible).toBe(true);
     expect(view.text).toBe(FIRST_HINT_TEXT);
-    expect(view.text).toContain('Свисти');
+    expect(view.text).toContain('руками');
   });
 
   it('после первого звука исчезает сама', () => {

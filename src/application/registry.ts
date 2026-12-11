@@ -14,17 +14,7 @@ import type { AxisRange } from '~/domain/binding/transform';
 import type { ActionBinding, Binding, Transform } from '~/domain/binding/types';
 import { defaultTransform } from '~/domain/binding/types';
 import type { Capability, ChannelScale, InputAdapter, SourceId } from '~/domain/bus/types';
-import type { PitchRange } from '~/domain/audio/calibration';
-import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
-import { createMicAdapter } from '~/infrastructure/adapters/micAdapter';
-import { createMotionAdapter } from '~/infrastructure/adapters/motionAdapter';
-import { createKeysAdapter } from '~/infrastructure/adapters/keysAdapter';
-import { createPointerAdapter } from '~/infrastructure/adapters/pointerAdapter';
 import { createCameraAdapter } from '~/infrastructure/adapters/cameraAdapter';
-import { createGamepadAdapter } from '~/infrastructure/adapters/gamepadAdapter';
-import { createMidiAdapter } from '~/infrastructure/adapters/midiAdapter';
-import { createLightAdapter } from '~/infrastructure/adapters/lightAdapter';
-import type { ScaleSetting } from '~/domain/audio/scale';
 
 export type Registry = {
   /** Источники входа: их сессия запускает и останавливает. */
@@ -52,14 +42,6 @@ export type Registry = {
   /** Привязки действий: «какой триггер что вызывает». */
   readonly actionBindings: readonly ActionBinding[];
 };
-
-/**
- * Приоритет привязки высоты свиста.
- *
- * Свист — основной способ играть без камеры, но руки термена выше (30):
- * включил камеру — руки ведут, выключил — свист подхватывает высоту.
- */
-const PITCH_PRIORITY = 10;
 
 /**
  * Приоритет остальных привязок.
@@ -139,20 +121,6 @@ const makeActionBinding = (
  * камера включена — руки ведут, выключена — свист. Так инструмент
  * работает и с камерой, и без неё, и не «замерзает» без разрешения.
  */
-const defaultBindings = (source: SourceId): readonly Binding[] => [
-  makeBinding(source, 'mic.pitchFast', 'voice.pitch', PITCH_PRIORITY, pitchTransform),
-  makeBinding(source, 'mic.level', 'voice.level', DEFAULT_PRIORITY, defaultTransform),
-  // Дыхание — вторая дорога к громкости (IDEAS §3): свист и дыхание
-  // складываются (INPUT-BUS §8, режим «сложить»), и вдох даёт крещендо
-  // поверх громкости свиста. Мёртвая зона 5 % гасит фоновое шуханье,
-  // self-sound защита — петлю «услышал себя — задышал громче».
-  makeBinding(source, 'mic.breath', 'voice.level', DEFAULT_PRIORITY, defaultTransform),
-  makeBinding(source, 'mic.centroid', 'tone.cutoff', DEFAULT_PRIORITY, defaultTransform),
-  makeBinding(source, 'mic.breath', 'voice.noise', DEFAULT_PRIORITY, defaultTransform),
-  makeBinding(source, 'mic.vibrato', 'voice.vibratoDepth', DEFAULT_PRIORITY, defaultTransform),
-  makeBinding(source, 'mic.vibratoRate', 'voice.vibratoRate', DEFAULT_PRIORITY, defaultTransform),
-];
-
 /**
  * Ручные привязки термена: правая рука — высота, левая — громкость и
  * тембр. Deadzone у высоты ноль: мёртвая зона на музыкальной шкале
@@ -165,49 +133,16 @@ const thereminBindings = (): readonly Binding[] => [
 ];
 
 /**
- * Привязки действий по умолчанию — тоже профиль «Свист»: нащёкивание и
- * хлопок (канал `mic.hit`) бьют в перкуссию.
- */
-const defaultActionBindings = (source: SourceId): readonly ActionBinding[] => [
-  makeActionBinding(source, 'mic.hit', 'percussion.hit', HIT_PRIORITY),
-];
-
-/**
  * Собрать реестр.
  *
  * Каждый вызов — новая карта: адаптеры и привязки состояние, и править их
  * на месте (сделать «профиль») нельзя, не разрушив общий.
  */
-export const createRegistry = (options?: {
-  /**
-   * Калиброванный диапазон высоты: трекер слышит только его, и шкала оси
-   * микрофона совпадает с диапазоном параметра голоса (см. bank.ts).
-   */
-  readonly pitchRange?: PitchRange;
-  /**
-   * Живой лад («всегда в лад»): адаптер микрофона читает настройку каждый
-   * кадр высоты, переключение действует сразу.
-   */
-  readonly scaleHolder?: { readonly get: () => ScaleSetting };
-}): Registry => {
-  const range = options?.pitchRange;
-  const pitchTune = range === undefined
-    ? undefined
-    : { ...DEFAULT_PITCH_TUNE, minHz: range.minHz, maxHz: range.maxHz };
-  const scaleHolder = options?.scaleHolder;
-  const adapters: readonly InputAdapter[] = [
-    createMicAdapter({
-      ...(pitchTune === undefined ? {} : { pitchTune }),
-      ...(scaleHolder === undefined ? {} : { scaleHolder }),
-    }),
-    createPointerAdapter(),
-    createKeysAdapter(),
-    createMotionAdapter(),
-    createCameraAdapter(),
-    createGamepadAdapter(),
-    createMidiAdapter(),
-    createLightAdapter(),
-  ];
+export const createRegistry = (): Registry => {
+  // Терм-вокс: единственный источник — камера. Руки и есть инструмент;
+  // свист, клавиши и датчики остаются модулями (и тестами), но в первый
+  // запуск приложения их нет — «включил, нажал кнопку, машешь руками».
+  const adapters: readonly InputAdapter[] = [createCameraAdapter()];
 
   const capabilities: readonly Capability[] = adapters.flatMap(
     (adapter) => adapter.capabilities,
@@ -223,9 +158,6 @@ export const createRegistry = (options?: {
 
   const axisRange = (channel: string): AxisRange | undefined => ranges.get(channel);
 
-  // Шкала оси — тоже свойство канала: объявляет её адаптер, а реестр её
-  // только раздаёт. Реестр — единственное место, которому положено знать
-  // про конкретные адаптеры, поэтому и шкала микрофона приходит оттуда.
   const scales = new Map<string, ChannelScale>();
   for (const capability of capabilities) {
     if (capability.scale) scales.set(capability.channel, capability.scale);
@@ -233,11 +165,12 @@ export const createRegistry = (options?: {
 
   const axisScale = (channel: string): ChannelScale | undefined => scales.get(channel);
 
-  // «Термен + свист»: руки ведут (приоритет 30), свист подхватывает (10
-  // и ниже) — камера выключена не ломает инструмент, а возвращает его
-  // голосу.
-  const bindings: readonly Binding[] = [...defaultBindings('mic'), ...thereminBindings()];
-  const actionBindings: readonly ActionBinding[] = defaultActionBindings('mic');
+  // Профиль по умолчанию — терменвокс: правая рука ведёт высоту, левая —
+  // громкость и тембр. Щипок правой — удар перкуссии (ритм).
+  const bindings: readonly Binding[] = thereminBindings();
+  const actionBindings: readonly ActionBinding[] = [
+    makeActionBinding('camera', 'right.pinch', 'percussion.hit', HIT_PRIORITY),
+  ];
 
   return { adapters, capabilities, axisRange, axisScale, bindings, actionBindings };
 };

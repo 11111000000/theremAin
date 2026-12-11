@@ -15,7 +15,7 @@ import type { Session, SessionState } from '~/application/session';
 import { loadOnboarded, saveOnboarded } from '~/application/onboarding';
 
 /** Текст первой подсказки. */
-export const FIRST_HINT_TEXT = 'Свисти — высота. Нащёкивай — ритм. В наушниках — без эха.';
+export const FIRST_HINT_TEXT = 'Включи терменвокс и маши руками: правая — высота, левая — громкость.';
 
 /**
  * Видна ли подсказка.

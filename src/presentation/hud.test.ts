@@ -72,25 +72,6 @@ describe('представление индикатора', () => {
     expect(view.centsText).toBe('+12¢');
   });
 
-  it('уровень берётся из канала микрофона', () => {
-    const view = hudView(
-      makeState({ channels: new Map<string, number>([['mic.level', 0.42]]) }),
-    );
-    expect(view.level).toBeCloseTo(0.42);
-  });
-
-  it('без канала уровня показывает ноль', () => {
-    const view = hudView(makeState({ channels: new Map<string, number>([['other', 0.9]]) }));
-    expect(view.level).toBe(0);
-  });
-
-  it('уровень обрезается в 0…1', () => {
-    const view = hudView(
-      makeState({ channels: new Map<string, number>([['mic.level', 1.5]]) }),
-    );
-    expect(view.level).toBe(1);
-  });
-
   it('последний удар и луп видны, а без лупа строки пустые', () => {
     const empty = hudView(makeState());
     expect(empty.hitText).toBe('');
@@ -147,17 +128,8 @@ describe('представление индикатора', () => {
     expect(hudView(closed).canCloseLoop).toBe(false);
   });
 
-  it('в режиме ожидания кнопка предлагает включить микрофон', () => {
-    expect(hudView(makeState({ mode: 'idle' })).buttonText).toBe('Включить микрофон');
-  });
 
-  it('во время слушания кнопка предлагает выключить', () => {
-    expect(hudView(makeState({ mode: 'listening' })).buttonText).toBe('Выключить');
-  });
 
-  it('во время запуска кнопка не предлагает ни включить, ни выключить', () => {
-    expect(hudView(makeState({ mode: 'starting' })).buttonText).toBe('Включаю…');
-  });
 
   it('в логе видно последнее сообщение', () => {
     const view = hudView(makeState({ log: ['первое', 'второе'] }));

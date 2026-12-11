@@ -11,9 +11,13 @@ import type { ScaleKind, ScaleSetting } from '~/domain/audio/scale';
 
 const KEY = 'theremain.scale.v1';
 
-export const DEFAULT_SCALE: ScaleSetting = { kind: 'free', tonic: 0 };
+/**
+ * Дефолт — пентатоника: новичок «не может сыграть плохо», задача термина —
+ * всегда гармонично. Свободный режим — осознанный выбор игрока.
+ */
+export const DEFAULT_SCALE: ScaleSetting = { kind: 'pentatonic', tonic: 0 };
 
-const KINDS: readonly ScaleKind[] = ['free', 'pentatonic', 'major', 'minor'];
+const KINDS: readonly ScaleKind[] = ['free', 'chromatic', 'pentatonic', 'major', 'minor'];
 
 const sanitize = (raw: unknown): ScaleSetting | null => {
   if (typeof raw !== 'object' || raw === null) return null;

@@ -14,9 +14,9 @@ afterEach(() => {
 });
 
 describe('настройка лада', () => {
-  it('по умолчанию — свободно от до', () => {
+  it('по умолчанию — пентатоника от до: новичок не может сыграть плохо', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => undefined });
-    expect(loadScaleSetting()).toEqual({ kind: 'free', tonic: 0 });
+    expect(loadScaleSetting()).toEqual({ kind: 'pentatonic', tonic: 0 });
   });
 
   it('сохраняется и читается с выдержкой перезагрузки', () => {
@@ -30,12 +30,12 @@ describe('настройка лада', () => {
     expect(loadScaleSetting()).toEqual({ kind: 'pentatonic', tonic: 9 });
   });
 
-  it('битая запись — свободно', () => {
+  it('битая запись — дефолт: пентатоника от до', () => {
     vi.stubGlobal('localStorage', {
       getItem: () => JSON.stringify({ kind: 'blues', tonic: 42 }),
       setItem: () => undefined,
     });
-    expect(loadScaleSetting()).toEqual({ kind: 'free', tonic: 0 });
+    expect(loadScaleSetting()).toEqual({ kind: 'pentatonic', tonic: 0 });
   });
 
   it('холдер меняет настройку без пересоздания', () => {

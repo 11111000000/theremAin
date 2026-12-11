@@ -24,10 +24,10 @@ describe('представление редактора привязок', () =>
     const view = bindingsEditorView({ registry, params, bindings: [], actionBindings: [] });
 
     const channelNames = view.channels.map((channel) => channel.channel);
-    expect(channelNames).toContain('mic.level');
-    expect(channelNames).toContain('pointer.x');
-    expect(channelNames).toContain('keys.key');
-    expect(channelNames).toContain('motion.tilt');
+    expect(channelNames).toContain('right.height');
+    expect(channelNames).toContain('left.depth');
+    expect(channelNames).toContain('right.pinch');
+    expect(channelNames).toContain('face.tilt');
 
     const paramIds = view.params.map((param) => param.id);
     expect(paramIds).toContain('voice.pitch');
@@ -36,8 +36,8 @@ describe('представление редактора привязок', () =>
 
   it('оси и триггеры различимы по kind', () => {
     const view = bindingsEditorView({ registry, params, bindings: [], actionBindings: [] });
-    expect(view.channels.find((channel) => channel.channel === 'mic.hit')?.kind).toBe('trigger');
-    expect(view.channels.find((channel) => channel.channel === 'mic.level')?.kind).toBe('axis');
+    expect(view.channels.find((channel) => channel.channel === 'right.pinch')?.kind).toBe('trigger');
+    expect(view.channels.find((channel) => channel.channel === 'right.height')?.kind).toBe('axis');
   });
 
   it('строки привязок повторяют их состояние', () => {
