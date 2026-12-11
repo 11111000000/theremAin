@@ -25,12 +25,14 @@ export type ScaleToggleView = {
 
 const KIND_LABELS: Record<ScaleKind, string> = {
   free: 'Свободно',
+  chromatic: 'Хроматика',
   pentatonic: 'Пентатоника',
   major: 'Мажор',
   minor: 'Минор',
 };
 
-const KIND_ORDER: readonly ScaleKind[] = ['free', 'pentatonic', 'major', 'minor'];
+// Порядок — по частоте выбора: пентатоника (дефолт), хроматика, свободно.
+const KIND_ORDER: readonly ScaleKind[] = ['pentatonic', 'chromatic', 'free', 'major', 'minor'];
 
 /** Тоники: до, ре, ми, фа, соль, ля, си — семь хватит. */
 export const TONICS: readonly { readonly tonic: number; readonly label: string }[] = [

@@ -8,7 +8,7 @@
  * можно и нужно.
  */
 
-import type { Session, SessionMode, SessionState } from '~/application/session';
+import type { Session, SessionState } from '~/application/session';
 import type { AudioStatus } from '~/infrastructure/audio/engine';
 import { hitTextOf } from '~/presentation/rhythmText';
 import { RHYTHM_STYLES } from '~/domain/pattern/style';
@@ -19,10 +19,6 @@ export type HudView = {
   readonly noteText: string;
   /** Отклонение в центах со знаком: «+12¢», «0¢», «−7¢». */
   readonly centsText: string;
-  /** Уровень микрофона, 0…1. */
-  readonly level: number;
-  /** Текст кнопки: «Включить микрофон» или «Выключить». */
-  readonly buttonText: string;
   /** Последнее сообщение журнала или пустая строка. */
   readonly logText: string;
   /**
@@ -44,9 +40,6 @@ export type HudView = {
   readonly statusText: string;
 };
 
-/** Канал уровня микрофона: единственное, что шкала показывает. */
-const LEVEL_CHANNEL = 'mic.level';
-
 /** Знак минуса — типографский: он не путается с дефисом в мелком шрифте. */
 const MINUS_SIGN = '−';
 
@@ -54,26 +47,6 @@ const MINUS_SIGN = '−';
 const CENT_SIGN = '¢';
 
 /** Текст кнопки в режиме ожидания. */
-const START_BUTTON_TEXT = 'Включить микрофон';
-
-/** Текст кнопки во время слушания. */
-const STOP_BUTTON_TEXT = 'Выключить';
-
-/**
- * Текст кнопки во время запуска.
- *
- * Пока идёт старт, кнопка не предлагает ни «включить», ни «выключить»:
- * источник ещё не готов, и обе формулировки были бы неправдой.
- */
-const STARTING_BUTTON_TEXT = 'Включаю…';
-
-/** Текст кнопки для режима сессии. */
-const buttonTextFor = (mode: SessionMode): string => {
-  if (mode === 'listening') return STOP_BUTTON_TEXT;
-  if (mode === 'starting') return STARTING_BUTTON_TEXT;
-  return START_BUTTON_TEXT;
-};
-
 /**
  * Отклонение в центах со знаком.
  *
@@ -101,8 +74,6 @@ export const hudView = (
 ): HudView => {
   const note = state.note;
   const centsText = note === null ? `0${CENT_SIGN}` : formatCents(note.cents);
-  const rawLevel = state.channels.get(LEVEL_CHANNEL) ?? 0;
-  const level = Math.min(Math.max(rawLevel, 0), 1);
   const lastLog = state.log[state.log.length - 1];
 
   const rhythm = state.rhythm;
@@ -125,8 +96,6 @@ export const hudView = (
   return {
     noteText: note === null ? '—' : `${note.name} ${centsText}`,
     centsText,
-    level,
-    buttonText: buttonTextFor(state.mode),
     logText: lastLog ?? '',
     hitText,
     loopText,
@@ -170,7 +139,6 @@ const audioStatusText = (status: AudioStatus | undefined): string => {
 export type HudOptions = {
   readonly session: Session;
   /** Что сделать до запуска сессии: разбудить звук, спросить пользователя. */
-  readonly onStart?: () => void | Promise<void>;
   /** Состояние звука: «звучит / притих / закрыт». */
   readonly audioStatus?: () => AudioStatus;
 };
@@ -189,21 +157,13 @@ export type Hud = {
  * иначе индикатор нельзя было бы положить в нужное место страницы.
  */
 export const createHud = (options: HudOptions): Hud => {
-  const { session, onStart } = options;
+  const { session } = options;
 
   const root = document.createElement('div');
   root.className = 'hud';
 
   const note = document.createElement('div');
   note.className = 'hud__note';
-
-  const level = document.createElement('progress');
-  level.className = 'hud__level';
-  level.max = 1;
-
-  const button = document.createElement('button');
-  button.className = 'hud__button';
-  button.type = 'button';
 
   const log = document.createElement('div');
   log.className = 'hud__log';
@@ -256,14 +216,12 @@ export const createHud = (options: HudOptions): Hud => {
   const status = document.createElement('div');
   status.className = 'hud__status';
 
-  root.append(note, level, button, hit, loop, clear, closeLoop, copyLoop, status, log);
+  root.append(note, hit, loop, clear, closeLoop, copyLoop, status, log);
 
   const render = (state: SessionState): void => {
     const audioStatus = options.audioStatus?.();
     const view = hudView(state, audioStatus === undefined ? {} : { audioStatus });
     note.textContent = view.noteText;
-    level.value = view.level;
-    button.textContent = view.buttonText;
     hit.textContent = view.hitText;
     loop.textContent = view.loopText;
     status.textContent = view.statusText;
@@ -274,40 +232,9 @@ export const createHud = (options: HudOptions): Hud => {
     // лупа нет.
     closeLoop.hidden = !view.canCloseLoop;
     copyLoop.hidden = view.loopText === '';
-    // Пока идёт запуск, кнопка не нажимается: второй клик запустил бы
-    // микрофон второй раз, а один из захватов остался бы включённым.
-    button.disabled = state.mode === 'starting';
     log.textContent = view.logText;
   };
 
-  /** Запуск уже готовится: клики до его конца игнорируются. */
-  let pending = false;
-
-  const onClick = (): void => {
-    const mode = session.state().mode;
-    if (mode === 'listening') {
-      session.stop();
-      return;
-    }
-    if (mode === 'starting' || pending) {
-      // Запуск уже идёт (или уже готовится): второй клик не должен завести
-      // вторую сессию.
-      return;
-    }
-    pending = true;
-    // Подготовка может упасть (например, звук не проснулся): сбой не должен
-    // ронять интерфейс — сессия запишет в журнал свои собственные сбои.
-    const prepare =
-      onStart === undefined ? Promise.resolve() : Promise.resolve().then(() => onStart());
-    void prepare
-      .then(() => session.start())
-      .catch(() => undefined)
-      .then(() => {
-        pending = false;
-      });
-  };
-
-  button.addEventListener('click', onClick);
   const unsubscribe = session.subscribe(render);
   render(session.state());
 
@@ -315,7 +242,6 @@ export const createHud = (options: HudOptions): Hud => {
     element: root,
     destroy: () => {
       unsubscribe();
-      button.removeEventListener('click', onClick);
       root.replaceChildren();
     },
   };

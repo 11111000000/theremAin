@@ -45,7 +45,6 @@ import { createAudioEngine } from '~/infrastructure/audio/engine';
 import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
 import { createBindingsEditor } from '~/presentation/bindings';
-import { createSourceButtons } from '~/presentation/sourceButtons';
 import { createThereminPanel } from '~/presentation/theremin';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { createTonePresets } from '~/presentation/tonePresets';
@@ -97,20 +96,17 @@ const port: SoundPort = {
 // Калибровка высоты: если она есть, трекер, шкала оси и параметр голоса
 // сужаются вместе. Нет калибровки — штатный диапазон 150…2500 Гц.
 const calibrationRange = loadPitchRange();
-// Лад («всегда в лад»): холдер читается адаптером микрофона каждый кадр
-// высоты — переключение действует сразу, без перезапуска источника.
+// Лад («всегда в лад»): холдер читается сессией на каждой применённой
+// высоте — переключение действует сразу, без перезапуска источника.
 const scaleHolder = createScaleHolder(loadScaleSetting());
-const registry = createRegistry({
-  ...(calibrationRange === null ? {} : { pitchRange: calibrationRange }),
-  scaleHolder,
-});
+const registry = createRegistry();
 const params = createDefaultParamBank(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
 // Гармония — партнёр под свистом: держит квинту ниже устойчивой ноты и
 // отпускает, когда человек замолчал.
 const harmony = createHarmony({ port });
 // Бас ведёт за голосом: корень и дрон берутся из устойчивой ноты человека.
 const bass = createBassDriver({ port });
-const session = createSession({ registry, port, params, harmony, bass });
+const session = createSession({ registry, port, params, harmony, bass, scale: scaleHolder });
 
 /**
  * Восстановить активный профиль: перезагрузка страницы не должна сбрасывать
@@ -170,7 +166,6 @@ const hud = createHud({
   // Статус звука: браузер может не дать контексту звучать без жеста, и
   // человек должен видеть это как подсказку, а не как поломку.
   audioStatus: () => engine?.status() ?? 'suspended',
-  onStart: wakeAudio,
 });
 
 const rhythmPanel = createRhythmPanel({ session });
@@ -194,7 +189,6 @@ const bindingsEditor = createBindingsEditor({
  * поэтому старт только по явному жесту (docs/POSTANOVKA.md §10). Список
  * собирается из реестра — новый «ручной» источник появляется сам.
  */
-const sourceButtons = createSourceButtons({ session, registry });
 const thereminPanel = createThereminPanel({ session, port, onStart: wakeAudio });
 const noiseMeter = createNoiseMeter({ session });
 /**
@@ -237,7 +231,7 @@ const tonePresets = createTonePresets({
     }
   },
 });
-controls.append(firstHint.element, hud.element, thereminPanel.element, scaleToggle.element, tonePresets.element, sourceButtons.element, problem);
+controls.append(firstHint.element, hud.element, thereminPanel.element, scaleToggle.element, tonePresets.element, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».
@@ -248,8 +242,8 @@ controls.append(firstHint.element, hud.element, thereminPanel.element, scaleTogg
  * кнопкой и не мешает играть.
  */
 const shell = createShell({
-  title: 'Термен',
-  lede: 'Свист — высота. Нащёкивание — ритм. Движение, клавиши и камера ведут звук.',
+  title: 'Терм-вокс',
+  lede: 'Руки перед камерой ведут высоту и громкость. Щипок — ритм. Лад держит строй.',
   sections: [
     { element: controls },
     { element: stage.element },

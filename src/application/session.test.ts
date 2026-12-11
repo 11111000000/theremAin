@@ -401,7 +401,7 @@ describe('сессия', () => {
     expect(calls).toEqual([['voice.level', 0.5]]);
   });
 
-  it('реальный реестр ведёт уровень микрофона в громкость голоса', () => {
+  it('реальный реестр ведёт близость левой руки в громкость голоса', () => {
     const { port, calls } = makePort();
     const session = createSession({
       registry: createRegistry(),
@@ -409,9 +409,9 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('mic.level', 1, 'mic'));
+    session.handleEvent(axisEvent('left.depth', 1, 'camera'));
     expect(calls).toEqual([['voice.level', 1]]);
-    expect(session.state().channels.get('mic.level')).toBe(1);
+    expect(session.state().channels.get('left.depth')).toBe(1);
   });
 
   it('гейт голоса: тихий уровень закрывает ноту в ноль', () => {
@@ -797,8 +797,8 @@ describe('сессия: частота публикаций', () => {
   });
 });
 
-describe('сессия: ось микрофона по-настоящему', () => {
-  it('индикатор показывает ноту настоящего канала mic.pitch', () => {
+describe('сессия: ось терменвокса по-настоящему', () => {
+  it('индикатор показывает ноту из применённой высоты голоса', () => {
     const { port } = makePort();
     const registry = createRegistry();
     const session = createSession({
@@ -807,11 +807,11 @@ describe('сессия: ось микрофона по-настоящему', ()
       params: createDefaultParamBank(),
     });
 
-    const scale = registry.axisScale('mic.pitch');
-    expect(scale).toBeDefined();
-    const expected = (scale?.min ?? 0) + 0.5 * ((scale?.max ?? 0) - (scale?.min ?? 0));
+    const pitchSpec = createDefaultParamBank().get('voice.pitch');
+    expect(pitchSpec).toBeDefined();
+    const expected = (pitchSpec?.min ?? 0) + 0.5 * ((pitchSpec?.max ?? 0) - (pitchSpec?.min ?? 0));
 
-    session.handleEvent(axisEvent('mic.pitch', 0.5, 'mic'));
+    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
 
     const note = session.state().note;
     expect(note?.midi).toBeCloseTo(expected, 9);
@@ -826,8 +826,8 @@ describe('сессия: ось микрофона по-настоящему', ()
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('mic.pitch', 0.5, 'mic'));
-    session.handleEvent(axisEvent('mic.pitch', 0, 'mic', 0));
+    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
+    session.handleEvent(axisEvent('right.height', 0, 'camera', 0));
 
     expect(session.state().note).toBeNull();
   });
@@ -1296,7 +1296,7 @@ describe('сессия: ритм', () => {
     expect(loop.stops()).toBe(1);
   });
 
-  it('настоящий реестр ведёт mic.hit в перкуссию', () => {
+  it('настоящий реестр ведёт щипок правой руки в перкуссию', () => {
     const { port, triggers } = makePort();
     const session = createSession({
       registry: createRegistry(),
@@ -1307,8 +1307,8 @@ describe('сессия: ритм', () => {
 
     session.handleEvent({
       kind: 'trigger',
-      source: 'mic',
-      channel: 'mic.hit',
+      source: 'camera',
+      channel: 'right.pinch',
       tsMs: 300,
       strength: 0.8,
     });

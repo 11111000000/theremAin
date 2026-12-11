@@ -30,6 +30,8 @@ import { routeActions } from '~/domain/binding/actions';
 import { updateVoiceGate } from '~/domain/audio/envelope';
 import type { VoiceGateState } from '~/domain/audio/envelope';
 import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
+import { snapMidi } from '~/domain/audio/scale';
+import type { ScaleSetting } from '~/domain/audio/scale';
 import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from '~/domain/bus/types';
 import type { ActionBinding, Binding } from '~/domain/binding/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
@@ -456,6 +458,17 @@ export const createSession = (deps: {
    * уезжает в тональность человека, а не играет в своей.
    */
   readonly bass?: BassDriver;
+  /**
+   * Живой лад («всегда в лад»): высота голоса прилипает к ступеням.
+   *
+   * Прилипание делается здесь, а не в адаптере: лад — свойство
+   * ИНСТРУМЕНТА, а не источника. Свист, рука, MIDI-клавиатура — все
+   * приводятся к одному строю, и переключение действует сразу, без
+   * перезапуска источника.
+   */
+  readonly scale?: {
+    readonly get: () => ScaleSetting;
+  };
 }): Session => {
   const { registry, port, params } = deps;
   const scheduler = deps.scheduler ?? defaultScheduler;
@@ -656,14 +669,22 @@ export const createSession = (deps: {
   };
 
   /**
-   * Обновить индикатор ноты по оси высоты.
+   * Обновить индикатор ноты.
    *
-   * Шкалу оси объявляет адаптер, поэтому сессия не знает, что это за канал:
-   * она просто переводит нормализованное значение обратно в MIDI. Уверенность
-   * 0 — честное «значения нет»: индикатор возвращается к прочерку, а не
-   * показывает застывшую ноту.
+   * Приоритет — ПРИМЕНЁННОЙ высоте голоса: индикатор показывает то, что
+   * звучит (с прилипанием к ладу), а не сырую ось источника. Ось со шкалой
+   * MIDI — запасной путь для источников, которые не идут через голос.
+   * Уверенность 0 — честное «значения нет»: прочерк, а не застывшая нота.
    */
-  const updateNote = (event: AxisEvent): void => {
+  const updateNote = (event: AxisEvent, appliedPitch: number | undefined): void => {
+    if (appliedPitch !== undefined && Number.isFinite(appliedPitch)) {
+      note = {
+        midi: appliedPitch,
+        name: noteName(appliedPitch),
+        cents: centsFromMidi(appliedPitch),
+      };
+      return;
+    }
     const scale = registry.axisScale(event.channel);
     if (scale === undefined || scale.kind !== 'midi') return;
     if (event.confidence <= 0) {
@@ -887,6 +908,7 @@ export const createSession = (deps: {
       // двигаются (иначе неуверенный ноль опрокинул бы их в край шкалы).
       if (event.confidence > 0) {
         const resolutions = engine.apply(event, registry.axisRange(event.channel));
+        let appliedPitch: number | undefined;
         for (const resolution of resolutions) {
           if (resolution.paramId === 'voice.level') {
             // Гейт обновляется ДО решения о значении: громкое событие
@@ -895,14 +917,31 @@ export const createSession = (deps: {
           }
           // Уровень голоса проходит гейт: закрыт — нота молчит (в ноль),
           // открыт — звучит. Рампы атаки/релиза — в движке.
-          const value = resolution.paramId === 'voice.level' && !voiceGate.open
+          let value = resolution.paramId === 'voice.level' && !voiceGate.open
             ? 0
             : resolution.value;
+          if (resolution.paramId === 'voice.pitch' && deps.scale !== undefined) {
+            // Прилипание к ладу — здесь: см. deps.scale выше.
+            value = snapMidi(value, deps.scale.get());
+          }
           port.applyParam(resolution.paramId, value);
           applied.set(resolution.paramId, value);
+          if (resolution.paramId === 'voice.pitch') appliedPitch = value;
         }
+        updateNote(event, appliedPitch);
       }
-      updateNote(event);
+      if (event.confidence <= 0) {
+        // Канал, ведущий высоту, потерял значение (рука ушла из кадра):
+        // индикатор уходит в прочерк, а не показывает застывшую ноту.
+        const drivesPitch = axisBindings.some(
+          (binding) =>
+            binding.enabled
+            && binding.channel === event.channel
+            && binding.target === 'voice.pitch',
+        );
+        if (drivesPitch) note = null;
+        updateNote(event, undefined);
+      }
       // Подыгрывание: драйжеры сами разберутся, слышно ли человека.
       deps.harmony?.update(note, channels, port.nowMs());
       deps.bass?.update(note, channels, port.nowMs());
