@@ -19,7 +19,7 @@
  */
 
 import { hzToMidi } from '~/domain/audio/noteMath';
-import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
+import { VOICE_PITCH_MAX_HZ, VOICE_PITCH_MIN_HZ } from '~/domain/audio/tune';
 import type { PitchRange } from '~/domain/audio/calibration';
 import type { ParamBank, ParamSpec } from '~/domain/params/types';
 
@@ -29,14 +29,14 @@ import type { ParamBank, ParamSpec } from '~/domain/params/types';
  * 150 Гц — нижняя граница детекции микрофона по умолчанию (docs/POSTANOVKA.md
  * §8.1): ниже MPM всё равно не отличает тон от шума.
  */
-export const VOICE_PITCH_MIN_MIDI = hzToMidi(DEFAULT_PITCH_TUNE.minHz);
+export const VOICE_PITCH_MIN_MIDI = hzToMidi(VOICE_PITCH_MIN_HZ);
 
 /**
  * Верхняя граница высоты голоса, MIDI.
  *
  * 2500 Гц — верхняя граница детекции по умолчанию.
  */
-export const VOICE_PITCH_MAX_MIDI = hzToMidi(DEFAULT_PITCH_TUNE.maxHz);
+export const VOICE_PITCH_MAX_MIDI = hzToMidi(VOICE_PITCH_MAX_HZ);
 
 /** Спецификация одного параметра — короткая запись, чтобы банк читался. */
 const spec = (
