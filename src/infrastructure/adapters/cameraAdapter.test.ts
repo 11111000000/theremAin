@@ -232,21 +232,21 @@ describe('cameraAdapter', () => {
     expect((pinches[0] as { strength: number }).strength).toBeCloseTo(2 / 3, 3);
   });
 
-  it('частота детекции ограничена 30 fps', async () => {
+  it('частота детекции ограничена 60 fps: каждый 17-й мс кадр детектится', async () => {
     const env = makeEnvironment();
     const tracker = makeTracker([[{ landmarks: openHand(), hand: 'right' }]]);
     const adapter = createCameraAdapter({ tracker, faceTracker: null });
     const { ctx } = makeContext();
 
     await adapter.start(ctx);
-    // 5 кадров подряд по 16 мс — детекция должна пройти один раз (~33 мс интервал).
-    env.tick(16);
-    env.tick(16);
-    env.tick(16);
-    env.tick(16);
-    env.tick(16);
+    // 5 кадров с интервалом 17 мс ≥ 1/60 с — все пять детектятся.
+    env.tick(17);
+    env.tick(17);
+    env.tick(17);
+    env.tick(17);
+    env.tick(17);
 
-    expect(tracker.detect).toHaveBeenCalledTimes(2);
+    expect(tracker.detect).toHaveBeenCalledTimes(5);
   });
 
   it('видео кладётся в контейнер предпросмотра, если он есть', async () => {

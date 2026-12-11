@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { hzToMidi } from '~/domain/audio/noteMath';
-import { DEFAULT_PITCH_TUNE } from '~/domain/audio/pitchTracker';
+import { VOICE_PITCH_MIN_HZ, VOICE_PITCH_MAX_HZ } from '~/domain/audio/tune';
 import {
   DEFAULT_PARAM_SPECS,
   VOICE_PITCH_MAX_MIDI,
@@ -72,9 +72,9 @@ describe('банк параметров по умолчанию', () => {
 });
 
 describe('диапазон высоты голоса', () => {
-  it('совпадает с диапазоном детекции микрофона в MIDI', () => {
-    expect(VOICE_PITCH_MIN_MIDI).toBeCloseTo(hzToMidi(DEFAULT_PITCH_TUNE.minHz), 9);
-    expect(VOICE_PITCH_MAX_MIDI).toBeCloseTo(hzToMidi(DEFAULT_PITCH_TUNE.maxHz), 9);
+  it('совпадает с диапазоном высоты голоса в MIDI', () => {
+    expect(VOICE_PITCH_MIN_MIDI).toBeCloseTo(hzToMidi(VOICE_PITCH_MIN_HZ), 9);
+    expect(VOICE_PITCH_MAX_MIDI).toBeCloseTo(hzToMidi(VOICE_PITCH_MAX_HZ), 9);
   });
 
   it('ля первой октавы (A4, MIDI 69) попадает внутрь диапазона', () => {

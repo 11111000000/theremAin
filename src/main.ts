@@ -3,7 +3,7 @@
  *
  * Что здесь происходит
  * --------------------
- * 1. Реестр собирает источники (микрофон) и привязки по умолчанию.
+ * 1. Реестр собирает источники (камера) и привязки по умолчанию.
  * 2. Сессия принимает события шины, гонит их через движок привязок и отдаёт
  *    значения живых параметров в звук — через порт.
  * 3. Звуковой движок создаётся лениво, по первому нажатию: браузер не
@@ -20,10 +20,8 @@
  * остался бы suspended до первого нажатия, а это ровно тот сбой, который
  * выглядит как «приложение слушает, но не слышно».
  *
- * Про воркер детекции высоты: он подключается через реестр → адаптер
- * микрофона → захват (`new Worker(new URL('./pitchWorker.ts', import.meta.url))`).
- * Импорт адаптера в приложении больше не нужен, но воркер по-прежнему в графе
- * импортов — и ошибку в нём по-прежнему видно только сборщику.
+ * Единственный источник — камера: руки и есть инструмент (смена постановки:
+ * свист и хлопки удалены вместе с микрофонным трактом).
  */
 import { createRegistry } from '~/application/registry';
 import { loadPitchRange } from '~/application/calibration';
@@ -48,9 +46,11 @@ import { createBindingsEditor } from '~/presentation/bindings';
 import { createThereminPanel } from '~/presentation/theremin';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { createTonePresets } from '~/presentation/tonePresets';
+import { createVibratoToggle, VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
+import { createStaff } from '~/presentation/staff';
+import { createPiano } from '~/presentation/piano';
 import { pulseHaptic } from '~/infrastructure/haptics';
 import { createFirstHint } from '~/presentation/onboarding';
-import { createNoiseMeter } from '~/presentation/noiseMeter';
 import { createCameraPanel } from '~/presentation/cameraPanel';
 import { createStage } from '~/presentation/stage';
 import { createCosmos } from '~/presentation/cosmos';
@@ -101,8 +101,8 @@ const calibrationRange = loadPitchRange();
 const scaleHolder = createScaleHolder(loadScaleSetting());
 const registry = createRegistry();
 const params = createDefaultParamBank(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
-// Гармония — партнёр под свистом: держит квинту ниже устойчивой ноты и
-// отпускает, когда человек замолчал.
+// Гармония — партнёр под терменвоксом: держит квинту ниже устойчивой ноты
+// и отпускает, когда руки ушли из кадра.
 const harmony = createHarmony({ port });
 // Бас ведёт за голосом: корень и дрон берутся из устойчивой ноты человека.
 const bass = createBassDriver({ port });
@@ -137,7 +137,7 @@ const showProblem = (message: string): void => {
 /**
  * Разбудить звук.
  *
- * Один и тот же жест для микрофона и терменвокса: движок создаётся лениво
+ * Один и тот же жест для терменвокса и ручных источников: движок создаётся лениво
  * (autoplay policy), и любая кнопка «начать играть» обязана его поднять —
  * иначе источник работает, а порт молчит.
  */
@@ -190,9 +190,8 @@ const bindingsEditor = createBindingsEditor({
  * собирается из реестра — новый «ручной» источник появляется сам.
  */
 const thereminPanel = createThereminPanel({ session, port, onStart: wakeAudio });
-const noiseMeter = createNoiseMeter({ session });
 /**
- * Живой спектр микрофона: буфер анализатора.
+ * Живой спектр терменвокса: буфер анализатора шины.
  *
  * Анализатор появляется вместе с движком (движок создаётся лениво), и до
  * того момента спектра просто нет — сцена рисует поле без него.
@@ -207,7 +206,17 @@ const getSpectrum = (): readonly number[] | null => {
   return Array.from(spectrumBuffer);
 };
 
+// Ноты: стан и мини-пианино следят за текущей нотой сессии. Перерисовка —
+// по публикации состояния (она склеена в кадр), лишних подписок нет.
+const staff = createStaff({ getNoteMidi: () => session.state().note?.midi ?? null });
+const piano = createPiano({ getNoteMidi: () => session.state().note?.midi ?? null });
+session.subscribe(() => {
+  staff.render();
+  piano.render();
+});
 const stage = createStage({ session, registry, params, harmony, getSpectrum, bass });
+// Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
+stage.element.append(staff.element, piano.element);
 const calibration = createCalibration({ session, currentRange: calibrationRange });
 const cameraPanel = createCameraPanel({ session });
 
@@ -223,6 +232,13 @@ controls.className = 'controls';
 // Терменвокс — главный режим на камере, и его кнопка должна быть видна
 // сразу, а не в свёрнутом «ещё»: пользователь искал её и не находил.
 const scaleToggle = createScaleToggle({ holder: scaleHolder, save: saveScaleSetting });
+// Вибрато «как на скрипке»: один тап — плавная модуляция включена.
+const vibratoToggle = createVibratoToggle({
+  onApply: (on) => {
+    const values = on ? VIBRATO_ON_VALUES : VIBRATO_OFF_VALUES;
+    for (const [id, value] of Object.entries(values)) port.applyParam(id, value);
+  },
+});
 // Пресеты тембра — рядом с ладом: оба решают «как звучит», одним тапом.
 const tonePresets = createTonePresets({
   onApply: (preset) => {
@@ -231,7 +247,7 @@ const tonePresets = createTonePresets({
     }
   },
 });
-controls.append(firstHint.element, hud.element, thereminPanel.element, scaleToggle.element, tonePresets.element, problem);
+controls.append(firstHint.element, hud.element, thereminPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».
@@ -251,8 +267,8 @@ const shell = createShell({
     { element: cameraPanel.element },
   ],
   more: {
-    summary: 'ещё: калибровка, шумомер, привязки',
-    elements: [calibration.element, noiseMeter.element, bindingsEditor.element],
+    summary: 'ещё: калибровка, привязки',
+    elements: [calibration.element, bindingsEditor.element],
   },
 });
 
