@@ -1,0 +1,10 @@
+#!/run/current-system/sw/bin/bash
+set -euo pipefail
+
+marker_dir=/run/creativ
+request="$marker_dir/theremain-publish-request"
+commit=$(git rev-parse --short HEAD)
+
+rm -f "$marker_dir/theremain-build-status" \
+      "$marker_dir/theremain-publish-status"
+printf 'id=%s\nmessage=%s\n' "$(date +%s)" "theremain: merge $commit" > "$request"
