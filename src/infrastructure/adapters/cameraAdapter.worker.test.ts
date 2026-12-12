@@ -80,12 +80,18 @@ const makeWorkerClient = () => {
   };
 };
 
-const makeContext = (): AdapterContext => ({
-  nowMs: () => 100,
-  emit: () => undefined,
-  requestPermission: async () => true,
-  log: () => undefined,
-});
+const makeContext = () => {
+  const logs: string[] = [];
+  const context: AdapterContext = {
+    nowMs: () => 100,
+    emit: () => undefined,
+    requestPermission: async () => true,
+    log: (message: string) => {
+      logs.push(message);
+    },
+  };
+  return { context, logs };
+};
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -100,7 +106,7 @@ describe('cameraAdapter — воркер', () => {
       faceTracker: null,
       workerFactory: () => worker.client,
     });
-    const context = makeContext();
+    const { context, logs } = makeContext();
 
     await adapter.start(context);
     env.tick(100);
@@ -117,5 +123,6 @@ describe('cameraAdapter — воркер', () => {
     env.tick(100);
     expect(worker.requests()).toBe(2);
     expect(env.framesCreated).toHaveLength(2);
+    expect(logs).toEqual([]);
   });
 });
