@@ -99,6 +99,18 @@ describe('measureHand', () => {
     expect(measureHand(makeHand({ palmY: 0.5 }).slice(0, 10))).toBeNull();
   });
 
+  it('сложенный палец — прижатая струна: гриф видит номер', () => {
+    // Кулак (все соотношения 0.5) — самый сильный «прижим» без разницы,
+    // детерминированно берётся первый (указательный).
+    const fist = measureHand(makeHand({ tipsSpanRatio: 0.5 }));
+    expect(fist?.fingerStop).toBe(1);
+    // Мизинец сложен сильнее прочих: tipsSpanRatio относится ко ВСЕМ
+    // кончикам; отдельно сложенный безымянный не выражен в фикстуре —
+    // проверяем открытую ладонь: ни один не прижат.
+    const open = measureHand(makeHand({ tipsSpanRatio: 1.7 }));
+    expect(open?.fingerStop).toBe(0);
+  });
+
   it('нечисловые координаты — null, а не выдуманные измерения', () => {
     const hand = makeHand({ palmY: 0.5 });
     hand[0] = { x: Number.NaN, y: 0.5, z: 0 };

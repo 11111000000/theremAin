@@ -31,6 +31,7 @@ import { updateVoiceGate } from '~/domain/audio/envelope';
 import type { VoiceGateState } from '~/domain/audio/envelope';
 import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
 import { snapMidiStable } from '~/domain/audio/scale';
+import { fingerStopOffsetMidi, STOP_COUNT } from '~/domain/audio/fingerboard';
 import type { ScaleSetting } from '~/domain/audio/scale';
 import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from '~/domain/bus/types';
 import type { ActionBinding, Binding } from '~/domain/binding/types';
@@ -933,6 +934,22 @@ export const createSession = (deps: {
             ? 0
             : resolution.value;
           if (resolution.paramId === 'voice.pitch' && deps.scale !== undefined) {
+            // Гриф виолончели: прижатый палец левой руки сдвигает ноту на
+            // ступени лада ОТ базовой высоты. Составление — здесь, а не в
+            // привязке: у сдвига нет своего параметра, это поправка к
+            // высоте. Только для канала высоты смычка — в других режимах
+            // пальцы ничего не значат. Опоздание на кадр допустимо: позиция
+            // пальца дискретна и меняется редко.
+            if (event.channel === 'left.height') {
+              const stopNorm = channels.get('left.stop');
+              if (stopNorm !== undefined && stopNorm > 0) {
+                value += fingerStopOffsetMidi(
+                  deps.scale.get(),
+                  value,
+                  Math.round(stopNorm * (STOP_COUNT - 1)),
+                );
+              }
+            }
             // Прилипание к ладу — здесь: см. deps.scale выше. Гистерезис
             // держит ноту, пока рука дрожит у границы ступеней: тонкое
             // движение звучит ЧЁТКО, а не мигает туда-сюда.

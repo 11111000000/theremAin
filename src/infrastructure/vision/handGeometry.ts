@@ -30,6 +30,14 @@ export type HandMeasurements = {
   readonly openness: number;
   /** Дистанция щипка, нормированная размером кисти: 0 — сомкнута. */
   readonly pinchDistance: number;
+  /**
+   * Прижатая «струна»: какой палец сложен сильнее остальных.
+   *
+   * 0 — ни один (кисть открыта), 1 — указательный, 2 — средний,
+   * 3 — безымянный, 4 — мизинец. Это гриф виолончели: ладонь держит
+   * базовую позицию (высоту), палец выбирает ноту внутри неё.
+   */
+  readonly fingerStop: number;
 };
 
 // Индексы landmarks MediaPipe Hands (docs/INPUT-BUS.md §7).
@@ -63,6 +71,9 @@ const DEPTH_MIN = 0.08;
 const DEPTH_MAX = 0.28;
 
 /** Отношение кончик-запястье к кисти у кулака. */
+/** Отношение кончик-запястье к кисти у СЛОЖЕННОГО пальца. */
+const CURLED_RATIO = 1.1;
+
 const OPENNESS_FIST = 0.9;
 
 /** Отношение кончик-запястье к кисти у раскрытой ладони. */
@@ -117,8 +128,20 @@ export const measureHand = (
     palmX /= PALM.length;
 
     let tipsSpan = 0;
-    for (const index of FINGER_TIPS) {
-      tipsSpan += distance2D(wrist, point(landmarks, index));
+    // Прижатая «струна»: самый сложенный палец — наименьшее отношение
+    // кончик-запястье к кисти среди четырёх. Порог отделяет «сложен»
+    // от «вытянут»: у кулака отношение ~0.5–0.9, у раскрытой ладони ~1.7.
+    let fingerStop = 0;
+    let curledRatio = Number.POSITIVE_INFINITY;
+    for (let finger = 0; finger < FINGER_TIPS.length; finger += 1) {
+      const tip = point(landmarks, FINGER_TIPS[finger] ?? INDEX_TIP);
+      const distance = distance2D(wrist, tip);
+      tipsSpan += distance;
+      const ratio = distance / handSize;
+      if (ratio < CURLED_RATIO && ratio < curledRatio) {
+        curledRatio = ratio;
+        fingerStop = finger + 1;
+      }
     }
     tipsSpan /= FINGER_TIPS.length;
 
@@ -130,6 +153,7 @@ export const measureHand = (
       depth: clamp01((handSize - DEPTH_MIN) / (DEPTH_MAX - DEPTH_MIN)),
       openness: clamp01((tipsSpan / handSize - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
       pinchDistance: distance2D(thumbTip, indexTip) / handSize,
+      fingerStop,
     };
   } catch {
     return null;
