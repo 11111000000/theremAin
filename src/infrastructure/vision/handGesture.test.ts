@@ -14,6 +14,7 @@ const measurement = (overrides: Partial<HandMeasurements> = {}): HandMeasurement
   depth: 0.5,
   openness: 1,
   pinchDistance: 1,
+  fingerStop: 0,
   ...overrides,
 });
 

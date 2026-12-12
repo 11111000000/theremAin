@@ -35,6 +35,12 @@ const BOW_ON_SPEED = 0.18;
 const BOW_OFF_SPEED = 0.08;
 const BOW_RELEASE_MS = 90;
 const BOW_SMOOTHING_TAU_S = 0.07;
+/**
+ * Базовая громкость смычка, доля шкалы: активный смычок тянет звук даже
+ * на малой скорости — плавное медленное движение звучит ровно и тянется,
+ * а не шёпотом. Сверху добавляется скорость: быстрее ведёшь — громче.
+ */
+const BOW_BASE_LEVEL = 0.18;
 const VIBRATO_BASELINE_TAU_S = 0.5;
 const VIBRATO_ENVELOPE_TAU_S = 0.18;
 const VIBRATO_DEPTH_GAIN = 14;
@@ -114,7 +120,11 @@ export const measureBowMotion = (
 
   return {
     motion: {
-      speed: active ? clamp01(speed / BOW_FULL_SPEED) : 0,
+      // Базовая громкость + вклад скорости: физика смычка — трение держит
+      // струну, скорость добавляет амплитуду. Стоящий смычок — тишина.
+      speed: active
+        ? clamp01(BOW_BASE_LEVEL + (1 - BOW_BASE_LEVEL) * clamp01(speed / BOW_FULL_SPEED))
+        : 0,
       active,
     },
     state: {

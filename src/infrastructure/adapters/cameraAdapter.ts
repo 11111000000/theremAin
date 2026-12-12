@@ -169,6 +169,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     { channel: `${prefix}.x`, label: `${title}: по горизонтали`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.depth`, label: `${title}: близость`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.openness`, label: `${title}: раскрытие`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.stop`, label: `${title}: палец-стоп`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.bowSpeed`, label: `${title}: скорость смычка`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.vibratoDepth`, label: `${title}: вибрация руки`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.vibratoRate`, label: `${title}: частота вибрации`, kind: 'axis', range: { min: 0, max: 12 }, unit: 'Гц' },
@@ -288,6 +289,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
           emitAxis(`${side}.height`, 0, 0);
           emitAxis(`${side}.x`, 0, 0);
           emitAxis(`${side}.openness`, 0, 0);
+          emitAxis(`${side}.stop`, 0, 1);
           emitAxis(`${side}.bowSpeed`, 0, 1);
           emitAxis(`${side}.vibratoDepth`, 0, 1);
           emitAxis(`${side}.vibratoRate`, 5.5, 1);
@@ -335,6 +337,9 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       emitAxis(`${side}.x`, clamp01(x.value), 1);
       emitAxis(`${side}.depth`, clamp01(depth.value), 1);
       emitAxis(`${side}.openness`, clamp01(openness.value), 1);
+      // Гриф: номер прижатого пальца нормируется в 0…1 (0 — открытая).
+      // Без 1€-фильтра: позиция дискретна, фильтр только смазал бы переход.
+      emitAxis(`${side}.stop`, clamp01(measurements.fingerStop / 4), 1);
       emitAxis(`${side}.bowSpeed`, bow.motion.speed, 1);
       emitAxis(`${side}.vibratoDepth`, vibrato.vibrato.depth, 1);
       emitAxis(`${side}.vibratoRate`, vibrato.vibrato.rateHz, 1);

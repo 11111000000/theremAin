@@ -2,18 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { defaultTransform } from '~/domain/binding/types';
 import {
-  bindingsForMode,
   celloBindings,
-  createTwoHandsPanel,
+  celloHints,
+  createCelloPanel,
   mergeCelloBindings,
-  mergeModeBindings,
-  modeHints,
-  thereminBindings,
-  THEREMIN_GLIDE_S,
-  THEREMIN_SPAN,
 } from '~/presentation/theremin';
 
-describe('виолончель: привязки', () => {
+describe('смычок: привязки', () => {
   it('левая рука — высота и вибрато, правая — смычок', () => {
     const bindings = celloBindings();
     expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
@@ -45,58 +40,16 @@ describe('виолончель: привязки', () => {
     expect(merged.every((binding) => binding.id !== 'a' && binding.id !== 'b')).toBe(true);
     expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(6);
   });
-});
 
-describe('термен: привязки', () => {
-  it('правая влево-вправо — высота, левая ближе/дальше — громкость', () => {
-    const bindings = thereminBindings();
-    expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
-      ['right.x', 'voice.pitch'],
-      ['left.depth', 'voice.level'],
-      ['right.bowSpeed', 'tone.cutoff'],
-      ['left.vibratoDepth', 'voice.vibratoDepth'],
-      ['left.vibratoRate', 'voice.vibratoRate'],
-    ]);
-    expect(bindings.every((binding) => binding.source === 'camera')).toBe(true);
-  });
-
-  it('высота термена — окно в две октавы: сантиметр руки = ступень', () => {
-    const pitch = thereminBindings().find((binding) => binding.target === 'voice.pitch');
-    expect(pitch?.transform.span).toEqual(THEREMIN_SPAN);
-    expect(THEREMIN_SPAN.max - THEREMIN_SPAN.min).toBe(24);
-    expect(pitch?.transform.deadzone).toBe(0);
-  });
-
-  it('громкость — от близости левой руки к камере', () => {
-    const level = thereminBindings().find((binding) => binding.target === 'voice.level');
-    expect(level?.channel).toBe('left.depth');
-    expect(level?.transform.deadzone).toBeGreaterThan(0);
-  });
-
-  it('подмешивание работает для обоих режимов', () => {
-    const prev = [
-      { id: 'a', source: 'mic', channel: 'mic.pitchFast', target: 'voice.pitch', transform: defaultTransform, enabled: true, priority: 10 },
-    ];
-    for (const mode of ['cello', 'theremin'] as const) {
-      const merged = mergeModeBindings(prev, mode);
-      expect(merged.every((binding) => binding.id !== 'a')).toBe(true);
-      expect(merged.some((binding) => binding.id.startsWith(`${mode}.`))).toBe(true);
-    }
-  });
-
-  it('привязки режима можно получить одним вызовом', () => {
-    expect(bindingsForMode('cello')).toEqual(celloBindings());
-    expect(bindingsForMode('theremin')).toEqual(thereminBindings());
-  });
-
-  it('подсказки режимов объясняют роли рук', () => {
-    expect(modeHints('theremin').join(' ')).toContain('влево-вправо');
-    expect(modeHints('theremin').join(' ')).toContain('громкость');
-    expect(modeHints('cello').join(' ')).toContain('смычок');
+  it('подсказки объясняют роли рук', () => {
+    const hints = celloHints().join(' ');
+    expect(hints).toContain('влево-вправо');
+    expect(hints).toContain('смычок');
+    expect(hints).toContain('высота');
   });
 });
 
-describe('панель режимов: кнопка будит звук', () => {
+describe('смычок: кнопка будит звук', () => {
   type ClickListener = () => void;
 
   const makeDom = (): {
@@ -157,7 +110,7 @@ describe('панель режимов: кнопка будит звук', () => 
     const dom = makeDom();
     vi.stubGlobal('document', dom.documentStub);
     const order: string[] = [];
-    const panel = createTwoHandsPanel({
+    const panel = createCelloPanel({
       session: makeSession(order),
       port: { applyParam: () => order.push('applyParam') },
       onStart: async () => {
@@ -177,11 +130,11 @@ describe('панель режимов: кнопка будит звук', () => 
     panel.destroy();
   });
 
-  it('термен ставит короткий глайд: отклик мгновенный', async () => {
+  it('глайд смычка ставится при активации', async () => {
     const dom = makeDom();
     vi.stubGlobal('document', dom.documentStub);
     const applied: Record<string, number> = {};
-    const panel = createTwoHandsPanel({
+    const panel = createCelloPanel({
       session: makeSession([]),
       port: { applyParam: (id, value) => { applied[id] = value; } },
     });
@@ -189,7 +142,7 @@ describe('панель режимов: кнопка будит звук', () => 
     dom.click();
     await new Promise((resolve) => { setTimeout(resolve, 0); });
 
-    expect(applied['voice.glide']).toBe(THEREMIN_GLIDE_S);
+    expect(applied['voice.glide']).toBeGreaterThan(0);
     panel.destroy();
   });
 });
