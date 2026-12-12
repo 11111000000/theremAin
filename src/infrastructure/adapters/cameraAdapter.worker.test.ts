@@ -24,6 +24,8 @@ const makeEnvironment = () => {
     createElement: vi.fn(() => video),
     getElementById: vi.fn(() => null),
   });
+  vi.stubGlobal('Worker', class {});
+  vi.stubGlobal('OffscreenCanvas', class {});
   vi.stubGlobal('navigator', {
     mediaDevices: { getUserMedia: vi.fn(async () => stream) },
   });
