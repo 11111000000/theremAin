@@ -117,11 +117,10 @@ describe('cameraAdapter — воркер', () => {
 
     worker.resolve();
     await vi.waitFor(() => expect(env.framesCreated[0]?.close).toHaveBeenCalled());
-    await new Promise<void>((resolve) => {
-      setImmediate(resolve);
+    await vi.waitFor(() => {
+      env.tick(100);
+      expect(worker.requests()).toBe(2);
     });
-    env.tick(100);
-    expect(worker.requests()).toBe(2);
     expect(env.framesCreated).toHaveLength(2);
     expect(logs).toEqual([]);
   });
