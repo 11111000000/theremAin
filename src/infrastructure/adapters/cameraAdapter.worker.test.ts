@@ -19,7 +19,6 @@ const makeEnvironment = () => {
   const track = { stop: vi.fn() };
   const stream = { getTracks: () => [track] };
   const framesCreated: { close: () => void }[] = [];
-  let ticks = 0;
 
   vi.stubGlobal('document', {
     createElement: vi.fn(() => video),
@@ -44,11 +43,8 @@ const makeEnvironment = () => {
 
   return {
     framesCreated,
-    frameQueueLength: () => frames.length,
-    ticks: () => ticks,
     tick: (deltaMs: number) => {
       now += deltaMs;
-      ticks += 1;
       const listener = frames.at(-1);
       frames.length = 0;
       listener?.(now);
@@ -115,10 +111,9 @@ describe('cameraAdapter — воркер', () => {
 
     worker.resolve();
     await vi.waitFor(() => expect(env.framesCreated[0]?.close).toHaveBeenCalled());
+    await Promise.resolve();
     env.tick(100);
-    env.tick(100);
-    env.tick(100);
-    expect(worker.requests(), `ticks=${env.ticks()} queue=${env.frameQueueLength()}`).toBe(2);
+    expect(worker.requests()).toBe(2);
     expect(env.framesCreated).toHaveLength(2);
   });
 });
