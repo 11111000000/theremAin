@@ -174,7 +174,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
   let frameHandle: number | null = null;
   let lastDetectMs = Number.NEGATIVE_INFINITY;
   let workerClient: CameraWorkerClient | null = null;
-  let workerBusy = false;
+  let workerBusy: Promise<void> | null = null;
   let workerFaceLoaded = false;
   /** Состояние осей каждой руки: фильтры, гистерезис щипка, грейс потери. */
   const handStates: Record<'right' | 'left', HandChannelState> = {
@@ -333,7 +333,6 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     const frame = await createImageBitmap(currentVideo);
     try {
       const detection = await workerClient.detect(frame, timestampMs);
-      workerBusy = false;
       if (!stopped) processDetections(detection, timestampMs);
     } catch {
       if (stopped) return;
@@ -364,9 +363,11 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     const now = performance.now();
     if (now - lastDetectMs < FRAME_INTERVAL_MS) return;
     lastDetectMs = now;
-    if (workerClient !== null && workerBusy) return;
-    workerBusy = workerClient !== null;
-    void processFrame(now);
+    if (workerBusy !== null) return;
+    const job = processFrame(now).finally(() => {
+      if (workerBusy === job) workerBusy = null;
+    });
+    workerBusy = job;
   };
 
   const tracker: CameraTracker = options?.tracker ?? createHandTracker();
@@ -377,7 +378,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     if (workerClient === null) return;
     const worker = workerClient;
     workerClient = null;
-    workerBusy = false;
+    workerBusy = null;
     worker.close();
   };
 
