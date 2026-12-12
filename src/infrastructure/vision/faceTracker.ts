@@ -31,7 +31,10 @@ export type FaceTracker = {
   /** Загрузить wasm и модель; false — лицо на этом устройстве недоступно. */
   readonly load: () => Promise<boolean>;
   /** Детектировать лицо; null — лица нет. */
-  readonly detect: (video: HTMLVideoElement, timestampMs: number) => TrackedFace | null;
+  readonly detect: (
+    source: HTMLVideoElement | ImageBitmap,
+    timestampMs: number,
+  ) => TrackedFace | null;
   /** Освободить ресурсы трекера. */
   readonly close: () => void;
 };
@@ -81,9 +84,12 @@ export const createFaceTracker = (options?: FaceTrackerOptions): FaceTracker => 
     }
   };
 
-  const detect = (video: HTMLVideoElement, timestampMs: number): TrackedFace | null => {
+  const detect = (
+    source: HTMLVideoElement | ImageBitmap,
+    timestampMs: number,
+  ): TrackedFace | null => {
     if (landmarker === null) return null;
-    const result = landmarker.detectForVideo(video, timestampMs);
+    const result = landmarker.detectForVideo(source, timestampMs);
     const landmarks = result.faceLandmarks[0];
     if (landmarks === undefined) return null;
     // Категория blendshape называется categoryName, а не name — приводим

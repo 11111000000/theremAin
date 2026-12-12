@@ -43,7 +43,10 @@ export type HandTracker = {
    * Возвращает массив рук; каждая рука — 21 landmark. Пустой массив —
    * руки в кадре нет. `timestampMs` должен расти между вызовами.
    */
-  readonly detect: (video: HTMLVideoElement, timestampMs: number) => readonly TrackedHand[];
+  readonly detect: (
+    source: HTMLVideoElement | ImageBitmap,
+    timestampMs: number,
+  ) => readonly TrackedHand[];
   /** Освободить ресурсы трекера. */
   readonly close: () => void;
 };
@@ -95,11 +98,11 @@ export const createHandTracker = (options?: HandTrackerOptions): HandTracker => 
   };
 
   const detect = (
-    video: HTMLVideoElement,
+    source: HTMLVideoElement | ImageBitmap,
     timestampMs: number,
   ): readonly TrackedHand[] => {
     if (landmarker === null) return [];
-    const result = landmarker.detectForVideo(video, timestampMs);
+    const result = landmarker.detectForVideo(source, timestampMs);
     const hands: TrackedHand[] = [];
     for (let i = 0; i < result.landmarks.length; i += 1) {
       const landmarks = result.landmarks[i];
