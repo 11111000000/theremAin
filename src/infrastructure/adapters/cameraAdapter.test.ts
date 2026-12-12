@@ -149,6 +149,9 @@ describe('cameraAdapter', () => {
     expect(byChannel.get('right.height')?.confidence).toBe(1);
     expect(byChannel.get('right.depth')?.confidence).toBe(1);
     expect(byChannel.get('right.openness')?.confidence).toBe(1);
+    expect(byChannel.get('right.bowSpeed')?.value).toBe(0);
+    expect(byChannel.get('right.vibratoDepth')?.value).toBe(0);
+    expect(byChannel.get('right.vibratoRate')?.value).toBeCloseTo(5.5, 6);
   });
 
   it('левая рука отдаёт свои каналы, правая — свои', async () => {
@@ -166,6 +169,9 @@ describe('cameraAdapter', () => {
     const channels = events.filter((e) => e.kind === 'axis').map((e) => (e as { channel: string }).channel);
     expect(channels).toContain('right.height');
     expect(channels).toContain('left.height');
+    expect(channels).toContain('right.bowSpeed');
+    expect(channels).toContain('left.vibratoDepth');
+    expect(channels).toContain('left.vibratoRate');
     expect(channels).not.toContain('hand.height');
   });
 

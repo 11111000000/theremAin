@@ -1,0 +1,219 @@
+import type { HandMeasurements } from '~/infrastructure/vision/handGeometry';
+
+export type BowMotionState = {
+  readonly hasPrev: boolean;
+  readonly xPrev: number;
+  readonly yPrev: number;
+  readonly tPrevMs: number;
+  readonly speed: number;
+  readonly active: boolean;
+  readonly quietMs: number;
+};
+
+export type BowMotion = {
+  readonly speed: number;
+  readonly active: boolean;
+};
+
+export type HandVibratoState = {
+  readonly hasPrev: boolean;
+  readonly baseline: number;
+  readonly envelope: number;
+  readonly direction: number;
+  readonly lastCrossMs: number;
+  readonly intervalsMs: readonly number[];
+  readonly rateHz: number;
+};
+
+export type HandVibrato = {
+  readonly depth: number;
+  readonly rateHz: number;
+};
+
+const BOW_FULL_SPEED = 1.1;
+const BOW_ON_SPEED = 0.18;
+const BOW_OFF_SPEED = 0.08;
+const BOW_RELEASE_MS = 90;
+const BOW_SMOOTHING_TAU_S = 0.07;
+const VIBRATO_BASELINE_TAU_S = 0.5;
+const VIBRATO_ENVELOPE_TAU_S = 0.18;
+const VIBRATO_DEPTH_GAIN = 14;
+const VIBRATO_MIN_AMPLITUDE = 0.003;
+const VIBRATO_MIN_HALF_INTERVAL_MS = 55;
+const VIBRATO_MAX_HALF_INTERVAL_MS = 190;
+const VIBRATO_HISTORY_MS = 650;
+const VIBRATO_DEFAULT_RATE_HZ = 5.5;
+
+const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
+
+const smoothingAlpha = (dtSeconds: number, tauSeconds: number): number => {
+  if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) return 1;
+  return 1 - Math.exp(-dtSeconds / tauSeconds);
+};
+
+export const initialBowMotionState = (): BowMotionState => ({
+  hasPrev: false,
+  xPrev: 0,
+  yPrev: 0,
+  tPrevMs: 0,
+  speed: 0,
+  active: false,
+  quietMs: 0,
+});
+
+export const initialHandVibratoState = (): HandVibratoState => ({
+  hasPrev: false,
+  baseline: 0.5,
+  envelope: 0,
+  direction: 0,
+  lastCrossMs: 0,
+  intervalsMs: [],
+  rateHz: VIBRATO_DEFAULT_RATE_HZ,
+});
+
+export const measureBowMotion = (
+  measurement: Pick<HandMeasurements, 'palmX' | 'height'>,
+  tMs: number,
+  state: BowMotionState,
+): { readonly motion: BowMotion; readonly state: BowMotionState } => {
+  if (!state.hasPrev || !Number.isFinite(tMs)) {
+    return {
+      motion: { speed: 0, active: false },
+      state: {
+        ...state,
+        hasPrev: true,
+        xPrev: measurement.palmX,
+        yPrev: measurement.height,
+        tPrevMs: tMs,
+      },
+    };
+  }
+
+  const dtSeconds = (tMs - state.tPrevMs) / 1000;
+  if (dtSeconds <= 0 || dtSeconds > 0.25) {
+    const next = initialBowMotionState();
+    return {
+      motion: { speed: 0, active: false },
+      state: {
+        ...next,
+        hasPrev: true,
+        xPrev: measurement.palmX,
+        yPrev: measurement.height,
+        tPrevMs: tMs,
+      },
+    };
+  }
+
+  const dx = measurement.palmX - state.xPrev;
+  const dy = measurement.height - state.yPrev;
+  const rawSpeed = Math.hypot(dx, dy) / dtSeconds;
+  const alpha = smoothingAlpha(dtSeconds, BOW_SMOOTHING_TAU_S);
+  const speed = state.speed + alpha * (rawSpeed - state.speed);
+  const quietMs = rawSpeed >= BOW_OFF_SPEED ? 0 : state.quietMs + dtSeconds * 1000;
+  const active = speed >= BOW_ON_SPEED || (state.active && quietMs < BOW_RELEASE_MS);
+
+  return {
+    motion: {
+      speed: active ? clamp01(speed / BOW_FULL_SPEED) : 0,
+      active,
+    },
+    state: {
+      hasPrev: true,
+      xPrev: measurement.palmX,
+      yPrev: measurement.height,
+      tPrevMs: tMs,
+      speed,
+      active,
+      quietMs,
+    },
+  };
+};
+
+export const measureHandVibrato = (
+  height: number,
+  tMs: number,
+  state: HandVibratoState,
+): { readonly vibrato: HandVibrato; readonly state: HandVibratoState } => {
+  if (!state.hasPrev || !Number.isFinite(tMs)) {
+    return {
+      vibrato: { depth: 0, rateHz: state.rateHz },
+      state: {
+        ...state,
+        hasPrev: true,
+        baseline: height,
+        lastCrossMs: tMs,
+      },
+    };
+  }
+
+  const dtSeconds = (tMs - state.lastCrossMs) / 1000;
+  if (dtSeconds <= 0 || dtSeconds > 0.25) {
+    const next = initialHandVibratoState();
+    return {
+      vibrato: { depth: 0, rateHz: next.rateHz },
+      state: {
+        ...next,
+        hasPrev: true,
+        baseline: height,
+        lastCrossMs: tMs,
+      },
+    };
+  }
+
+  const baseline = state.baseline
+    + smoothingAlpha(dtSeconds, VIBRATO_BASELINE_TAU_S) * (height - state.baseline);
+  const deviation = height - baseline;
+  const envelope = state.envelope
+    + smoothingAlpha(dtSeconds, VIBRATO_ENVELOPE_TAU_S)
+      * (Math.abs(deviation) - state.envelope);
+
+  let direction = state.direction;
+  let intervalsMs = state.intervalsMs;
+  let lastCrossMs = state.lastCrossMs;
+  if (deviation > VIBRATO_MIN_AMPLITUDE && direction !== 1) {
+    if (direction === -1) {
+      const intervalMs = tMs - lastCrossMs;
+      if (intervalMs >= VIBRATO_MIN_HALF_INTERVAL_MS
+        && intervalMs <= VIBRATO_MAX_HALF_INTERVAL_MS) {
+        intervalsMs = [...intervalsMs, intervalMs].slice(-6);
+      }
+    }
+    direction = 1;
+    lastCrossMs = tMs;
+  } else if (deviation < -VIBRATO_MIN_AMPLITUDE && direction !== -1) {
+    if (direction === 1) {
+      const intervalMs = tMs - lastCrossMs;
+      if (intervalMs >= VIBRATO_MIN_HALF_INTERVAL_MS
+        && intervalMs <= VIBRATO_MAX_HALF_INTERVAL_MS) {
+        intervalsMs = [...intervalsMs, intervalMs].slice(-6);
+      }
+    }
+    direction = -1;
+    lastCrossMs = tMs;
+  }
+
+  const recentIntervalsMs = intervalsMs.filter((intervalMs) => {
+    const windowMs = intervalsMs.length * intervalMs;
+    return tMs - lastCrossMs <= VIBRATO_HISTORY_MS && windowMs > 0;
+  });
+  const detectedHz = recentIntervalsMs.length >= 2
+    ? 1000 / (2 * recentIntervalsMs[recentIntervalsMs.length - 1]!)
+    : 0;
+  const rateHz = detectedHz === 0
+    ? state.rateHz
+    : state.rateHz + smoothingAlpha(dtSeconds, 0.12) * (detectedHz - state.rateHz);
+  const depth = detectedHz === 0 ? 0 : clamp01(envelope * VIBRATO_DEPTH_GAIN);
+
+  return {
+    vibrato: { depth, rateHz },
+    state: {
+      hasPrev: true,
+      baseline,
+      envelope,
+      direction,
+      lastCrossMs,
+      intervalsMs,
+      rateHz,
+    },
+  };
+};

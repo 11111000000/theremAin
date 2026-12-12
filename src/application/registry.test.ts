@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createRegistry } from '~/application/registry';
 
 /**
- * Реестр терм-вокса: камера — единственный источник, руки — инструмент.
+ * Реестр виолончели: камера — единственный источник, руки — инструмент.
  *
  * Список привязок зафиксирован текстом: молча пропавший id или переставленная
  * пара «канал → параметр» — это не «другая настройка», а испорченный
@@ -15,16 +15,19 @@ const EXPECTED_BINDINGS: readonly {
   readonly priority: number;
   readonly deadzone: number;
 }[] = [
-  { channel: 'right.height', target: 'voice.pitch', priority: 30, deadzone: 0 },
-  { channel: 'left.depth', target: 'voice.level', priority: 30, deadzone: 0.05 },
-  { channel: 'left.openness', target: 'tone.cutoff', priority: 5, deadzone: 0.05 },
+  { channel: 'left.height', target: 'voice.pitch', priority: 30, deadzone: 0 },
+  { channel: 'right.bowSpeed', target: 'voice.level', priority: 30, deadzone: 0.02 },
+  { channel: 'right.bowSpeed', target: 'tone.cutoff', priority: 5, deadzone: 0.02 },
+  { channel: 'right.bowSpeed', target: 'voice.noise', priority: 5, deadzone: 0.02 },
+  { channel: 'left.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0 },
+  { channel: 'left.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0 },
 ];
 
-describe('реестр терм-вокса', () => {
+describe('реестр виолончели', () => {
   it('камера — единственный источник по умолчанию', () => {
     const registry = createRegistry();
     expect(registry.adapters.map((adapter) => adapter.id)).toEqual(['camera']);
-    // Ручной источник: старт только по кнопке терменвокса.
+    // Ручной источник: старт только по кнопке виолончели.
     expect(registry.adapters[0]?.autoStart).toBe(false);
   });
 
@@ -33,6 +36,10 @@ describe('реестр терм-вокса', () => {
     const channels = registry.capabilities.map((capability) => capability.channel);
     expect(channels).toContain('right.height');
     expect(channels).toContain('right.x');
+    expect(channels).toContain('left.height');
+    expect(channels).toContain('right.bowSpeed');
+    expect(channels).toContain('left.vibratoDepth');
+    expect(channels).toContain('left.vibratoRate');
     expect(channels).toContain('left.depth');
     expect(channels).toContain('right.pinch');
     expect(channels).toContain('face.tilt');
@@ -40,7 +47,7 @@ describe('реестр терм-вокса', () => {
     expect(channels).not.toContain('mic.pitch');
   });
 
-  it('привязки по умолчанию — терменвокс', () => {
+  it('привязки по умолчанию — виолончель', () => {
     const registry = createRegistry();
     const actual = registry.bindings.map((binding) => ({
       channel: binding.channel,
@@ -59,14 +66,14 @@ describe('реестр терм-вокса', () => {
     }
   });
 
-  it('щипок правой руки бьёт в перкуссию', () => {
+  it('щипок правой руки не бьёт в перкуссию в смычковом режиме', () => {
     const registry = createRegistry();
     const action = registry.actionBindings[0];
     expect(action).toMatchObject({
       source: 'camera',
       channel: 'right.pinch',
       action: 'percussion.hit',
-      enabled: true,
+      enabled: false,
     });
   });
 
@@ -87,6 +94,8 @@ describe('реестр терм-вокса', () => {
     const registry = createRegistry();
     expect(registry.axisRange('right.height')).toEqual({ min: 0, max: 1 });
     expect(registry.axisRange('right.height')).toBeTypeOf('object');
+    expect(registry.axisRange('right.bowSpeed')).toEqual({ min: 0, max: 1 });
+    expect(registry.axisRange('left.vibratoRate')).toEqual({ min: 0, max: 12 });
   });
 
   it('axisRange отдаёт undefined для неизвестного канала', () => {
@@ -94,10 +103,10 @@ describe('реестр терм-вокса', () => {
     expect(registry.axisRange('mic.nowhere')).toBeUndefined();
   });
 
-  it('у каналов терм-вокса нет MIDI-шкалы: индикатор берёт ноту из голоса', () => {
+  it('у каналов виолончели нет MIDI-шкалы: индикатор берёт ноту из голоса', () => {
     const registry = createRegistry();
     expect(registry.axisScale('right.height')).toBeUndefined();
-    expect(registry.axisScale('left.depth')).toBeUndefined();
+    expect(registry.axisScale('left.height')).toBeUndefined();
   });
 
   it('каждый новый вызов даёт свой набор адаптеров', () => {

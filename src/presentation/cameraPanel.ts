@@ -36,6 +36,9 @@ export type HandMetrics = {
   readonly height: number;
   readonly depth: number;
   readonly openness: number;
+  readonly bowSpeed: number;
+  readonly vibratoDepth: number;
+  readonly vibratoRate: number;
   /** Рука в кадре (близость приходит с уверенностью). */
   readonly present: boolean;
 };
@@ -45,6 +48,9 @@ export const handMetrics = (channels: ReadonlyMap<string, number>, prefix: 'righ
   height: channels.get(`${prefix}.height`) ?? 0,
   depth: channels.get(`${prefix}.depth`) ?? 0,
   openness: channels.get(`${prefix}.openness`) ?? 0,
+  bowSpeed: channels.get(`${prefix}.bowSpeed`) ?? 0,
+  vibratoDepth: channels.get(`${prefix}.vibratoDepth`) ?? 0,
+  vibratoRate: channels.get(`${prefix}.vibratoRate`) ?? 0,
   present: channels.get(`${prefix}.depth`) !== undefined,
 });
 
@@ -56,9 +62,12 @@ export const handMetrics = (channels: ReadonlyMap<string, number>, prefix: 'righ
  * именно величина.
  */
 export const handMetricsText = (channels: ReadonlyMap<string, number>): string => {
-  const metrics = handMetrics(channels);
+  const right = handMetrics(channels, 'right');
+  const left = handMetrics(channels, 'left');
   const two = (value: number): string => value.toFixed(2);
-  return `h ${two(metrics.height)} · d ${two(metrics.depth)} · o ${two(metrics.openness)}`;
+  const hand = (metrics: HandMetrics): string =>
+    `h ${two(metrics.height)} · bow ${two(metrics.bowSpeed)} · vib ${two(metrics.vibratoDepth)}@${two(metrics.vibratoRate)}`;
+  return `П ${hand(right)}\nЛ ${hand(left)}`;
 };
 
 /** Частота кадров с рукой: оценка по моментам публикации состояния. */
@@ -122,12 +131,12 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
 
   const bars = new Map<string, { fill: HTMLDivElement; label: HTMLElement }>();
   for (const [key, text] of [
-    ['right.height', 'высота'],
-    ['right.depth', 'близость'],
-    ['right.openness', 'раскрытие'],
+    ['right.height', 'высота пр'],
+    ['right.bowSpeed', 'смычок пр'],
+    ['right.vibratoDepth', 'вибрато пр'],
     ['left.height', 'высота л'],
-    ['left.depth', 'близость л'],
-    ['left.openness', 'раскрытие л'],
+    ['left.bowSpeed', 'смычок л'],
+    ['left.vibratoDepth', 'вибрато л'],
   ] as const) {
     const row = document.createElement('div');
     row.className = 'camera__metric';
@@ -189,8 +198,10 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
     drawSkeleton(state.points.get('hand.points') ?? []);
     drawSkeleton(state.points.get('left.points') ?? []);
     const metricsNow = handMetrics(state.channels);
+    const leftMetrics = handMetrics(state.channels, 'left');
     for (const [key, bar] of bars) {
-      const value = metricsNow[key as keyof typeof metricsNow];
+      const metrics = key.startsWith('right.') ? metricsNow : leftMetrics;
+      const value = metrics[key.replace(/^(right|left)\./, '') as keyof typeof metrics];
       const shown = typeof value === 'number' ? value : 0;
       bar.fill.style.width = `${Math.round(Math.min(Math.max(shown, 0), 1) * 100)}%`;
     }

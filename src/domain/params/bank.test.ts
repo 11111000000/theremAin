@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { hzToMidi } from '~/domain/audio/noteMath';
-import { VOICE_PITCH_MIN_HZ, VOICE_PITCH_MAX_HZ } from '~/domain/audio/tune';
 import {
+  CELLO_PITCH_MAX_MIDI,
+  CELLO_PITCH_MIN_MIDI,
   DEFAULT_PARAM_SPECS,
   VOICE_PITCH_MAX_MIDI,
   VOICE_PITCH_MIN_MIDI,
@@ -72,9 +73,9 @@ describe('банк параметров по умолчанию', () => {
 });
 
 describe('диапазон высоты голоса', () => {
-  it('совпадает с диапазоном высоты голоса в MIDI', () => {
-    expect(VOICE_PITCH_MIN_MIDI).toBeCloseTo(hzToMidi(VOICE_PITCH_MIN_HZ), 9);
-    expect(VOICE_PITCH_MAX_MIDI).toBeCloseTo(hzToMidi(VOICE_PITCH_MAX_HZ), 9);
+  it('виолончель звучит от C2 до A4', () => {
+    expect(CELLO_PITCH_MIN_MIDI).toBe(36);
+    expect(CELLO_PITCH_MAX_MIDI).toBe(69);
   });
 
   it('ля первой октавы (A4, MIDI 69) попадает внутрь диапазона', () => {
@@ -92,8 +93,10 @@ describe('диапазон высоты голоса', () => {
     // Проверка на «ля первой октавы» (A4) — потому что ошибка в масштабе шкалы
     // сдвигает ВСЕ ноты, и заметнее всего это на опорной ноте.
     const spec = createDefaultParamBank().get('voice.pitch');
+    expect(spec?.min).toBe(CELLO_PITCH_MIN_MIDI);
+    expect(spec?.max).toBe(CELLO_PITCH_MAX_MIDI);
     expect(spec).toBeDefined();
-    const unit = (69 - VOICE_PITCH_MIN_MIDI) / (VOICE_PITCH_MAX_MIDI - VOICE_PITCH_MIN_MIDI);
+    const unit = (69 - CELLO_PITCH_MIN_MIDI) / (CELLO_PITCH_MAX_MIDI - CELLO_PITCH_MIN_MIDI);
     const value = (spec?.min ?? 0) + unit * ((spec?.max ?? 0) - (spec?.min ?? 0));
     expect(value).toBeCloseTo(69, 9);
   });

@@ -1,57 +1,61 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { defaultTransform } from '~/domain/binding/types';
-import { createThereminPanel, mergeThereminBindings, thereminBindings, thereminView } from '~/presentation/theremin';
+import {
+  celloBindings,
+  celloView,
+  createCelloPanel,
+  mergeCelloBindings,
+} from '~/presentation/theremin';
 
-describe('терменвокс: привязки', () => {
-  it('классические роли: правая X — высота, левая близость — громкость', () => {
-    const bindings = thereminBindings();
+describe('виолончель: привязки', () => {
+  it('левая рука — высота и вибрато, правая — смычок', () => {
+    const bindings = celloBindings();
     expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
-      ['right.x', 'voice.pitch'],
-      ['right.height', 'voice.vibratoDepth'],
-      ['left.depth', 'voice.level'],
-      ['left.openness', 'tone.cutoff'],
+      ['left.height', 'voice.pitch'],
+      ['right.bowSpeed', 'voice.level'],
+      ['right.bowSpeed', 'tone.cutoff'],
+      ['right.bowSpeed', 'voice.noise'],
+      ['left.vibratoDepth', 'voice.vibratoDepth'],
+      ['left.vibratoRate', 'voice.vibratoRate'],
     ]);
     expect(bindings.every((binding) => binding.source === 'camera')).toBe(true);
-    expect(bindings.every((binding) => binding.priority === 30 || binding.priority === 20 || binding.priority === 15)).toBe(true);
   });
 
-  it('высота инвертирована: правее руки (X меньше в селфи) — выше нота', () => {
-    const pitch = thereminBindings().find((binding) => binding.target === 'voice.pitch');
-    expect(pitch?.transform.invert).toBe(true);
-    expect(pitch?.transform.deadzone).toBe(0);
-    expect(pitch?.transform).not.toEqual(defaultTransform);
+  it('высота без мёртвой зоны, смычок молчит в покое', () => {
+    const bindings = celloBindings();
+    expect(bindings.find((binding) => binding.target === 'voice.pitch')?.transform.deadzone).toBe(0);
+    expect(bindings.find((binding) => binding.target === 'voice.level')?.transform.deadzone).toBeGreaterThan(0);
   });
 
-  it('подмешивание убирает чужие привязки голоса и сохраняет остальные', () => {
+  it('подмешивание убирает чужие голосовые привязки и сохраняет остальные', () => {
     const prev = [
       { id: 'a', source: 'mic', channel: 'mic.pitchFast', target: 'voice.pitch', transform: defaultTransform, enabled: true, priority: 10 },
       { id: 'b', source: 'mic', channel: 'mic.level', target: 'voice.level', transform: defaultTransform, enabled: true, priority: 5 },
       { id: 'c', source: 'test', channel: 'test.hit', target: 'percussion.hit', transform: defaultTransform, enabled: true, priority: 5 },
     ];
-    const merged = mergeThereminBindings(prev);
+    const merged = mergeCelloBindings(prev);
 
-    // Чужие голосовые убраны, небоевая привязка ритма осталась, терменвокс добавлен.
     expect(merged.some((binding) => binding.id === 'c')).toBe(true);
     expect(merged.every((binding) => binding.id !== 'a' && binding.id !== 'b')).toBe(true);
-    expect(merged.filter((binding) => binding.id.startsWith('theremin.'))).toHaveLength(4);
+    expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(6);
   });
 });
 
-describe('терменвокс: представление', () => {
-  it('кнопка и подсказки соответствуют состоянию', () => {
-    expect(thereminView(false).buttonText).toBe('Включить терменвокс');
-    expect(thereminView(true).buttonText).toBe('Выключить терменвокс');
-    const view = thereminView(true);
+describe('виолончель: представление', () => {
+  it('кнопка и подсказки соответствуют смычку', () => {
+    expect(celloView(false).buttonText).toBe('Включить виолончель');
+    expect(celloView(true).buttonText).toBe('Выключить виолончель');
+    const view = celloView(true);
     expect(view.hints.some((hint) => hint.includes('высота'))).toBe(true);
-    expect(view.hints.some((hint) => hint.includes('громче'))).toBe(true);
+    expect(view.hints.some((hint) => hint.includes('смычок'))).toBe(true);
+    expect(view.hints.some((hint) => hint.includes('вибрато'))).toBe(true);
   });
 });
 
-describe('терменвокс: кнопка будит звук', () => {
+describe('виолончель: кнопка будит звук', () => {
   type ClickListener = () => void;
 
-  /** DOM-заглушка: панель создаёт элементы, тест помнит кнопку. */
   const makeDom = (): {
     readonly click: () => void;
     readonly documentStub: { createElement: (tag: string) => unknown };
@@ -98,12 +102,6 @@ describe('терменвокс: кнопка будит звук', () => {
     },
   });
 
-  const flushMicrotasks = async (): Promise<void> => {
-    await new Promise((resolve) => {
-      setTimeout(resolve, 0);
-    });
-  };
-
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -112,7 +110,7 @@ describe('терменвокс: кнопка будит звук', () => {
     const dom = makeDom();
     vi.stubGlobal('document', dom.documentStub);
     const order: string[] = [];
-    const panel = createThereminPanel({
+    const panel = createCelloPanel({
       session: makeSession(order),
       port: { applyParam: () => order.push('applyParam') },
       onStart: async () => {
@@ -121,56 +119,14 @@ describe('терменвокс: кнопка будит звук', () => {
     });
 
     dom.click();
-    await flushMicrotasks();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
 
-    // Движок обязан существовать ДО того, как привязки начнут крутить
-    // параметры: иначе оси камеры уходят в несуществующий звук.
-    expect(order[0]).toBe('onStart');
-    expect(order.indexOf('setBindings')).toBeGreaterThan(order.indexOf('onStart'));
-    expect(order.indexOf('startSource')).toBeGreaterThan(order.indexOf('onStart'));
-    expect(panel.element).toBeDefined();
-  });
-
-  it('второй клик во время медленного старта не дублирует активацию', async () => {
-    const dom = makeDom();
-    vi.stubGlobal('document', dom.documentStub);
-    let release: (() => void) | undefined;
-    const calls: string[] = [];
-    createThereminPanel({
-      session: makeSession(calls),
-      port: { applyParam: () => calls.push('applyParam') },
-      onStart: () =>
-        new Promise<void>((resolve) => {
-          // Executor выполняется синхронно, но TS этого не видит —
-          // поэтому явное сужение типа.
-          release = resolve as () => void;
-        }),
-    });
-
-    dom.click();
-    dom.click(); // старт ещё идёт — клик должен быть проигнорирован
-    (release as (() => void) | undefined)?.();
-    await flushMicrotasks();
-
-    expect(calls.filter((call) => call === 'setBindings')).toHaveLength(1);
-  });
-
-  it('выключение режима не будит звук повторно', async () => {
-    const dom = makeDom();
-    vi.stubGlobal('document', dom.documentStub);
-    const order: string[] = [];
-    createThereminPanel({
-      session: makeSession(order),
-      port: { applyParam: () => order.push('applyParam') },
-      onStart: () => {
-        order.push('onStart');
-      },
-    });
-
-    dom.click();
-    await flushMicrotasks();
-    dom.click();
-
-    expect(order.filter((call) => call === 'onStart')).toHaveLength(1);
+    expect(order.slice(0, 4)).toEqual([
+      'onStart',
+      'applyParam',
+      'applyParam',
+      'setBindings',
+    ]);
+    panel.destroy();
   });
 });

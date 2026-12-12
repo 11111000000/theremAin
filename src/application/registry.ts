@@ -12,7 +12,6 @@
 
 import type { AxisRange } from '~/domain/binding/transform';
 import type { ActionBinding, Binding, Transform } from '~/domain/binding/types';
-import { defaultTransform } from '~/domain/binding/types';
 import type { Capability, ChannelScale, InputAdapter, SourceId } from '~/domain/bus/types';
 import { createCameraAdapter } from '~/infrastructure/adapters/cameraAdapter';
 
@@ -83,6 +82,46 @@ const pitchTransform: Transform = {
   clamp: true,
 };
 
+const bowTransform: Transform = {
+  invert: false,
+  curve: 'linear',
+  deadzone: 0.02,
+  gain: 1,
+  clamp: true,
+};
+
+const brightTransform: Transform = {
+  invert: false,
+  curve: 'linear',
+  deadzone: 0.02,
+  gain: 0.55,
+  clamp: true,
+};
+
+const breathTransform: Transform = {
+  invert: false,
+  curve: 'linear',
+  deadzone: 0.02,
+  gain: 0.4,
+  clamp: true,
+};
+
+const vibratoTransform: Transform = {
+  invert: false,
+  curve: 'linear',
+  deadzone: 0,
+  gain: 1,
+  clamp: true,
+};
+
+const rateTransform: Transform = {
+  invert: false,
+  curve: 'linear',
+  deadzone: 0,
+  gain: 1,
+  clamp: true,
+};
+
 /** Привязка по умолчанию: канал источника → параметр. */
 const makeBinding = (
   source: SourceId,
@@ -106,30 +145,28 @@ const makeActionBinding = (
   channel: string,
   action: ActionBinding['action'],
   priority: number,
+  enabled = true,
 ): ActionBinding => ({
   id: `${source}.${channel}=>${action}`,
   source,
   channel,
   action,
-  enabled: true,
+  enabled,
   priority,
 });
 
 /**
- * Привязки по умолчанию — профиль «Термен + свист» (T3 плана «собрать
- * термен»). Руки — приоритет (INPUT-BUS §8: камера 30, микрофон 20):
- * камера включена — руки ведут, выключена — свист. Так инструмент
- * работает и с камерой, и без неё, и не «замерзает» без разрешения.
+ * Привязки виолончели: левая рука вверх/вниз ведёт высоту, правая — смычок.
+ * Смычок открывает звук, а его скорость делает тембр ярче и шумнее.
+ * Мелкая дрожь левой руки превращается в глубину и частоту вибрато.
  */
-/**
- * Ручные привязки термена: правая рука — высота, левая — громкость и
- * тембр. Deadzone у высоты ноль: мёртвая зона на музыкальной шкале
- * сдвигает строй, как и у свиста.
- */
-const thereminBindings = (): readonly Binding[] => [
-  makeBinding('camera', 'right.height', 'voice.pitch', HAND_PRIORITY, pitchTransform),
-  makeBinding('camera', 'left.depth', 'voice.level', HAND_PRIORITY, defaultTransform),
-  makeBinding('camera', 'left.openness', 'tone.cutoff', DEFAULT_PRIORITY, defaultTransform),
+const celloBindings = (): readonly Binding[] => [
+  makeBinding('camera', 'left.height', 'voice.pitch', HAND_PRIORITY, pitchTransform),
+  makeBinding('camera', 'right.bowSpeed', 'voice.level', HAND_PRIORITY, bowTransform),
+  makeBinding('camera', 'right.bowSpeed', 'tone.cutoff', DEFAULT_PRIORITY, brightTransform),
+  makeBinding('camera', 'right.bowSpeed', 'voice.noise', DEFAULT_PRIORITY, breathTransform),
+  makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, vibratoTransform),
+  makeBinding('camera', 'left.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
 ];
 
 /**
@@ -139,9 +176,7 @@ const thereminBindings = (): readonly Binding[] => [
  * на месте (сделать «профиль») нельзя, не разрушив общий.
  */
 export const createRegistry = (): Registry => {
-  // Терм-вокс: единственный источник — камера. Руки и есть инструмент;
-  // свист, клавиши и датчики остаются модулями (и тестами), но в первый
-  // запуск приложения их нет — «включил, нажал кнопку, машешь руками».
+  // Виолончель: единственный источник — камера. Руки и есть инструмент.
   const adapters: readonly InputAdapter[] = [createCameraAdapter()];
 
   const capabilities: readonly Capability[] = adapters.flatMap(
@@ -165,11 +200,10 @@ export const createRegistry = (): Registry => {
 
   const axisScale = (channel: string): ChannelScale | undefined => scales.get(channel);
 
-  // Профиль по умолчанию — терменвокс: правая рука ведёт высоту, левая —
-  // громкость и тембр. Щипок правой — удар перкуссии (ритм).
-  const bindings: readonly Binding[] = thereminBindings();
+  // Профиль по умолчанию — виолончель: левая рука ведёт высоту, правая — смычок.
+  const bindings: readonly Binding[] = celloBindings();
   const actionBindings: readonly ActionBinding[] = [
-    makeActionBinding('camera', 'right.pinch', 'percussion.hit', HIT_PRIORITY),
+    makeActionBinding('camera', 'right.pinch', 'percussion.hit', HIT_PRIORITY, false),
   ];
 
   return { adapters, capabilities, axisRange, axisScale, bindings, actionBindings };

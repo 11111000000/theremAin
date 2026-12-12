@@ -131,19 +131,23 @@ describe('патч источник → параметр', () => {
   it('строки патча строятся по включённым привязкам', () => {
     const rows = patchRows(registry, params, new Map());
     expect(rows.length).toBeGreaterThan(0);
-    const pitch = rows.find((row) => row.from === 'right.height');
+    const pitch = rows.find((row) => row.from === 'left.height');
     expect(pitch?.to).toBe('Высота голоса');
     expect(pitch?.isAction).toBe(false);
   });
 
   it('живое значение параметра попадает в строку', () => {
     const rows = patchRows(registry, params, new Map([['voice.pitch', 0.42]]));
-    expect(rows.find((row) => row.from === 'right.height')?.value).toBe(0.42);
-    expect(rows.find((row) => row.from === 'left.openness')?.value).toBeNull();
+    expect(rows.find((row) => row.from === 'left.height')?.value).toBe(0.42);
+    expect(rows.find((row) => row.from === 'right.bowSpeed')?.value).toBeNull();
   });
 
   it('триггерная привязка помечена отдельным типом строки', () => {
-    const rows = patchRows(registry, params, new Map());
+    const enabledActionRegistry = {
+      ...registry,
+      actionBindings: [{ ...registry.actionBindings[0]!, enabled: true }],
+    };
+    const rows = patchRows(enabledActionRegistry, params, new Map());
     const action = rows.find((row) => row.isAction);
     expect(action?.from).toBe('right.pinch');
     expect(action?.to).toBe('перкуссия');
