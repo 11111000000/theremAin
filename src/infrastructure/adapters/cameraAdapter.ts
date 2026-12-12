@@ -2,10 +2,13 @@
  * Камерный адаптер: ладонь перед камерой как источник осей (FR-08).
  *
  * Каналы (на каждую руку — свой набор, T2 «собрать термен»):
- *   `right.height`   — ось: высота правой ладони в кадре (0…1)
+ *   `<side>.height`  — ось: высота ладони в кадре (0…1)
  *   `right.depth`    — ось: расстояние правой руки до камеры (0…1)
  *   `right.openness` — ось: раскрытость правой ладони (0…1)
- *   `right.pinch`    — триггер: щипок правой рукой
+ *   `<side>.bowSpeed` — ось: скорость движения (смычок)
+ *   `<side>.vibratoDepth` — ось: мелкая периодическая дрожь руки
+ *   `<side>.vibratoRate` — ось: частота этой дрожи (Гц)
+ *   `<side>.pinch`    — триггер: щипок
  *   `left.*`         — то же для левой
  *   `hand.points`    — скелет правой руки (для превью)
  *   `left.points`    — скелет левой руки (для превью)
@@ -44,6 +47,13 @@ import type {
   CameraWorkerClient,
 } from '~/infrastructure/vision/cameraWorkerClient';
 import { faceTilt } from '~/infrastructure/vision/faceGeometry';
+import {
+  initialBowMotionState,
+  initialHandVibratoState,
+  measureBowMotion,
+  measureHandVibrato,
+} from '~/infrastructure/vision/handGesture';
+import type { BowMotionState, HandVibratoState } from '~/infrastructure/vision/handGesture';
 import { filterOneEuro } from '~/domain/util/oneEuro';
 import { initialOneEuroState } from '~/domain/util/oneEuro';
 import type { OneEuroConfig, OneEuroState } from '~/domain/util/oneEuro';
@@ -119,6 +129,8 @@ type HandChannelState = {
     depth: OneEuroState;
     openness: OneEuroState;
   };
+  bow: BowMotionState;
+  vibrato: HandVibratoState;
   /** Сколько последних кадров руки не было. */
   missingFrames: number;
   /** Щипок замкнут: триггер на переход, а не на каждый кадр. */
@@ -157,6 +169,9 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     { channel: `${prefix}.x`, label: `${title}: по горизонтали`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.depth`, label: `${title}: близость`, kind: 'axis', range: { min: 0, max: 1 } },
     { channel: `${prefix}.openness`, label: `${title}: раскрытие`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.bowSpeed`, label: `${title}: скорость смычка`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.vibratoDepth`, label: `${title}: вибрация руки`, kind: 'axis', range: { min: 0, max: 1 } },
+    { channel: `${prefix}.vibratoRate`, label: `${title}: частота вибрации`, kind: 'axis', range: { min: 0, max: 12 }, unit: 'Гц' },
     { channel: `${prefix}.pinch`, label: `${title}: щипок`, kind: 'trigger' },
   ];
 
@@ -181,12 +196,16 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     right: {
       prefix: 'right',
       filters: { height: initialOneEuroState(), x: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
+      bow: initialBowMotionState(),
+      vibrato: initialHandVibratoState(),
       missingFrames: HAND_GRACE_FRAMES,
       pinching: false,
     },
     left: {
       prefix: 'left',
       filters: { height: initialOneEuroState(), x: initialOneEuroState(), depth: initialOneEuroState(), openness: initialOneEuroState() },
+      bow: initialBowMotionState(),
+      vibrato: initialHandVibratoState(),
       missingFrames: HAND_GRACE_FRAMES,
       pinching: false,
     },
@@ -242,7 +261,6 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       } else if (blinking && face.blink <= BLINK_OFF) {
         blinking = false;
       }
-      return;
     }
 
     if (faceEnabled) {
@@ -270,7 +288,12 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
           emitAxis(`${side}.height`, 0, 0);
           emitAxis(`${side}.x`, 0, 0);
           emitAxis(`${side}.openness`, 0, 0);
+          emitAxis(`${side}.bowSpeed`, 0, 1);
+          emitAxis(`${side}.vibratoDepth`, 0, 1);
+          emitAxis(`${side}.vibratoRate`, 5.5, 1);
           state.pinching = false;
+          state.bow = initialBowMotionState();
+          state.vibrato = initialHandVibratoState();
         }
         continue;
       }
@@ -295,15 +318,26 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       const x = filterOneEuro(measurements.palmX, nowMs, state.filters.x, HAND_ONE_EURO);
       const depth = filterOneEuro(measurements.depth, nowMs, state.filters.depth, HAND_ONE_EURO);
       const openness = filterOneEuro(measurements.openness, nowMs, state.filters.openness, HAND_ONE_EURO);
+      const bow = measureBowMotion(
+        { palmX: x.value, height: height.value },
+        nowMs,
+        state.bow,
+      );
+      const vibrato = measureHandVibrato(measurements.height, nowMs, state.vibrato);
       state.filters.height = height.state;
       state.filters.x = x.state;
       state.filters.depth = depth.state;
       state.filters.openness = openness.state;
+      state.bow = bow.state;
+      state.vibrato = vibrato.state;
 
       emitAxis(`${side}.height`, clamp01(height.value), 1);
       emitAxis(`${side}.x`, clamp01(x.value), 1);
       emitAxis(`${side}.depth`, clamp01(depth.value), 1);
       emitAxis(`${side}.openness`, clamp01(openness.value), 1);
+      emitAxis(`${side}.bowSpeed`, bow.motion.speed, 1);
+      emitAxis(`${side}.vibratoDepth`, vibrato.vibrato.depth, 1);
+      emitAxis(`${side}.vibratoRate`, vibrato.vibrato.rateHz, 1);
 
       if (!state.pinching && measurements.pinchDistance <= PINCH_ON) {
         state.pinching = true;
@@ -513,6 +547,8 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
         handStates[side].filters.height = initialOneEuroState();
         handStates[side].filters.depth = initialOneEuroState();
         handStates[side].filters.openness = initialOneEuroState();
+        handStates[side].bow = initialBowMotionState();
+        handStates[side].vibrato = initialHandVibratoState();
       }
       frameHandle = requestAnimationFrame(loop);
     },

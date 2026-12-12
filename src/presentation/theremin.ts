@@ -1,86 +1,80 @@
 /**
- * Панель «Терменвокс»: классическое управление двумя руками (FR-08+).
+ * Панель «Виолончель»: смычковое управление двумя руками.
  *
- * Настоящий терменвокс — это ТРИ вещи, и все они здесь:
- *   - **антенна высоты**: правая рука влево-вправо — высота БЕЗ сетки,
- *     непрерывно, с портаменто (voice.glide);
- *   - **петля громкости**: левая рука ближе-дальше — громкость (ближе к
- *     «антенне» — тише, вплоть до полной тишины);
- *   - **непрерывный тон**: пока руки в кадре, голос звучит.
- *
- * Роли рук назначает НАБОР ПРИВЯЗОК, а не код: панель включает
- * терменвокс-набор поверх текущего и возвращает прежний при выключении.
- * Дефолт реестра — тот же терменвокс: «включил, нажал кнопку, машешь
- * руками» — без промежуточных экранов.
+ * Левая рука вверх/вниз ведёт высоту, мелкая дрожь превращается в вибрато.
+ * Правая рука работает смычком: движение открывает звук, а скорость
+ * делает тембр ярче и «дышащим». Панель активирует набор привязок
+ * виолончели и возвращает прежний набор при выключении.
  */
 
 import type { Binding } from '~/domain/binding/types';
 import type { ParamId } from '~/domain/params/types';
-import { defaultTransform } from '~/domain/binding/types';
 
-/** Приоритет терменвокс-привязок: выше свиста (10) и ритма. */
-export const THEREMIN_PRIORITY = 30;
+/** Приоритет привязок виолончели: выше старых инструментальных профилей. */
+export const CELLO_PRIORITY = 30;
 
-/**
- * Привязки, которые терменвокс забирает себе: все, что крутит высоту,
- * громкость, вибрато и тембр. Свист и другие источники молчат по своим
- * причинам — конфликтов приоритетов не нужно.
- */
-const VOICE_TARGETS: readonly string[] = ['voice.pitch', 'voice.level', 'voice.vibratoDepth', 'tone.cutoff'];
+/** Параметры голоса, которые забирает виолончель. */
+const VOICE_TARGETS: readonly string[] = [
+  'voice.pitch',
+  'voice.level',
+  'voice.vibratoDepth',
+  'voice.vibratoRate',
+  'voice.noise',
+  'tone.cutoff',
+];
 
-/** Терменвокс-набор: классические роли двух рук. */
-export const thereminBindings = (): readonly Binding[] => {
-  const binding = (channel: string, target: string, invert: boolean, priority: number): Binding => ({
-    id: `theremin.${channel}->${target}`,
+/** Набор виолончели: роли двух рук. */
+export const celloBindings = (): readonly Binding[] => {
+  const binding = (channel: string, target: string, transform: Binding['transform'], priority: number): Binding => ({
+    id: `cello.${channel}->${target}`,
     source: 'camera',
     channel,
     target,
-    // Инверсия высоты: в селфи-предпросмотре рука физически правее
-    // выглядит правее, и игрок ждёт «правее = выше» — а X кадра при этом
-    // уменьшается.
-    transform: { ...defaultTransform, invert, deadzone: 0 },
+    transform,
     enabled: true,
     priority,
   });
 
   return [
-    binding('right.x', 'voice.pitch', true, THEREMIN_PRIORITY),
-    binding('right.height', 'voice.vibratoDepth', false, THEREMIN_PRIORITY - 10),
-    binding('left.depth', 'voice.level', false, THEREMIN_PRIORITY),
-    binding('left.openness', 'tone.cutoff', false, THEREMIN_PRIORITY - 15),
+    binding('left.height', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+    binding('right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
+    binding('right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
+    binding('right.bowSpeed', 'voice.noise', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.4, clamp: true }, CELLO_PRIORITY - 25),
+    binding('left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+    binding('left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
   ];
 };
 
-/** Подмешать терменвокс-набор к прежним привязкам. */
-export const mergeThereminBindings = (prev: readonly Binding[]): readonly Binding[] => {
+/** Подмешать набор виолончели к прежним привязкам. */
+export const mergeCelloBindings = (prev: readonly Binding[]): readonly Binding[] => {
   const kept = prev.filter((binding) => !VOICE_TARGETS.includes(binding.target));
-  return [...kept, ...thereminBindings()];
+  return [...kept, ...celloBindings()];
 };
 
 /** Представление панели. */
-export type ThereminView = {
+export type CelloView = {
   readonly buttonText: string;
   readonly hints: readonly string[];
 };
 
-export const thereminView = (active: boolean): ThereminView => ({
-  buttonText: active ? 'Выключить терменвокс' : 'Включить терменвокс',
+export const celloView = (active: boolean): CelloView => ({
+  buttonText: active ? 'Выключить виолончель' : 'Включить виолончель',
   hints: [
-    'Правая рука влево-вправо — высота (непрерывно, с глиссандо).',
-    'Правая рука выше — глубже вибрато.',
-    'Левая рука ближе к камере — громче; убрала левую — тишина.',
-    'Левая ладонь раскрыта сильнее — ярче тембр.',
+    'Левая рука вверх-вниз — высота.',
+    'Мелкая дрожь левой руки — вибрато.',
+    'Правая рука движется — смычок и звук.',
+    'Быстрее смычок — громче и ярче тембр.',
   ],
 });
 
-export type ThereminPanelOptions = {
+export type CelloPanelOptions = {
   readonly session: {
     readonly bindings: () => readonly Binding[];
     readonly setBindings: (bindings: readonly Binding[]) => void;
     readonly state: () => { readonly sources: ReadonlyMap<string, boolean> };
     readonly startSource: (sourceId: string) => Promise<void>;
   };
-  /** Порт: терменвоксу нужен длинный портаменто и живое вибрато. */
+  /** Порт: виолончели нужны длинный портаменто и живое вибрато. */
   readonly port: {
     readonly applyParam: (id: ParamId, value: number) => void;
   };
@@ -88,25 +82,25 @@ export type ThereminPanelOptions = {
    * Разбудить звук ДО включения режима.
    *
    * Звуковой движок создаётся лениво (autoplay policy), и кнопка
-   * терменвокса — такой же жест пользователя, как кнопка микрофона. Без
+   * виолончели — такой же жест пользователя, как кнопка микрофона. Без
    * пробуждения камера ловит руку, сцена рисует скелет, а порт молчит:
    * движка ещё нет, привязки уходят в пустоту — «рука ловится, звука нет».
    */
   readonly onStart?: () => void | Promise<void>;
 };
 
-export type ThereminPanel = {
+export type CelloPanel = {
   readonly element: HTMLElement;
   readonly destroy: () => void;
 };
 
-/** Портаменто терменвокса, с: дольше — «тянется», меньше — отрывисто. */
-const THEREMIN_GLIDE_S = 0.08;
+/** Портаменто виолончели, с: дольше — «тянется», меньше — отрывисто. */
+const CELLO_GLIDE_S = 0.08;
 
-/** Частота вибрато терменвокса, Гц: 5…6 Гц — классика. */
-const THEREMIN_VIBRATO_HZ = 5.5;
+/** Частота вибрато виолончели, Гц: 5…6 Гц — классика. */
+const CELLO_VIBRATO_HZ = 5.5;
 
-/** Значения по умолчанию, которые терменвокс меняет и возвращает. */
+/** Значения по умолчанию, которые виолончель меняет и возвращает. */
 const DEFAULT_GLIDE_S = 0.015;
 const DEFAULT_VIBRATO_HZ = 5;
 
@@ -117,7 +111,7 @@ const el = (tag: string, className?: string): HTMLElement => {
 };
 
 /** Создать панель над сессией. */
-export const createThereminPanel = (options: ThereminPanelOptions): ThereminPanel => {
+export const createCelloPanel = (options: CelloPanelOptions): CelloPanel => {
   const { session, port } = options;
 
   const root = el('div', 'theremin');
@@ -126,7 +120,7 @@ export const createThereminPanel = (options: ThereminPanelOptions): ThereminPane
   button.type = 'button';
   const hints = el('div', 'theremin__hints');
 
-  const view = thereminView(false);
+  const view = celloView(false);
   button.textContent = view.buttonText;
   hints.replaceChildren(
     ...view.hints.map((hint) => {
@@ -146,7 +140,7 @@ export const createThereminPanel = (options: ThereminPanelOptions): ThereminPane
       savedBindings = null;
       port.applyParam('voice.glide', DEFAULT_GLIDE_S);
       port.applyParam('voice.vibratoRate', DEFAULT_VIBRATO_HZ);
-      button.textContent = thereminView(false).buttonText;
+      button.textContent = celloView(false).buttonText;
       return;
     }
     if (activating) return;
@@ -157,20 +151,20 @@ export const createThereminPanel = (options: ThereminPanelOptions): ThereminPane
       // движок, и «рука ловится, а звука нет».
       await Promise.resolve(options.onStart?.());
       savedBindings = session.bindings();
-      session.setBindings(mergeThereminBindings(savedBindings));
-      port.applyParam('voice.glide', THEREMIN_GLIDE_S);
-      port.applyParam('voice.vibratoRate', THEREMIN_VIBRATO_HZ);
-      // Камера — источник терменвокса: если ещё не включена, включить.
+      port.applyParam('voice.glide', CELLO_GLIDE_S);
+      port.applyParam('voice.vibratoRate', CELLO_VIBRATO_HZ);
+      session.setBindings(mergeCelloBindings(savedBindings));
+      // Камера — источник виолончели: если ещё не включена, включить.
       if (!(session.state().sources.get('camera') ?? false)) {
         await session.startSource('camera');
       }
       activating = false;
-      button.textContent = thereminView(true).buttonText;
+      button.textContent = celloView(true).buttonText;
     };
 
     void activate().catch(() => {
       activating = false;
-      button.textContent = thereminView(false).buttonText;
+      button.textContent = celloView(false).buttonText;
     });
   });
 
@@ -180,7 +174,7 @@ export const createThereminPanel = (options: ThereminPanelOptions): ThereminPane
     element: root,
     destroy: () => {
       // Выключение панели при активном режиме возвращает привязки:
-      // панель не должна оставлять инструмент «в терменвоксе» молча.
+      // панель не должна оставлять инструмент в другом режиме молча.
       if (savedBindings !== null) session.setBindings(savedBindings);
       root.replaceChildren();
     },

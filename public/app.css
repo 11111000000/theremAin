@@ -772,4 +772,5 @@ body {
   font-variant-numeric: tabular-nums;
   margin-top: 0.25rem;
   min-height: 1.1em;
+  white-space: pre-line;
 }

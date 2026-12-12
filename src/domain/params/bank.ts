@@ -38,6 +38,12 @@ export const VOICE_PITCH_MIN_MIDI = hzToMidi(VOICE_PITCH_MIN_HZ);
  */
 export const VOICE_PITCH_MAX_MIDI = hzToMidi(VOICE_PITCH_MAX_HZ);
 
+/** Нижняя граница виолончели: до C2. */
+export const CELLO_PITCH_MIN_MIDI = 36;
+
+/** Верхняя граница виолончели: до A4. */
+export const CELLO_PITCH_MAX_MIDI = 69;
+
 /** Спецификация одного параметра — короткая запись, чтобы банк читался. */
 const spec = (
   id: string,
@@ -65,9 +71,9 @@ export const DEFAULT_PARAM_SPECS: readonly ParamSpec[] = [
   spec(
     'voice.pitch',
     'Высота голоса',
-    VOICE_PITCH_MIN_MIDI,
-    VOICE_PITCH_MAX_MIDI,
-    (VOICE_PITCH_MIN_MIDI + VOICE_PITCH_MAX_MIDI) / 2,
+    CELLO_PITCH_MIN_MIDI,
+    CELLO_PITCH_MAX_MIDI,
+    (CELLO_PITCH_MIN_MIDI + CELLO_PITCH_MAX_MIDI) / 2,
     15,
     'voice',
     'MIDI',

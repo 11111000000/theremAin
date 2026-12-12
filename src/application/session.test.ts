@@ -401,7 +401,7 @@ describe('сессия', () => {
     expect(calls).toEqual([['voice.level', 0.5]]);
   });
 
-  it('реальный реестр ведёт близость левой руки в громкость голоса', () => {
+  it('реальный реестр ведёт скорость смычка в громкость голоса', () => {
     const { port, calls } = makePort();
     const session = createSession({
       registry: createRegistry(),
@@ -409,9 +409,9 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('left.depth', 1, 'camera'));
-    expect(calls).toEqual([['voice.level', 1]]);
-    expect(session.state().channels.get('left.depth')).toBe(1);
+    session.handleEvent(axisEvent('right.bowSpeed', 1, 'camera'));
+    expect(calls).toContainEqual(['voice.level', 1]);
+    expect(session.state().channels.get('right.bowSpeed')).toBe(1);
   });
 
   it('гейт голоса: тихий уровень закрывает ноту в ноль', () => {
@@ -811,7 +811,7 @@ describe('сессия: ось терменвокса по-настоящему'
     expect(pitchSpec).toBeDefined();
     const expected = (pitchSpec?.min ?? 0) + 0.5 * ((pitchSpec?.max ?? 0) - (pitchSpec?.min ?? 0));
 
-    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
+    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
 
     const note = session.state().note;
     expect(note?.midi).toBeCloseTo(expected, 9);
@@ -826,8 +826,8 @@ describe('сессия: ось терменвокса по-настоящему'
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
-    session.handleEvent(axisEvent('right.height', 0, 'camera', 0));
+    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
+    session.handleEvent(axisEvent('left.height', 0, 'camera', 0));
 
     expect(session.state().note).toBeNull();
   });
@@ -1296,7 +1296,7 @@ describe('сессия: ритм', () => {
     expect(loop.stops()).toBe(1);
   });
 
-  it('настоящий реестр ведёт щипок правой руки в перкуссию', () => {
+  it('настоящий реестр не превращает щипок в перкуссию', () => {
     const { port, triggers } = makePort();
     const session = createSession({
       registry: createRegistry(),
@@ -1313,8 +1313,8 @@ describe('сессия: ритм', () => {
       strength: 0.8,
     });
 
-    expect(triggers).toEqual([['percussion.hit', 0.8, 1234]]);
-    expect(session.state().rhythm.pattern.hits).toHaveLength(1);
+    expect(triggers).toEqual([]);
+    expect(session.state().rhythm.pattern.hits).toHaveLength(0);
   });
 });
 

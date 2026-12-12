@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { HAND_EDGES, handMetrics, mirroredX } from '~/presentation/cameraPanel';
+import { HAND_EDGES, handMetrics, handMetricsText, mirroredX } from '~/presentation/cameraPanel';
 
 describe('панель камеры', () => {
   it('метрики читаются из осей камеры', () => {
@@ -8,11 +8,17 @@ describe('панель камеры', () => {
       ['right.height', 0.4],
       ['right.depth', 0.7],
       ['right.openness', 0.2],
+      ['right.bowSpeed', 0.6],
+      ['right.vibratoDepth', 0.2],
+      ['right.vibratoRate', 5.5],
     ]));
 
     expect(metrics.height).toBe(0.4);
     expect(metrics.depth).toBe(0.7);
     expect(metrics.openness).toBe(0.2);
+    expect(metrics.bowSpeed).toBe(0.6);
+    expect(metrics.vibratoDepth).toBe(0.2);
+    expect(metrics.vibratoRate).toBe(5.5);
     expect(metrics.present).toBe(true);
   });
 
@@ -20,6 +26,20 @@ describe('панель камеры', () => {
     const metrics = handMetrics(new Map());
     expect(metrics.height).toBe(0);
     expect(metrics.present).toBe(false);
+  });
+
+  it('текст показывает обе руки, смычок и вибрато', () => {
+    const text = handMetricsText(new Map([
+      ['right.bowSpeed', 0.5],
+      ['right.vibratoDepth', 0.2],
+      ['right.vibratoRate', 5.5],
+      ['left.height', 0.7],
+    ]));
+
+    expect(text).toContain('П');
+    expect(text).toContain('Л');
+    expect(text).toContain('bow 0.50');
+    expect(text).toContain('vib 0.20@5.50');
   });
 
   it('видео зеркалится: движение влево остаётся движением влево', () => {
