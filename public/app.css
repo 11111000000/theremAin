@@ -35,14 +35,14 @@ html {
 
 body {
   margin: 0;
-  height: 100dvh;
+  min-height: 100dvh;
   background: transparent;
   color: var(--fg);
   font: 16px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
   -webkit-text-size-adjust: 100%;
-  /* Один экран без прокрутки (требование постановки): контент скроен
-     под высоту окна, а не «растянут как получится». */
-  overflow: hidden;
+  /* Контент может быть выше окна: вертикальная прокрутка остается доступной,
+     горизонтальный сдвиг не появляется. */
+  overflow-x: hidden;
 }
 
 /* Звёздное небо за приложением: canvas, положение fixed. */
@@ -67,7 +67,7 @@ body {
   display: grid;
   gap: 0.5rem;
   max-width: 46rem;
-  height: 100dvh;
+  min-height: 100dvh;
   margin: 0 auto;
   padding: 0.6rem 0.8rem 0.6rem;
   align-content: start;
