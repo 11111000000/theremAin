@@ -1,4 +1,8 @@
 import { stepDurationMs } from '~/domain/grid/quantize';
+import type { ChordBeat } from '~/domain/harmony/chords';
+
+/** Pitch class в 0…11: аккорды приходят в этой шкале. */
+const pc = (midi: number): number => ((midi % 12) + 12) % 12;
 import type { GridSpec } from '~/domain/grid/types';
 
 /**
@@ -122,6 +126,13 @@ export const bassNotesInRange = (
  * Когда цикл — это записанная фраза человека, бас должен повторяться с
  * НЕЙ, а не по тактам сетки: иначе пульс и фраза разъезжаются, и ритм
  * рассыпается. Нота на каждой доле цикла; акцент — на первой доле цикла.
+ *
+ * Гармония (IDEAS §1): если переданы корни аккордов по долям
+ * (`domain/harmony/chords`), бас идёт ПО ГАРМОНИИ мелодии — корень аккорда
+ * доли в регистре баса относительно `rootMidi`, — а не по ступеням
+ * пентатоники. Акцент первой доли при этом не нужен: движение корней
+ * само рисует линию. Доли без аккорда (мелодии не было) откатываются к
+ * пентатонике — инструмент не молчит там, где нечего гармонизовать.
  */
 export const bassNotesInCycle = (
   cycleStartMs: number,
@@ -129,6 +140,7 @@ export const bassNotesInCycle = (
   fromMs: number,
   toMs: number,
   rootMidi: number = BASS_ROOT_MIDI,
+  chords?: readonly ChordBeat[],
 ): readonly ScheduledBassNote[] => {
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return [];
   if (!Number.isFinite(cycleMs) || cycleMs <= 0) return [];
@@ -142,7 +154,14 @@ export const bassNotesInCycle = (
   const notes: ScheduledBassNote[] = [];
   for (let beat = 0; beat < BASS_BEATS_PER_CYCLE; beat += 1) {
     const scaleStep = BASS_SCALE[beat % BASS_SCALE.length] ?? 0;
-    const accent = beat === 0 ? BASS_ACCENT_SEMITONES : 0;
+    const chordRoot = chords?.find((chord) => chord.beat === beat)?.rootPc ?? null;
+    const followChord = chordRoot !== null && Number.isFinite(rootMidi);
+    const accent = beat === 0 && !followChord ? BASS_ACCENT_SEMITONES : 0;
+    const midi = followChord
+      ? // Корень аккорда в регистре баса: ближайшая октава относительно
+        // rootMidi — бас не улетает вверх за мелодией и не падает в гул.
+        rootMidi + ((chordRoot - pc(rootMidi) + 12) % 12)
+      : rootMidi + scaleStep + accent;
     const baseMs = cycleStartMs + beat * beatMs;
     const firstRepeat = Math.ceil((fromMs - baseMs) / cycleMs);
     for (let repeat = firstRepeat; ; repeat += 1) {
@@ -150,7 +169,7 @@ export const bassNotesInCycle = (
       if (timeMs >= toMs) break;
       if (timeMs >= fromMs) {
         notes.push({
-          midi: rootMidi + scaleStep + accent,
+          midi,
           timeMs,
           durationMs,
         });

@@ -60,4 +60,35 @@ describe('bassNotesInCycle — свободный темп', () => {
     const notes = bassNotesInCycle(1000, 520, 1000, 1520);
     expect(notes.map((note) => note.timeMs)).toEqual([1000, 1130, 1260, 1390]);
   });
+
+  it('с аккордами бас идёт по корням, а не по пентатонике', () => {
+    // rootMidi 45 = A2 (pc 9). Корни долей: C (0), C (0), G (7), G (7).
+    const chords = [
+      { beat: 0, rootPc: 0 },
+      { beat: 1, rootPc: 0 },
+      { beat: 2, rootPc: 7 },
+      { beat: 3, rootPc: 7 },
+    ];
+    const notes = bassNotesInCycle(1000, 3200, 1000, 4200, 45, chords);
+
+    expect(notes.map((note) => note.midi)).toEqual([
+      45 + 3, // C относительно A: (0−9+12)%12 = 3 → 48
+      45 + 3,
+      45 + 10, // G относительно A: (7−9+12)%12 = 10 → 55
+      45 + 10,
+    ]);
+    // Акцента квинтой на первой доле нет: движение корней само рисует линию.
+    expect(notes[0]).not.toBe(45 + 7);
+  });
+
+  it('доля без аккорда откатывается в пентатонику', () => {
+    const chords = [
+      { beat: 0, rootPc: 0 },
+      { beat: 1, rootPc: null },
+    ];
+    const notes = bassNotesInCycle(1000, 3200, 1000, 4200, 45, chords);
+    // Доля 0 — корень C по гармонии; доля 1 — пентатоника с акцентом.
+    expect(notes[0]?.midi).toBe(48);
+    expect(notes[1]?.midi).toBe(45 + (BASS_SCALE[1] ?? 0));
+  });
 });
