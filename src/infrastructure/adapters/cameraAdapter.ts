@@ -333,6 +333,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     const frame = await createImageBitmap(currentVideo);
     try {
       const detection = await workerClient.detect(frame, timestampMs);
+      workerBusy = false;
       if (!stopped) processDetections(detection, timestampMs);
     } catch {
       if (stopped) return;
@@ -354,7 +355,6 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       faceTiltFilter = initialOneEuroState();
     } finally {
       frame.close();
-      workerBusy = false;
     }
   };
 
