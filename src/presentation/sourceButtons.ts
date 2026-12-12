@@ -8,6 +8,14 @@
 
 import type { Registry } from '~/application/registry';
 import type { Session } from '~/application/session';
+import { createIconButton } from '~/presentation/icons';
+import type { IconName } from '~/presentation/icons';
+
+/** Иконка источника по его id: неизвестный — «играем». */
+const ICON_BY_SOURCE: Record<string, IconName> = {
+  camera: 'camera',
+  midi: 'midi',
+};
 
 /** Подпись кнопки источника. */
 export const sourceButtonLabel = (title: string, started: boolean): string =>
@@ -35,10 +43,19 @@ export const createSourceButtons = (options: SourceButtonsOptions): SourceButton
   const buttons = new Map<string, HTMLButtonElement>();
 
   for (const adapter of manual) {
-    const button = document.createElement('button');
-    button.className = BUTTON_CLASS;
-    button.type = 'button';
-    button.textContent = sourceButtonLabel(adapter.title, false);
+      const button = createIconButton({
+        icon: ICON_BY_SOURCE[adapter.id] ?? 'play',
+        title: sourceButtonLabel(adapter.title, false),
+        onClick: () => {
+          const started = session.state().sources.get(adapter.id) ?? false;
+          if (started) {
+            session.stopSource(adapter.id);
+          } else {
+            void session.startSource(adapter.id);
+          }
+        },
+      });
+      button.classList.add(BUTTON_CLASS);
     button.addEventListener('click', () => {
       const started = session.state().sources.get(adapter.id) ?? false;
       if (started) {
@@ -55,7 +72,8 @@ export const createSourceButtons = (options: SourceButtonsOptions): SourceButton
     for (const adapter of manual) {
       const button = buttons.get(adapter.id);
       if (button === undefined) continue;
-      button.textContent = sourceButtonLabel(adapter.title, state.sources.get(adapter.id) ?? false);
+      button.title = sourceButtonLabel(adapter.title, state.sources.get(adapter.id) ?? false);
+      button.setAttribute('aria-label', button.title);
     }
   };
 

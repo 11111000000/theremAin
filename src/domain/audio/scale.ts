@@ -65,3 +65,30 @@ export const snapMidi = (midi: number, setting: ScaleSetting): number => {
   }
   return best;
 };
+
+/**
+ * Гистерезис прилипания, полутона: на столько надо уйти от ПРЕЖНЕЙ ноты,
+ * чтобы прилип переключился. Без него нота у границы двух ступеней
+ * мигает: дрожь руки на полсотни центов пере-прилипает туда-сюда.
+ */
+export const SNAP_HYSTERESIS_SEMITONES = 0.35;
+
+/**
+ * Прилипание с памятью: то же привязывание к ладу, но с мёртвой зоной
+ * вокруг ПРЕЖНЕЙ ноты.
+ *
+ * previous — последняя прилипшая нота (null — памяти нет: первый кадр
+ * прилипает без гистерезиса). Свободный режим проходит насквозь:
+ * дискретности там нет по определению, и гистерезис бы «залипал».
+ */
+export const snapMidiStable = (
+  midi: number,
+  setting: ScaleSetting,
+  previous: number | null,
+): number => {
+  if (setting.kind === 'free' || !Number.isFinite(midi)) return midi;
+  if (previous !== null && Number.isFinite(previous)) {
+    if (Math.abs(midi - previous) <= SNAP_HYSTERESIS_SEMITONES) return previous;
+  }
+  return snapMidi(midi, setting);
+};

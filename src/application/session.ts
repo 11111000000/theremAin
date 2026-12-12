@@ -30,7 +30,7 @@ import { routeActions } from '~/domain/binding/actions';
 import { updateVoiceGate } from '~/domain/audio/envelope';
 import type { VoiceGateState } from '~/domain/audio/envelope';
 import { centsFromMidi, noteName, unitToMidi } from '~/domain/audio/noteMath';
-import { snapMidi } from '~/domain/audio/scale';
+import { snapMidiStable } from '~/domain/audio/scale';
 import type { ScaleSetting } from '~/domain/audio/scale';
 import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from '~/domain/bus/types';
 import type { ActionBinding, Binding } from '~/domain/binding/types';
@@ -496,6 +496,11 @@ export const createSession = (deps: {
    * огибающую, бас и гармония играют нотами. Без гейта голос — дрон.
    */
   let voiceGate: VoiceGateState = { open: false };
+  /**
+   * Последняя прилипшая нота: память гистерезиса лада. Рука дрожит у
+   * границы двух ступеней — нота не мигает (FR-12 для дискретного режима).
+   */
+  let lastSnappedMidi: number | null = null;
   /** Смещения последних ударов: из них собирается отчёт точности. */
   const hitDeltas: number[] = [];
   /**
@@ -928,8 +933,11 @@ export const createSession = (deps: {
             ? 0
             : resolution.value;
           if (resolution.paramId === 'voice.pitch' && deps.scale !== undefined) {
-            // Прилипание к ладу — здесь: см. deps.scale выше.
-            value = snapMidi(value, deps.scale.get());
+            // Прилипание к ладу — здесь: см. deps.scale выше. Гистерезис
+            // держит ноту, пока рука дрожит у границы ступеней: тонкое
+            // движение звучит ЧЁТКО, а не мигает туда-сюда.
+            value = snapMidiStable(value, deps.scale.get(), lastSnappedMidi);
+            lastSnappedMidi = value;
           }
           port.applyParam(resolution.paramId, value);
           applied.set(resolution.paramId, value);
@@ -946,7 +954,12 @@ export const createSession = (deps: {
             && binding.channel === event.channel
             && binding.target === 'voice.pitch',
         );
-        if (drivesPitch) note = null;
+        if (drivesPitch) {
+          note = null;
+          // Память прилипания тоже чистится: рука вернулась — прилипаем
+          // заново, без «залипания» на ноте двухсекундной давности.
+          lastSnappedMidi = null;
+        }
         updateNote(event, undefined);
       }
       // Подыгрывание: драйжеры сами разберутся, слышно ли человека.

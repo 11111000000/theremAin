@@ -318,6 +318,58 @@ describe('createBindingEngine', () => {
   });
 });
 
+describe('createBindingEngine — окно привязки (span)', () => {
+  const pitchWide = makeParam({ id: 'voice.pitch', min: 36, max: 96, group: 'voice' });
+
+  it('span сужает диапазон: ось 0…1 раскладывается в окно, а не в весь параметр', () => {
+    const engine = createBindingEngine(
+      [makeBinding('voice.pitch', {
+        transform: {
+          invert: false,
+          curve: 'linear',
+          deadzone: 0,
+          gain: 1,
+          clamp: true,
+          span: { min: 48, max: 72 },
+        },
+      })],
+      makeBank(pitchWide),
+    );
+
+    const at0 = engine.apply(makeAxis({ value: 0 }));
+    const atHalf = engine.apply(makeAxis({ value: 0.5 }));
+    const at1 = engine.apply(makeAxis({ value: 1 }));
+
+    expect(at0[0]?.value).toBe(48);
+    expect(atHalf[0]?.value).toBe(60);
+    expect(at1[0]?.value).toBe(72);
+  });
+
+  it('span обрезается диапазоном параметра', () => {
+    const engine = createBindingEngine(
+      [makeBinding('voice.pitch', {
+        transform: {
+          invert: false,
+          curve: 'linear',
+          deadzone: 0,
+          gain: 1,
+          clamp: true,
+          span: { min: 20, max: 200 },
+        },
+      })],
+      makeBank(pitchWide),
+    );
+
+    expect(engine.apply(makeAxis({ value: 0 }))[0]?.value).toBe(36);
+    expect(engine.apply(makeAxis({ value: 1 }))[0]?.value).toBe(96);
+  });
+
+  it('без span значение раскладывается в весь диапазон параметра', () => {
+    const engine = createBindingEngine([makeBinding('voice.pitch')], makeBank(pitchWide));
+    expect(engine.apply(makeAxis({ value: 0.5 }))[0]?.value).toBe(66);
+  });
+});
+
 describe('resolveConflict', () => {
   const pitch = makeParam({ id: 'voice.pitch', min: 36, max: 96, group: 'voice' });
 

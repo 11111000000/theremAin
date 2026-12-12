@@ -2,10 +2,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { defaultTransform } from '~/domain/binding/types';
 import {
+  bindingsForMode,
   celloBindings,
-  celloView,
-  createCelloPanel,
+  createTwoHandsPanel,
   mergeCelloBindings,
+  mergeModeBindings,
+  modeHints,
+  thereminBindings,
+  THEREMIN_GLIDE_S,
+  THEREMIN_SPAN,
 } from '~/presentation/theremin';
 
 describe('виолончель: привязки', () => {
@@ -42,18 +47,56 @@ describe('виолончель: привязки', () => {
   });
 });
 
-describe('виолончель: представление', () => {
-  it('кнопка и подсказки соответствуют смычку', () => {
-    expect(celloView(false).buttonText).toBe('Включить виолончель');
-    expect(celloView(true).buttonText).toBe('Выключить виолончель');
-    const view = celloView(true);
-    expect(view.hints.some((hint) => hint.includes('высота'))).toBe(true);
-    expect(view.hints.some((hint) => hint.includes('смычок'))).toBe(true);
-    expect(view.hints.some((hint) => hint.includes('вибрато'))).toBe(true);
+describe('термен: привязки', () => {
+  it('правая влево-вправо — высота, левая ближе/дальше — громкость', () => {
+    const bindings = thereminBindings();
+    expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
+      ['right.x', 'voice.pitch'],
+      ['left.depth', 'voice.level'],
+      ['right.bowSpeed', 'tone.cutoff'],
+      ['left.vibratoDepth', 'voice.vibratoDepth'],
+      ['left.vibratoRate', 'voice.vibratoRate'],
+    ]);
+    expect(bindings.every((binding) => binding.source === 'camera')).toBe(true);
+  });
+
+  it('высота термена — окно в две октавы: сантиметр руки = ступень', () => {
+    const pitch = thereminBindings().find((binding) => binding.target === 'voice.pitch');
+    expect(pitch?.transform.span).toEqual(THEREMIN_SPAN);
+    expect(THEREMIN_SPAN.max - THEREMIN_SPAN.min).toBe(24);
+    expect(pitch?.transform.deadzone).toBe(0);
+  });
+
+  it('громкость — от близости левой руки к камере', () => {
+    const level = thereminBindings().find((binding) => binding.target === 'voice.level');
+    expect(level?.channel).toBe('left.depth');
+    expect(level?.transform.deadzone).toBeGreaterThan(0);
+  });
+
+  it('подмешивание работает для обоих режимов', () => {
+    const prev = [
+      { id: 'a', source: 'mic', channel: 'mic.pitchFast', target: 'voice.pitch', transform: defaultTransform, enabled: true, priority: 10 },
+    ];
+    for (const mode of ['cello', 'theremin'] as const) {
+      const merged = mergeModeBindings(prev, mode);
+      expect(merged.every((binding) => binding.id !== 'a')).toBe(true);
+      expect(merged.some((binding) => binding.id.startsWith(`${mode}.`))).toBe(true);
+    }
+  });
+
+  it('привязки режима можно получить одним вызовом', () => {
+    expect(bindingsForMode('cello')).toEqual(celloBindings());
+    expect(bindingsForMode('theremin')).toEqual(thereminBindings());
+  });
+
+  it('подсказки режимов объясняют роли рук', () => {
+    expect(modeHints('theremin').join(' ')).toContain('влево-вправо');
+    expect(modeHints('theremin').join(' ')).toContain('громкость');
+    expect(modeHints('cello').join(' ')).toContain('смычок');
   });
 });
 
-describe('виолончель: кнопка будит звук', () => {
+describe('панель режимов: кнопка будит звук', () => {
   type ClickListener = () => void;
 
   const makeDom = (): {
@@ -65,6 +108,10 @@ describe('виолончель: кнопка будит звук', () => {
       className: '',
       type: '',
       textContent: '',
+      title: '',
+      innerHTML: '',
+      classList: { toggle: () => undefined, add: () => undefined, remove: () => undefined },
+      setAttribute: () => undefined,
       addEventListener: (_type: string, fn: ClickListener) => {
         listeners.push(fn);
       },
@@ -110,7 +157,7 @@ describe('виолончель: кнопка будит звук', () => {
     const dom = makeDom();
     vi.stubGlobal('document', dom.documentStub);
     const order: string[] = [];
-    const panel = createCelloPanel({
+    const panel = createTwoHandsPanel({
       session: makeSession(order),
       port: { applyParam: () => order.push('applyParam') },
       onStart: async () => {
@@ -127,6 +174,22 @@ describe('виолончель: кнопка будит звук', () => {
       'applyParam',
       'setBindings',
     ]);
+    panel.destroy();
+  });
+
+  it('термен ставит короткий глайд: отклик мгновенный', async () => {
+    const dom = makeDom();
+    vi.stubGlobal('document', dom.documentStub);
+    const applied: Record<string, number> = {};
+    const panel = createTwoHandsPanel({
+      session: makeSession([]),
+      port: { applyParam: (id, value) => { applied[id] = value; } },
+    });
+
+    dom.click();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+
+    expect(applied['voice.glide']).toBe(THEREMIN_GLIDE_S);
     panel.destroy();
   });
 });

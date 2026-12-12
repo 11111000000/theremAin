@@ -774,3 +774,51 @@ body {
   min-height: 1.1em;
   white-space: pre-line;
 }
+
+/* ── Иконки-кнопки: компактный пульт вместо каши из текста ───────────── */
+
+.iconbtn {
+  width: 2.6rem;
+  height: 2.6rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--foreground);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+}
+
+.iconbtn:hover {
+  border-color: var(--muted-foreground);
+}
+
+.iconbtn--active {
+  background: var(--foreground);
+  color: var(--background);
+  border-color: var(--foreground);
+}
+
+.sources {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.theremin__modes {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.theremin__hint {
+  white-space: normal;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}

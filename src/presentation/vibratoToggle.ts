@@ -14,6 +14,8 @@ const VIBRATO_ON_RATE_HZ = 5.5;
 
 export const vibratoLabel = (on: boolean): string => (on ? 'Вибрато: скрипка' : 'Вибрато: выкл');
 
+import { createIconButton } from '~/presentation/icons';
+
 export type VibratoToggleOptions = {
   /** Применить включение/выключение к звуку (параметры вибрато). */
   readonly onApply: (on: boolean) => void;
@@ -29,12 +31,19 @@ export type VibratoToggle = {
 export const createVibratoToggle = (options: VibratoToggleOptions): VibratoToggle => {
   let on = options.initial ?? false;
 
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = 'chip';
+  const button = createIconButton({
+    icon: 'vibrato',
+    title: vibratoLabel(false),
+    onClick: () => {
+      on = !on;
+      options.onApply(on);
+      render();
+    },
+  });
   const render = (): void => {
-    button.textContent = vibratoLabel(on);
-    button.classList.toggle('chip--on', on);
+    button.title = vibratoLabel(on);
+    button.setAttribute('aria-label', button.title);
+    button.classList.toggle('iconbtn--active', on);
   };
   button.addEventListener('click', () => {
     on = !on;
@@ -51,7 +60,7 @@ export const createVibratoToggle = (options: VibratoToggleOptions): VibratoToggl
   };
 };
 
-/** Значения вибрато для включённого состояния: глубина и частота. */
+
 export const VIBRATO_ON_VALUES: Readonly<Record<string, number>> = {
   'voice.vibratoDepth': VIBRATO_ON_DEPTH,
   'voice.vibratoRate': VIBRATO_ON_RATE_HZ,
