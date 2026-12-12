@@ -11,6 +11,9 @@ import { defineConfig } from 'vite';
  * `import()` — Vite вынесет его в отдельный чанк автоматически.
  */
 export default defineConfig({
+  worker: {
+    format: 'es',
+  },
   resolve: {
     // Тот же алиас, что и в tsconfig.json: «~» — корень исходников.
     // Без него value-импорты вида «~/domain/audio/pitchTracker» не соберутся,
