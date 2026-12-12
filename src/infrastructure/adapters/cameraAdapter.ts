@@ -23,8 +23,9 @@
  * браузер и не рисуется на странице; модель — локальные файлы
  * (docs/POSTANOVKA.md §10). Разрешение запрашивается только в `start()`.
  *
- * Частота: детектор ограничен 30 fps — выше глазу и звуку не нужно, а WASM
- * на каждом кадре 60 fps греет телефон. Появление/пропажа руки —
+ * Частота: детектор ограничен 60 fps, но не накапливает очередь кадров.
+ * Инференс живёт в отдельном воркере; при его отсутствии работает главный
+ * поток. Появление/пропажа руки —
  * события уверенности: параметры не замирают навсегда и не дёргаются
  * нулями (FR-12).
  */
@@ -34,6 +35,14 @@ import { createHandTracker } from '~/infrastructure/vision/handTracker';
 import type { TrackedHand } from '~/infrastructure/vision/handTracker';
 import { createFaceTracker } from '~/infrastructure/vision/faceTracker';
 import type { FaceTracker } from '~/infrastructure/vision/faceTracker';
+import {
+  createCameraWorkerClient,
+  supportsCameraWorker,
+} from '~/infrastructure/vision/cameraWorkerClient';
+import type {
+  CameraDetection,
+  CameraWorkerClient,
+} from '~/infrastructure/vision/cameraWorkerClient';
 import { faceTilt } from '~/infrastructure/vision/faceGeometry';
 import { filterOneEuro } from '~/domain/util/oneEuro';
 import { initialOneEuroState } from '~/domain/util/oneEuro';
@@ -136,6 +145,7 @@ export type CameraAdapterOptions = {
    * (тесты, устройства без модели).
    */
   readonly faceTracker?: CameraFaceTracker | null;
+  readonly workerFactory?: () => CameraWorkerClient | null;
 };
 
 /** Создать камерный адаптер. Источник при создании не активен. */
@@ -163,6 +173,9 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
   let stream: MediaStream | null = null;
   let frameHandle: number | null = null;
   let lastDetectMs = Number.NEGATIVE_INFINITY;
+  let workerClient: CameraWorkerClient | null = null;
+  let workerBusy = false;
+  let workerFaceLoaded = false;
   /** Состояние осей каждой руки: фильтры, гистерезис щипка, грейс потери. */
   const handStates: Record<'right' | 'left', HandChannelState> = {
     right: {
@@ -204,44 +217,44 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     context?.emit({ kind: 'trigger', source: sourceId, channel, tsMs: context.nowMs(), strength, label });
   };
 
-  /** Один кадр: детекция → измерения → события. */
-  const processFrame = (): void => {
+  /** Готовый результат детекции → измерения → события. */
+  const processDetections = (detection: CameraDetection, timestampMs: number): void => {
     const ctx = context;
     if (ctx === null || video === null) return;
 
-    if (faceEnabled && faceTracker !== null) {
-      const face = faceTracker.detect(video, performance.now());
-      if (face === null) {
-        faceMissingFrames += 1;
-        if (faceMissingFrames >= HAND_GRACE_FRAMES) {
-          emitAxis('face.presence', 0, 1);
-          emitAxis('face.tilt', 0, 0);
-          blinking = false;
-        }
-      } else {
-        faceMissingFrames = 0;
-        emitAxis('face.presence', 1, 1);
-        const tiltRaw = faceTilt(face.landmarks);
-        if (tiltRaw !== null) {
-          const nowMs = performance.now();
-          const tilt = filterOneEuro(tiltRaw, nowMs, faceTiltFilter, HAND_ONE_EURO);
-          faceTiltFilter = tilt.state;
-          emitAxis('face.tilt', clamp01(tilt.value), 1);
-        }
-        if (!blinking && face.blink >= BLINK_ON) {
-          blinking = true;
-          emitTrigger(
-            'face.blink',
-            clamp01((face.blink - BLINK_OFF) / (BLINK_ON - BLINK_OFF)),
-            'face.blink',
-          );
-        } else if (blinking && face.blink <= BLINK_OFF) {
-          blinking = false;
-        }
+    const face = faceEnabled ? detection.face : null;
+    if (face !== null) {
+      faceMissingFrames = 0;
+      emitAxis('face.presence', 1, 1);
+      const tiltRaw = faceTilt(face.landmarks);
+      if (tiltRaw !== null) {
+        const tilt = filterOneEuro(tiltRaw, timestampMs, faceTiltFilter, HAND_ONE_EURO);
+        faceTiltFilter = tilt.state;
+        emitAxis('face.tilt', clamp01(tilt.value), 1);
+      }
+      if (!blinking && face.blink >= BLINK_ON) {
+        blinking = true;
+        emitTrigger(
+          'face.blink',
+          clamp01((face.blink - BLINK_OFF) / (BLINK_ON - BLINK_OFF)),
+          'face.blink',
+        );
+      } else if (blinking && face.blink <= BLINK_OFF) {
+        blinking = false;
+      }
+      return;
+    }
+
+    if (faceEnabled) {
+      faceMissingFrames += 1;
+      if (faceMissingFrames >= HAND_GRACE_FRAMES) {
+        emitAxis('face.presence', 0, 1);
+        emitAxis('face.tilt', 0, 0);
+        blinking = false;
       }
     }
 
-    const hands = tracker.detect(video, performance.now());
+    const hands = detection.hands;
     for (const side of ['right', 'left'] as const) {
       const hand = hands.find((candidate) => candidate.hand === side);
       const state = handStates[side];
@@ -277,7 +290,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       if (measurements === null) continue;
 
       // Оси проходят 1€-фильтр: дрожь трекинга гасится, взмах — нет.
-      const nowMs = performance.now();
+      const nowMs = timestampMs;
       const height = filterOneEuro(measurements.height, nowMs, state.filters.height, HAND_ONE_EURO);
       const x = filterOneEuro(measurements.palmX, nowMs, state.filters.x, HAND_ONE_EURO);
       const depth = filterOneEuro(measurements.depth, nowMs, state.filters.depth, HAND_ONE_EURO);
@@ -306,18 +319,66 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     }
   };
 
+  const processFrame = async (timestampMs: number): Promise<void> => {
+    const currentVideo = video;
+    if (currentVideo === null) return;
+    if (workerClient === null) {
+      processDetections({
+        hands: tracker.detect(currentVideo, timestampMs),
+        face: faceTracker?.detect(currentVideo, timestampMs) ?? null,
+      }, timestampMs);
+      return;
+    }
+
+    const frame = await createImageBitmap(currentVideo);
+    try {
+      const detection = await workerClient.detect(frame, timestampMs);
+      if (!stopped) processDetections(detection, timestampMs);
+    } catch {
+      if (stopped) return;
+      context?.log('Камера: воркер детекции недоступен — включаю главный поток');
+      closeWorker();
+      const handLoaded = await tracker.load();
+      if (!handLoaded) {
+        context?.log('Камера: модель руки недоступна — источник выключен');
+        stopVideo();
+        tracker.close();
+        return;
+      }
+      faceEnabled = faceEnabled && defaultFaceTracker !== null
+        ? await defaultFaceTracker.load()
+        : false;
+      faceTracker = faceEnabled ? defaultFaceTracker : null;
+      faceMissingFrames = HAND_GRACE_FRAMES;
+      blinking = false;
+      faceTiltFilter = initialOneEuroState();
+    } finally {
+      frame.close();
+    }
+  };
+
   const loop = (): void => {
     if (context === null) return;
     frameHandle = requestAnimationFrame(loop);
     const now = performance.now();
     if (now - lastDetectMs < FRAME_INTERVAL_MS) return;
     lastDetectMs = now;
-    processFrame();
+    if (workerClient !== null && workerBusy) return;
+    workerBusy = workerClient !== null;
+    void processFrame(now);
   };
 
   const tracker: CameraTracker = options?.tracker ?? createHandTracker();
   const defaultFaceTracker: CameraFaceTracker | null =
     options?.faceTracker === undefined ? createFaceTracker() : options.faceTracker;
+
+  const closeWorker = (): void => {
+    if (workerClient === null) return;
+    const worker = workerClient;
+    workerClient = null;
+    workerBusy = false;
+    worker.close();
+  };
 
   /** Остановить видео и цикл: источник выключен — камера обязана молчать. */
   const stopVideo = (): void => {
@@ -363,22 +424,49 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
         return;
       }
 
-      const loaded = await tracker.load();
-      if (!loaded) {
-        ctx.log('Камера: модель руки недоступна — источник выключен');
-        stopVideo();
-        // Трекер не пригодился: освободить его состояние тоже.
-        tracker.close();
-        return;
+      faceEnabled = false;
+      let workerLoaded = false;
+      const forceWorker = options?.workerFactory !== undefined;
+      if ((options?.tracker === undefined || forceWorker) && supportsCameraWorker()) {
+        workerClient = options?.workerFactory?.() ?? createCameraWorkerClient();
+        const workerResult = await workerClient.load(defaultFaceTracker !== null);
+        workerLoaded = workerResult.handLoaded;
+        workerFaceLoaded = workerResult.faceLoaded;
+        if (!workerLoaded) {
+          ctx.log('Камера: детектор вне главного потока недоступен — включаю главный поток');
+          closeWorker();
+        }
       }
       if (stopped) {
+        closeWorker();
         for (const track of stream.getTracks()) track.stop();
         stream = null;
         return;
       }
 
-      // Лицо — опция: не загрузилось — руки продолжают, лицо тихо выключается.
-      if (defaultFaceTracker !== null) {
+      let loaded = workerLoaded;
+      if (!loaded) {
+        loaded = await tracker.load();
+        if (!loaded) {
+          ctx.log('Камера: модель руки недоступна — источник выключен');
+          stopVideo();
+          tracker.close();
+          return;
+        }
+      }
+      if (stopped) {
+        if (!workerLoaded) tracker.close();
+        for (const track of stream.getTracks()) track.stop();
+        stream = null;
+        return;
+      }
+
+      if (workerLoaded) {
+        faceEnabled = workerFaceLoaded;
+        if (defaultFaceTracker !== null && !faceEnabled) {
+          ctx.log('Камера: модель лица недоступна — лицо выключено');
+        }
+      } else if (defaultFaceTracker !== null) {
         faceEnabled = await defaultFaceTracker.load();
         if (!faceEnabled) {
           ctx.log('Камера: модель лица недоступна — лицо выключено');
@@ -426,6 +514,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     stop: (): void => {
       stopped = true;
       context = null;
+      closeWorker();
       stopVideo();
       video?.remove();
       video = null;
