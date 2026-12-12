@@ -354,6 +354,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       faceTiltFilter = initialOneEuroState();
     } finally {
       frame.close();
+      workerBusy = false;
     }
   };
 
