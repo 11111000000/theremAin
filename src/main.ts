@@ -54,8 +54,6 @@ import { createFirstHint } from '~/presentation/onboarding';
 import { createCameraPanel } from '~/presentation/cameraPanel';
 import { createStage } from '~/presentation/stage';
 import { createCosmos } from '~/presentation/cosmos';
-import { createCalibration } from '~/presentation/calibration';
-import { createRhythmPanel } from '~/presentation/rhythmPanel';
 import { createShell } from '~/presentation/shell';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
@@ -168,8 +166,6 @@ const hud = createHud({
   audioStatus: () => engine?.status() ?? 'suspended',
 });
 
-const rhythmPanel = createRhythmPanel({ session });
-
 const bindingsEditor = createBindingsEditor({
   session,
   registry,
@@ -217,7 +213,6 @@ session.subscribe(() => {
 const stage = createStage({ session, registry, params, harmony, getSpectrum, bass });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
-const calibration = createCalibration({ session, currentRange: calibrationRange });
 const cameraPanel = createCameraPanel({ session });
 
 const firstHint = createFirstHint({ session });
@@ -252,10 +247,9 @@ controls.append(firstHint.element, hud.element, thereminPanel.element, scaleTogg
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».
  *
- * Порядок — по важности для игры: сцена (что звучит и что записано),
- * управление (тот самый один фокус), ритм (темп и стиль), камера. Всё
- * остальное — калибровка, шумомер, привязки — живёт под одной спокойной
- * кнопкой и не мешает играть.
+ * Порядок — по важности для игры: управление (тот самый один фокус),
+ * сцена (что звучит и что записано), камера. Всё остальное — привязки —
+ * живёт под одной спокойной кнопкой и не мешает играть.
  */
 const shell = createShell({
   title: 'Терм-вокс',
@@ -263,12 +257,11 @@ const shell = createShell({
   sections: [
     { element: controls },
     { element: stage.element },
-    { title: 'Ритм', hint: 'Слушаю удары и называю темп; стиль меняет манеру сетки.', element: rhythmPanel.element },
     { element: cameraPanel.element },
   ],
   more: {
-    summary: 'ещё: калибровка, привязки',
-    elements: [calibration.element, bindingsEditor.element],
+    summary: 'ещё: привязки',
+    elements: [bindingsEditor.element],
   },
 });
 

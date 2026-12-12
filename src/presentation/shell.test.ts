@@ -12,7 +12,7 @@ describe('план экрана', () => {
   it('шапка, секции и «ещё» сохраняются в нужном порядке', () => {
     const plan = shellPlan({
       title: 'Термен',
-      lede: 'Свист — высота.',
+      lede: 'Руки — высота.',
       sections: [
         { title: 'Сцена', element: fake('сцена') },
         { element: fake('ритм') },

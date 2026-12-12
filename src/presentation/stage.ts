@@ -281,9 +281,9 @@ export const createStage = (options: StageOptions): Stage => {
   const recordButton = document.createElement('button');
   recordButton.className = 'stage__button';
   recordButton.type = 'button';
-  recordButton.textContent = 'Удерживай и свисти';
+  recordButton.textContent = 'Удержи и играй правой рукой';
 
-  // Лупер: нажал — запись с чистого листа, свистишь мелодию, отжал —
+  // Лупер: нажал — запись с чистого листа, играешь мелодию рукой, отжал —
   // через короткий хвост цикл замыкается и мелодия повторяется.
   const startHold = (): void => {
     session.clearLoop();
@@ -643,8 +643,8 @@ export const createStage = (options: StageOptions): Stage => {
       : ` · удар: ${state.rhythm.lastHit.kind ?? '?'}`;
     caption.textContent = `${noteText}${harmonyText}${bassText}${hitText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
     recordButton.textContent = recording
-      ? 'Свисти! Отпусти — зациклится'
-      : 'Удерживай и свисти';
+      ? 'Играй! Отпусти — зациклится'
+      : 'Удержи и играй правой рукой';
     recordButton.classList.toggle('stage__button--recording', recording);
     // Длина цикла меняется, только когда цикл закрыт: у открытой записи
     // длины ещё нет.
