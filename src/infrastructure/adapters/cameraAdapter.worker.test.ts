@@ -102,6 +102,7 @@ describe('cameraAdapter — воркер', () => {
 
     await adapter.start(context);
     env.tick(100);
+    await vi.waitFor(() => expect(worker.requests()).toBe(1));
     env.tick(100);
     expect(worker.requests()).toBe(1);
     expect(env.framesCreated).toHaveLength(1);
