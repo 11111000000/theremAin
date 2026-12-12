@@ -36,7 +36,8 @@ import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from
 import type { ActionBinding, Binding } from '~/domain/binding/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
 import type { GridSpec } from '~/domain/grid/types';
-import { bassNotesInCycle } from '~/domain/bass/line';
+import { BASS_BEATS_PER_CYCLE, bassNotesInCycle } from '~/domain/bass/line';
+import { chordRootsForCycle } from '~/domain/harmony/chords';
 import {
   closeLoop,
   cutHitsToCycle,
@@ -752,12 +753,18 @@ export const createSession = (deps: {
     if (pattern.cycleMs <= 0) return;
     // Корень берётся у голоса: бас играет в тональности человека.
     const root = deps.bass?.rootMidi() ?? undefined;
+    // Гармония (IDEAS §1): корни аккордов выводятся из записанной мелодии
+    // на каждой доле цикла — бас ведёт мелодию, а не метроном. Вывод
+    // пересчитывается на каждое окно: мелодия может дописываться живьём,
+    // и гармония следует за ней без пересборки цикла.
+    const chords = chordRootsForCycle(melody, pattern.cycleStartMs, pattern.cycleMs, BASS_BEATS_PER_CYCLE);
     for (const note of bassNotesInCycle(
       pattern.cycleStartMs,
       pattern.cycleMs,
       fromMs,
       toMs,
       root,
+      chords,
     )) {
       port.playNote(note.midi, note.durationMs, note.timeMs);
     }
