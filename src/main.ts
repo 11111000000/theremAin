@@ -43,7 +43,7 @@ import { createAudioEngine } from '~/infrastructure/audio/engine';
 import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
 import { createBindingsEditor } from '~/presentation/bindings';
-import { createTwoHandsPanel } from '~/presentation/theremin';
+import { createCelloPanel } from '~/presentation/theremin';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { createTonePresets } from '~/presentation/tonePresets';
 import { createVibratoToggle, VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
@@ -185,7 +185,7 @@ const bindingsEditor = createBindingsEditor({
  * поэтому старт только по явному жесту (docs/POSTANOVKA.md §10). Список
  * собирается из реестра — новый «ручной» источник появляется сам.
  */
-const twoHandsPanel = createTwoHandsPanel({ session, port, onStart: wakeAudio });
+const celloPanel = createCelloPanel({ session, port, onStart: wakeAudio });
 /**
  * Живой спектр терменвокса: буфер анализатора шины.
  *
@@ -242,7 +242,7 @@ const tonePresets = createTonePresets({
     }
   },
 });
-controls.append(firstHint.element, hud.element, twoHandsPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, problem);
+controls.append(firstHint.element, hud.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».

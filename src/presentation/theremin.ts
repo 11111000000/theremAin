@@ -1,25 +1,23 @@
 /**
- * Панель режимов двух рук: «Термен» и «Виолончель».
+ * Панель «Смычок»: управление двумя руками, как у виолончели.
  *
- * Термен (классика, по умолчанию для новичка): правая рука влево-вправо —
- * высота, мелкими движениями по ступеням лада; левая ближе/дальше —
- * громкость; дрожь левой руки — вибрато. Виолончель: левая вверх-вниз —
- * высота, правая — смычок (громкость и яркость от скорости).
+ * Правая рука влево-вправо — СМЫЧОК: движение рождает звук (скорость
+ * смычка = громкость и яркость), покой — тишина. Левая рука вверх-вниз —
+ * ВЫСОТА: дискретно по ступеням лада (гистерезис гасит мигание у границы)
+ * или свободно — решает переключатель лада, панель его не трогает.
  *
- * Оба режима — НАБОРЫ ПРИВЯЗОК, а не код: панель сохраняет прежний набор,
- * подмешивает режим и возвращает его при выключении. Дискретность решает
- * переключатель лада — панель её не трогает.
+ * Режим — НАБОР ПРИВЯЗОК, а не код: панель сохраняет прежний набор и
+ * возвращает его при выключении.
  */
 
 import type { Binding } from '~/domain/binding/types';
 import type { ParamId } from '~/domain/params/types';
 import { createIconButton } from '~/presentation/icons';
-import type { IconName } from '~/presentation/icons';
 
-/** Приоритет привязок режимов: выше старых инструментальных профилей. */
+/** Приоритет привязок смычка: выше старых инструментальных профилей. */
 export const CELLO_PRIORITY = 30;
 
-/** Параметры голоса, которые забирают режимы. */
+/** Параметры голоса, которые забирает смычок. */
 const VOICE_TARGETS: readonly string[] = [
   'voice.pitch',
   'voice.level',
@@ -29,7 +27,16 @@ const VOICE_TARGETS: readonly string[] = [
   'tone.cutoff',
 ];
 
-/** Фабрика привязки режима: одинаковая запись для обоих наборов. */
+/** Набор смычка: правая — смычок, левая — пальцы на грифе. */
+export const celloBindings = (): readonly Binding[] => [
+  makeBinding('cello', 'left.height', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
+  makeBinding('cello', 'right.bowSpeed', 'voice.noise', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.4, clamp: true }, CELLO_PRIORITY - 25),
+  makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+];
+
 const makeBinding = (
   prefix: string,
   channel: string,
@@ -46,109 +53,49 @@ const makeBinding = (
   priority,
 });
 
-/** Набор виолончели: левая — пальцы, правая — смычок. */
-export const celloBindings = (): readonly Binding[] => [
-  makeBinding('cello', 'left.height', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
-  makeBinding('cello', 'right.bowSpeed', 'voice.noise', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.4, clamp: true }, CELLO_PRIORITY - 25),
-  makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-];
-
-/**
- * Окно высоты термена, MIDI: две октавы от C3 до C5.
- *
- * Весь диапазон оси — это ~49 полутонов: рука на сантиметр «прыгает» на
- * полтоны-полтора, и играть невозможно. Окно в две октавы означает: полный
- * размах руки — две октавы, сантиметр — примерно ступень. Дискретность
- * решает лад, окно — плотность.
- */
-export const THEREMIN_SPAN = { min: 48, max: 72 } as const;
-
-/** Набор термена: правая влево-вправо — высота, левая ближе/дальше — звук. */
-export const thereminBindings = (): readonly Binding[] => [
-  makeBinding('theremin', 'right.x', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...THEREMIN_SPAN } }, CELLO_PRIORITY),
-  makeBinding('theremin', 'left.depth', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.05, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('theremin', 'right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
-  makeBinding('theremin', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('theremin', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-];
-
-/** Режим панели. */
-export type ThereminMode = 'cello' | 'theremin';
-
-/** Привязки режима. */
-export const bindingsForMode = (mode: ThereminMode): readonly Binding[] =>
-  mode === 'cello' ? celloBindings() : thereminBindings();
-
-/** Подмешать набор режима к прежним привязкам. */
-export const mergeModeBindings = (prev: readonly Binding[], mode: ThereminMode): readonly Binding[] => {
+/** Подмешать набор смычка к прежним привязкам. */
+export const mergeCelloBindings = (prev: readonly Binding[]): readonly Binding[] => {
   const kept = prev.filter((binding) => !VOICE_TARGETS.includes(binding.target));
-  return [...kept, ...bindingsForMode(mode)];
+  return [...kept, ...celloBindings()];
 };
 
-/** Подмешать набор виолончели (совместимость со старым именем). */
-export const mergeCelloBindings = (prev: readonly Binding[]): readonly Binding[] =>
-  mergeModeBindings(prev, 'cello');
+/** Подсказка режима: по одной строке на роль руки. */
+export const celloHints = (): readonly string[] => [
+  'Правая рука влево-вправо — смычок: движение = звук.',
+  'Левая рука вверх-вниз — высота.',
+  'Дрожь левой руки — вибрато.',
+  'Лад над сценой: дискретно или свободно.',
+];
 
-/** Подсказка режима: короткие строки, по одной на роль руки. */
-export const modeHints = (mode: ThereminMode): readonly string[] =>
-  mode === 'cello'
-    ? [
-        'Левая рука вверх-вниз — высота.',
-        'Правая движется — смычок: громкость и яркость.',
-        'Дрожь левой руки — вибрато.',
-      ]
-    : [
-        'Правая рука влево-вправо — высота.',
-        'Левая ближе/дальше — громкость.',
-        'Дрожь левой руки — вибрато.',
-        'Лад над сценой: дискретно или свободно.',
-      ];
+/** Портаменто смычка, с: отклик быстрый, но не отрывистый. */
+export const CELLO_GLIDE_S = 0.05;
 
-/** Портаменто термена, с: короче виолончельного — отклик мгновенный. */
-export const THEREMIN_GLIDE_S = 0.04;
+/** Частота вибрато, Гц: 5…6 Гц — классика. */
+const CELLO_VIBRATO_HZ = 5.5;
 
-/** Портаменто виолончели, с: дольше — «тянется». */
-export const CELLO_GLIDE_S = 0.08;
-
-/** Частота вибрато, Гц: 5…6 Гц — классика обоих режимов. */
-const MODE_VIBRATO_HZ = 5.5;
-
-/** Значения по умолчанию, которые режимы меняют и возвращают. */
+/** Значения по умолчанию, которые режим меняет и возвращает. */
 const DEFAULT_GLIDE_S = 0.015;
 const DEFAULT_VIBRATO_HZ = 5;
 
-const ICON_BY_MODE: Record<ThereminMode, IconName> = {
-  cello: 'cello',
-  theremin: 'theremin',
-};
-
-const TITLE_BY_MODE: Record<ThereminMode, string> = {
-  cello: 'Виолончель: левая вверх-вниз — высота, правая — смычок',
-  theremin: 'Термен: правая влево-вправо — высота, левая ближе/дальше — громкость',
-};
-
-export type TwoHandsPanelOptions = {
+export type CelloPanelOptions = {
   readonly session: {
     readonly bindings: () => readonly Binding[];
     readonly setBindings: (bindings: readonly Binding[]) => void;
     readonly state: () => { readonly sources: ReadonlyMap<string, boolean> };
     readonly startSource: (sourceId: string) => Promise<void>;
   };
-  /** Порт: режимам нужны портаменто и живое вибрато. */
+  /** Порт: смычку нужны портаменто и живое вибрато. */
   readonly port: {
     readonly applyParam: (id: ParamId, value: number) => void;
   };
   /**
    * Разбудить звук ДО включения режима: движок создаётся лениво
-   * (autoplay policy), и кнопка режима — жест пользователя.
+   * (autoplay policy), и кнопка смычка — жест пользователя.
    */
   readonly onStart?: () => void | Promise<void>;
 };
 
-export type TwoHandsPanel = {
+export type CelloPanel = {
   readonly element: HTMLElement;
   readonly destroy: () => void;
 };
@@ -159,84 +106,64 @@ const el = (tag: string, className?: string): HTMLElement => {
   return node;
 };
 
-/**
- * Создать панель режимов. Режимы переключаются иконками; активная —
- * подсвечена, повторный клик по активной выключает её.
- */
-export const createTwoHandsPanel = (options: TwoHandsPanelOptions): TwoHandsPanel => {
+/** Кнопка смычка: одна иконка, вся суть — в подсказке. */
+export const createCelloPanel = (options: CelloPanelOptions): CelloPanel => {
   const { session, port } = options;
 
   const root = el('div', 'theremin');
-  const modes = el('div', 'theremin__modes');
+  const button = createIconButton({
+    icon: 'cello',
+    title: 'Смычок: правой влево-вправо — звук, левой вверх-вниз — высота',
+    onClick: () => {
+      if (active) {
+        restore();
+        render();
+        return;
+      }
+      if (activating) return;
+      activating = true;
+      const activate = async (): Promise<void> => {
+        await Promise.resolve(options.onStart?.());
+        if (savedBindings === null) savedBindings = session.bindings();
+        port.applyParam('voice.glide', CELLO_GLIDE_S);
+        port.applyParam('voice.vibratoRate', CELLO_VIBRATO_HZ);
+        session.setBindings(mergeCelloBindings(savedBindings));
+        if (!(session.state().sources.get('camera') ?? false)) {
+          await session.startSource('camera');
+        }
+        active = true;
+        activating = false;
+        render();
+      };
+      void activate().catch(() => {
+        activating = false;
+        render();
+      });
+    },
+  });
 
-  let activeMode: ThereminMode | null = null;
+  let active = false;
   let savedBindings: readonly Binding[] | null = null;
   /** Активация идёт: клики до её конца не должны дублировать старт. */
   let activating = false;
-
-  const applyMode = (mode: ThereminMode): void => {
-    port.applyParam('voice.glide', mode === 'cello' ? CELLO_GLIDE_S : THEREMIN_GLIDE_S);
-    port.applyParam('voice.vibratoRate', MODE_VIBRATO_HZ);
-    session.setBindings(mergeModeBindings(savedBindings ?? session.bindings(), mode));
-  };
 
   const restore = (): void => {
     if (savedBindings !== null) session.setBindings(savedBindings);
     savedBindings = null;
     port.applyParam('voice.glide', DEFAULT_GLIDE_S);
     port.applyParam('voice.vibratoRate', DEFAULT_VIBRATO_HZ);
-    activeMode = null;
+    active = false;
   };
-
-  const buttons = new Map<ThereminMode, HTMLButtonElement>();
 
   const render = (): void => {
-    for (const mode of ['cello', 'theremin'] as const) {
-      const button = buttons.get(mode);
-      if (button === undefined) continue;
-      button.classList.toggle('iconbtn--active', activeMode === mode);
-      button.title = activeMode === mode ? `Выключить: ${TITLE_BY_MODE[mode]}` : TITLE_BY_MODE[mode];
-    }
+    button.classList.toggle('iconbtn--active', active);
+    button.title = active
+      ? 'Выключить смычок'
+      : 'Смычок: правой влево-вправо — звук, левой вверх-вниз — высота';
+    button.setAttribute('aria-label', button.title);
   };
 
-  const switchTo = (mode: ThereminMode): void => {
-    if (activating) return;
-    if (activeMode === mode) {
-      restore();
-      render();
-      return;
-    }
-    activating = true;
-    const activate = async (): Promise<void> => {
-      await Promise.resolve(options.onStart?.());
-      if (savedBindings === null) savedBindings = session.bindings();
-      applyMode(mode);
-      if (!(session.state().sources.get('camera') ?? false)) {
-        await session.startSource('camera');
-      }
-      activeMode = mode;
-      activating = false;
-      render();
-    };
-    void activate().catch(() => {
-      activating = false;
-      render();
-    });
-  };
-
-  for (const mode of ['cello', 'theremin'] as const) {
-    const button = createIconButton({
-      icon: ICON_BY_MODE[mode],
-      title: TITLE_BY_MODE[mode],
-      onClick: () => {
-        switchTo(mode);
-      },
-    });
-    buttons.set(mode, button);
-    modes.append(button);
-  }
-
-  root.append(modes);
+  root.append(button);
 
   return {
     element: root,
