@@ -4,6 +4,9 @@
  * Источники с `autoStart: false` сессией не запускаются: им нужен явный
  * жест с объяснением, что будет видно/услышано. Кнопки собираются из
  * реестра — новый «ручной» источник появляется сам, без правки main.
+ *
+ * Перед запуском вызывается `onStart`: звуковой движок создаётся лениво
+ * (autoplay policy), и источник без звука — «камера работает, а тихо».
  */
 
 import type { Registry } from '~/application/registry';
@@ -24,6 +27,8 @@ export const sourceButtonLabel = (title: string, started: boolean): string =>
 export type SourceButtonsOptions = {
   readonly session: Session;
   readonly registry: Registry;
+  /** Разбудить звук ДО запуска источника: движение в несуществующий движок молчит. */
+  readonly onStart?: () => void;
 };
 
 export type SourceButtons = {
@@ -43,27 +48,20 @@ export const createSourceButtons = (options: SourceButtonsOptions): SourceButton
   const buttons = new Map<string, HTMLButtonElement>();
 
   for (const adapter of manual) {
-      const button = createIconButton({
-        icon: ICON_BY_SOURCE[adapter.id] ?? 'play',
-        title: sourceButtonLabel(adapter.title, false),
-        onClick: () => {
-          const started = session.state().sources.get(adapter.id) ?? false;
-          if (started) {
-            session.stopSource(adapter.id);
-          } else {
-            void session.startSource(adapter.id);
-          }
-        },
-      });
-      button.classList.add(BUTTON_CLASS);
-    button.addEventListener('click', () => {
-      const started = session.state().sources.get(adapter.id) ?? false;
-      if (started) {
-        session.stopSource(adapter.id);
-      } else {
+    const button = createIconButton({
+      icon: ICON_BY_SOURCE[adapter.id] ?? 'play',
+      title: sourceButtonLabel(adapter.title, false),
+      onClick: () => {
+        const started = session.state().sources.get(adapter.id) ?? false;
+        if (started) {
+          session.stopSource(adapter.id);
+          return;
+        }
+        options.onStart?.();
         void session.startSource(adapter.id);
-      }
+      },
     });
+    button.classList.add(BUTTON_CLASS);
     buttons.set(adapter.id, button);
     root.append(button);
   }

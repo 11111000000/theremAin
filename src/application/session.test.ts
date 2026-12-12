@@ -1319,6 +1319,53 @@ describe('сессия: ритм', () => {
   });
 });
 
+describe('сессия: гонка запуска источника', () => {
+  it('двойной startSource — один вход в адаптер', async () => {
+    const { port } = makePort();
+    // TS не видит присвоение из промиса: хранилище resolve вне сужения.
+    let resolveStart: (() => void) | null = null;
+    const slow = makeAdapter({
+      id: 'slow',
+      onStart: () => new Promise<void>((resolve) => {
+        resolveStart = resolve as never;
+      }),
+    });
+    const session = createSession({
+      registry: makeRegistry([slow], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    const first = session.startSource('slow');
+    const second = session.startSource('slow');
+    (resolveStart as (() => void) | null)?.();
+    await Promise.all([first, second]);
+
+    expect(slow.starts).toBe(1);
+    expect(session.state().sources.get('slow')).toBe(true);
+  });
+
+  it('неудачный запуск снимает бронь: кнопку можно нажать снова', async () => {
+    const failing = makeAdapter({
+      onStart: () => {
+        throw new Error('denied');
+      },
+    });
+    const { port } = makePort();
+    const session = createSession({
+      registry: makeRegistry([failing], []),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    await session.startSource('test');
+    await session.startSource('test');
+
+    expect(failing.starts).toBe(2);
+    expect(session.state().sources.get('test')).toBe(false);
+  });
+});
+
 describe('сессия: живая перепривязка', () => {
   /** Привязка действия «удар заглушки → перкуссия» (как в ритм-тестах). */
   const hitBinding = (enabled = true): ActionBinding => ({

@@ -44,6 +44,8 @@ import type { AudioEngine } from '~/infrastructure/audio/engine';
 import { createHud } from '~/presentation/hud';
 import { createBindingsEditor } from '~/presentation/bindings';
 import { createCelloPanel } from '~/presentation/theremin';
+import { createSourceButtons } from '~/presentation/sourceButtons';
+import { createIconButton, iconSvg } from '~/presentation/icons';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { createTonePresets } from '~/presentation/tonePresets';
 import { createVibratoToggle, VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
@@ -242,7 +244,38 @@ const tonePresets = createTonePresets({
     }
   },
 });
-controls.append(firstHint.element, hud.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, problem);
+/**
+ * Кнопки ручных источников: камера и MIDI стартуют по кнопке, и перед
+ * запуском ОБЯЗАНЫ разбудить звук — источник в несуществующий движок
+ * молчит («камера работает, а тихо»).
+ */
+const sourceButtons = createSourceButtons({ session, registry, onStart: wakeAudio });
+
+/**
+ * Главная кнопка «Включить»: звук и камера одним жестом. Один вход в
+ * инструмент — одна заметная кнопка; смычок-режим включается иконкой
+ * смычка рядом.
+ */
+const startButton = createIconButton({
+  icon: 'play',
+  title: 'Включить: звук и камера',
+  onClick: () => {
+    wakeAudio();
+    if (!(session.state().sources.get('camera') ?? false)) {
+      void session.startSource('camera');
+    }
+  },
+});
+session.subscribe((state) => {
+  const cameraOn = state.sources.get('camera') ?? false;
+  startButton.innerHTML = iconSvg(cameraOn ? 'stop' : 'play');
+  startButton.title = cameraOn
+    ? 'Выключить камеру (звук остаётся)'
+    : 'Включить: звук и камера';
+  startButton.setAttribute('aria-label', startButton.title);
+});
+
+controls.append(firstHint.element, hud.element, startButton, sourceButtons.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».

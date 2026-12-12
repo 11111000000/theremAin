@@ -1212,10 +1212,15 @@ export const createSession = (deps: {
     if (adapter === undefined) return;
     if (startedSources.has(sourceId)) return;
 
+    // Бронь ставится ДО первого await: двойной клик по кнопке — два входа
+    // в адаптер (два getUserMedia), и второй затирал бы первый.
+    startedSources.add(sourceId);
+    publishNow();
     try {
       await adapter.start(adapterContext());
-      startedSources.add(sourceId);
     } catch (error) {
+      // Не запустился — бронь снимается: кнопку можно нажать снова.
+      startedSources.delete(sourceId);
       appendLog(`Источник «${adapter.title}»: не удалось запустить — ${errorText(error)}`);
     }
     publishNow();
