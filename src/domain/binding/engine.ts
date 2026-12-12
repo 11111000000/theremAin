@@ -113,6 +113,24 @@ const valueFor = (normalized: number, spec: ParamSpec): number => {
   return Math.min(Math.max(raw, min), max);
 };
 
+/** Окно привязки: раскладка шкалы 0…1 в окно параметра с обрезкой. */
+const valueForSpan = (
+  normalized: number,
+  span: { readonly min: number; readonly max: number },
+  spec: ParamSpec,
+): number => {
+  if (!Number.isFinite(span.min) || !Number.isFinite(span.max) || span.max <= span.min) {
+    // Битое окно — не выдумывать значение.
+    return ZERO;
+  }
+  // Окно живёт внутри диапазона параметра: банк — язык инструмента.
+  const min = Math.max(span.min, spec.min);
+  const max = Math.min(span.max, spec.max);
+  if (max <= min) return valueFor(normalized, spec);
+  const raw = min + normalized * (max - min);
+  return Math.min(Math.max(raw, min), max);
+};
+
 /**
  * Разрешение конфликта между вкладами разных источников в один параметр.
  * Побеждает высший приоритет; при равенстве приоритетов вклады складываются
@@ -220,19 +238,27 @@ export const createBindingEngine = (
       const items = group.map((binding) => ({
         priority: binding.priority,
         normalized: applyTransform(axis, binding.transform),
+        // Окно привязки едет с ней: у победителя группы своё окно, и
+        // результат раскладывается в него, а не в весь диапазон параметра.
+        span: binding.transform.span,
         source: binding.source,
         channel: binding.channel,
       }));
 
       const { priority, normalized, winners } = resolveGroup(items);
       const first = winners[0];
+      const span = first?.span;
 
       resolutions.push({
         paramId,
         normalized,
-        // Значение параметра — в его диапазоне: клип здесь последний рубеж,
-        // «перелёт» остаётся виден в normalized.
-        value: valueFor(normalized, spec),
+        // Значение параметра — в окне привязки, если оно задано, иначе в
+        // всём диапазоне параметра. Окно обрезается диапазоном параметра:
+        // банк — язык инструмента, привязка не может выйти за него. Клип
+        // здесь последний рубеж: «перелёт» остаётся виден в normalized.
+        value: span !== undefined
+          ? valueForSpan(normalized, span, spec)
+          : valueFor(normalized, spec),
         source: first?.source ?? event.source,
         channel: first?.channel ?? event.channel,
         priority,
@@ -243,8 +269,8 @@ export const createBindingEngine = (
     // порядка привязок (тесты и UI стабильны).
     resolutions.sort((a, b) => (a.paramId < b.paramId ? -1 : a.paramId > b.paramId ? 1 : 0));
 
-    return resolutions;
-  };
+  return resolutions;
+};
 
   return { apply };
 };

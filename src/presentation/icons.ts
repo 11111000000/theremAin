@@ -1,0 +1,59 @@
+/**
+ * Иконки: маленький набор inline-SVG вместо текстовых кнопок.
+ *
+ * Зачем свой набор: lucide — зависимость и бандл; здесь десять путей,
+ * которые рисуются цветом текста (currentColor) и стоят ноль байт в бандле.
+ * Каждая иконка обязана иметь title (подсказку): иконка без слов понятна,
+ * только пока есть чем её подписать.
+ */
+
+export type IconName =
+  | 'cello'
+  | 'theremin'
+  | 'camera'
+  | 'midi'
+  | 'vibrato'
+  | 'play'
+  | 'stop';
+
+/** Путь иконки: 24×24, stroke, без заливки. */
+const PATHS: Record<IconName, string> = {
+  // Смычок над струнами: диагональ + три линии.
+  cello: 'M3 21 L21 3 M6 15 L14 15 M6 18 L15 18 M6 21 L16 21',
+  // Синусоида — характерный звук терменвокса.
+  theremin: 'M2 12 Q 6 3 10 12 T 18 12 Q 20 15 22 12 M2 12 h0',
+  // Камера: корпус и объектив.
+  camera: 'M4 8 h10 a2 2 0 0 1 2 2 v6 a2 2 0 0 1 -2 2 H4 a2 2 0 0 1 -2 -2 v-6 a2 2 0 0 1 2 -2 M16 11 L21 8 v8 L16 13 z',
+  // MIDI: клавиши.
+  midi: 'M4 5 h16 v14 h-16 z M8 5 v8 M12 5 v8 M16 5 v8 M4 13 h16',
+  // Вибрато: синус с растущей амплитудой.
+  vibrato: 'M2 12 Q 5 9 8 12 Q 11 15 14 12 Q 17 6 20 4 M2 12 h0',
+  // Снова играем: треугольник.
+  play: 'M7 4 L20 12 L7 20 z',
+  // Остановить: квадрат.
+  stop: 'M6 6 h12 v12 h-12 z',
+};
+
+/** SVG-разметка иконки: вставляется в кнопку через innerHTML. */
+export const iconSvg = (name: IconName): string =>
+  `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${PATHS[name]}"/></svg>`;
+
+export type IconButtonOptions = {
+  readonly icon: IconName;
+  /** Подсказка: обязательна — иконка без слов нечитаема. */
+  readonly title: string;
+  readonly active?: boolean;
+  readonly onClick: () => void;
+};
+
+/** Кнопка-иконка: компактный квадрат с подписью в title. */
+export const createIconButton = (options: IconButtonOptions): HTMLButtonElement => {
+  const button = document.createElement('button');
+  button.className = options.active === true ? 'iconbtn iconbtn--active' : 'iconbtn';
+  button.type = 'button';
+  button.title = options.title;
+  button.setAttribute('aria-label', options.title);
+  button.innerHTML = iconSvg(options.icon);
+  button.addEventListener('click', options.onClick);
+  return button;
+};
