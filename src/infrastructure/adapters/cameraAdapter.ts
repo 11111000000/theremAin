@@ -363,6 +363,10 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
     const now = performance.now();
     if (now - lastDetectMs < FRAME_INTERVAL_MS) return;
     lastDetectMs = now;
+    if (workerClient === null) {
+      void processFrame(now);
+      return;
+    }
     if (workerBusy !== null) return;
     const job = processFrame(now).finally(() => {
       if (workerBusy === job) workerBusy = null;
