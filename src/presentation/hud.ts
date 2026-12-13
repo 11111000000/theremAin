@@ -174,49 +174,13 @@ export const createHud = (options: HudOptions): Hud => {
   const loop = document.createElement('div');
   loop.className = 'hud__loop';
 
-  const clear = document.createElement('button');
-  clear.className = 'hud__clear';
-  clear.type = 'button';
-  clear.textContent = '×';
-  clear.title = 'Очистить луп';
-  clear.addEventListener('click', () => {
-    session.clearLoop();
-  });
-
-  // Замкнуть петлю вручную: пауза обычно закрывает цикл сама, но человек
-  // знает, где кончилась фраза, лучше машины.
-  const closeLoop = document.createElement('button');
-  closeLoop.className = 'hud__clear';
-  closeLoop.type = 'button';
-  closeLoop.textContent = '⏎';
-  closeLoop.title = 'Замкнуть петлю сейчас';
-  closeLoop.addEventListener('click', () => {
-    session.closeLoopNow();
-  });
-
-  // Выгрузка петли в JSON: ритм уходит в DAW или в другое приложение.
-  const copyLoop = document.createElement('button');
-  copyLoop.className = 'hud__clear';
-  copyLoop.type = 'button';
-  copyLoop.textContent = '⤓';
-  copyLoop.title = 'Скопировать петлю (JSON)';
-  copyLoop.addEventListener('click', () => {
-    const json = session.loopJson();
-    const clipboard = globalThis.navigator?.clipboard;
-    if (clipboard === undefined) {
-      session.pushLog('Буфер обмена недоступен: петлю не скопировать');
-      return;
-    }
-    void clipboard.writeText(json).then(
-      () => session.pushLog('Петля скопирована в буфер обмена'),
-      () => session.pushLog('Не удалось скопировать петлю'),
-    );
-  });
-
   const status = document.createElement('div');
   status.className = 'hud__status';
 
-  root.append(note, hit, loop, clear, closeLoop, copyLoop, status, log);
+  // Кнопки лупа (⏎ ⤓ ×) убраны с экрана: игрок просил чистый пульт.
+  // Управление циклом — жестами и через редактор привязок.
+
+  root.append(note, hit, loop, status, log);
 
   const render = (state: SessionState): void => {
     const audioStatus = options.audioStatus?.();
@@ -225,13 +189,6 @@ export const createHud = (options: HudOptions): Hud => {
     hit.textContent = view.hitText;
     loop.textContent = view.loopText;
     status.textContent = view.statusText;
-    // Кнопка очистки появляется вместе с лупом: пустой луп чистить нечего,
-    // а лишний «×» на экране — только шум.
-    clear.hidden = view.loopText === '';
-    // Замыкать нечего, пока фраза не записана; копировать нечего, пока
-    // лупа нет.
-    closeLoop.hidden = !view.canCloseLoop;
-    copyLoop.hidden = view.loopText === '';
     log.textContent = view.logText;
   };
 

@@ -8,6 +8,12 @@ export type BowMotionState = {
   readonly speed: number;
   readonly active: boolean;
   readonly quietMs: number;
+  /**
+   * Огибающая громкости: растёт быстро при гребке, спадает медленно.
+   * Разворот смычка — скорость на миг падает, но огибающая держит звук
+   * ровным: гребок туда-сюда звучит непрерывно и одинаково громко.
+   */
+  readonly level: number;
 };
 
 export type BowMotion = {
@@ -56,6 +62,12 @@ const BOW_SMOOTHING_TAU_S = 0.07;
  * а не шёпотом. Сверху добавляется скорость: быстрее ведёшь — громче.
  */
 const BOW_BASE_LEVEL = 0.22;
+
+/** Атака огибающей, с: быстрая — гребок сразу звучит. */
+const LEVEL_ATTACK_TAU_S = 0.04;
+
+/** Спад огибающей, с: медленный — разворот гребка не проваливает звук. */
+const LEVEL_DECAY_TAU_S = 0.6;
 const VIBRATO_BASELINE_TAU_S = 0.5;
 const VIBRATO_ENVELOPE_TAU_S = 0.18;
 const VIBRATO_DEPTH_GAIN = 14;
@@ -80,6 +92,7 @@ export const initialBowMotionState = (): BowMotionState => ({
   speed: 0,
   active: false,
   quietMs: 0,
+  level: 0,
 });
 
 export const initialHandVibratoState = (): HandVibratoState => ({
@@ -133,14 +146,23 @@ export const measureBowMotion = (
   const quietMs = rawSpeed >= BOW_OFF_SPEED ? 0 : state.quietMs + dtSeconds * 1000;
   const active = speed >= BOW_ON_SPEED || (state.active && quietMs < BOW_RELEASE_MS);
 
+  // Огибающая громкости: атака быстрая (гребок тронулся — звук сразу),
+  // спад медленный (на развороте скорость проваливается, но огибающая
+  // держит громкость — гребок туда-сюда звучит РОВНО и непрерывно).
+  const speedNorm = clamp01(speed / BOW_FULL_SPEED);
+  const envelopeTau = speedNorm > state.level
+    ? LEVEL_ATTACK_TAU_S
+    : LEVEL_DECAY_TAU_S;
+  const levelAlpha = smoothingAlpha(dtSeconds, envelopeTau);
+  const level = state.level + levelAlpha * (speedNorm - state.level);
+
   return {
     motion: {
-      // Базовая громкость + вклад скорости: физика смычка — трение держит
-      // струну, скорость добавляет амплитуду. Во время УДЕРЖАНИЯ
-      // (разв로 гребка) — базовая громкость: звук тянется непрерывно.
-      // Окончательно остановленный смычок — тишина.
+      // Базовая громкость + огибающая скорости: физика смычка — трение
+      // держит струну, скорость добавляет амплитуду. Окончательно
+      // остановленный смычок (удержание истекло) — тишина.
       speed: active
-        ? clamp01(BOW_BASE_LEVEL + (1 - BOW_BASE_LEVEL) * clamp01(speed / BOW_FULL_SPEED))
+        ? clamp01(BOW_BASE_LEVEL + (1 - BOW_BASE_LEVEL) * level)
         : 0,
       active,
     },
@@ -152,6 +174,7 @@ export const measureBowMotion = (
       speed,
       active,
       quietMs,
+      level,
     },
   };
 };

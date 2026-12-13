@@ -13,6 +13,7 @@ export type IconName =
   | 'camera'
   | 'midi'
   | 'vibrato'
+  | 'echo'
   | 'play'
   | 'stop'
   | 'data';
@@ -29,6 +30,8 @@ const PATHS: Record<IconName, string> = {
   midi: 'M4 5 h16 v14 h-16 z M8 5 v8 M12 5 v8 M16 5 v8 M4 13 h16',
   // Вибрато: синус с растущей амплитудой.
   vibrato: 'M2 12 Q 5 9 8 12 Q 11 15 14 12 Q 17 6 20 4 M2 12 h0',
+  // Эхо: расходящиеся дуги.
+  echo: 'M6 12 h2 M10 8 a6 6 0 0 1 0 8 M14 5 a10 10 0 0 1 0 14 M18 20 h-20',
   // Данные: столбики журнала.
   data: 'M4 20 v-8 M10 20 v-14 M16 20 v-6 M22 20 h-20',
   // Снова играем: треугольник.
