@@ -63,12 +63,22 @@ describe('measureBowMotion', () => {
     }
     expect(motion.active).toBe(true);
 
-    for (let index = 10; index < 35; index += 1) {
+    // Разворот гребка: полсекунды медленного движения — звук ДЕРЖИТСЯ
+    // (базовая громкость), не «пшикает».
+    for (let index = 10; index < 30; index += 1) {
       const result = measureBowMotion(measurement(), index * 16, state);
       motion = result.motion;
       state = result.state;
     }
+    expect(motion.active).toBe(true);
+    expect(motion.speed).toBeGreaterThan(0);
 
+    // Смычок остановлен надолго — настоящая тишина.
+    for (let index = 30; index < 60; index += 1) {
+      const result = measureBowMotion(measurement(), index * 16, state);
+      motion = result.motion;
+      state = result.state;
+    }
     expect(motion.active).toBe(false);
     expect(motion.speed).toBe(0);
   });

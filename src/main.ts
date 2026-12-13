@@ -46,6 +46,8 @@ import { createBindingsEditor } from '~/presentation/bindings';
 import { createCelloPanel } from '~/presentation/theremin';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { createIconButton, iconSvg } from '~/presentation/icons';
+import { createHandMeters } from '~/presentation/handMeters';
+import { createRecorder } from '~/application/capture';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { createTonePresets } from '~/presentation/tonePresets';
 import { createVibratoToggle, VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
@@ -250,6 +252,12 @@ const tonePresets = createTonePresets({
  * молчит («камера работает, а тихо»).
  */
 const sourceButtons = createSourceButtons({ session, registry, onStart: wakeAudio });
+const handMeters = createHandMeters({ session });
+// Рекордер данных: журнал кадров рук для разбора «что видит система».
+const recorder = createRecorder();
+session.subscribe((state) => {
+  recorder.sample(port.nowMs(), state.channels, state.note?.midi ?? null);
+});
 
 /**
  * Главная кнопка «Включить»: звук и камера одним жестом. Один вход в
@@ -275,7 +283,27 @@ session.subscribe((state) => {
   startButton.setAttribute('aria-label', startButton.title);
 });
 
-controls.append(firstHint.element, hud.element, startButton, sourceButtons.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, problem);
+/**
+ * Кнопка записи данных: 10 секунд кадров рук скачиваются файлом — игрок
+ * присылает журнал, и по ЧИСЛАМ видно, что видит система и где пороги.
+ */
+const dataButton = createIconButton({
+  icon: 'data',
+  title: 'Записать 10 с данных рук (скачается JSON)',
+  onClick: () => {
+    recorder.start(session.state().mode === 'listening' ? port.nowMs() : 0);
+    window.setTimeout(() => {
+      recorder.stop();
+      const blob = new Blob([recorder.exportJson()], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(blob);
+      link.download = 'theremain-hands.json';
+      link.click();
+      URL.revokeObjectURL(link.href);
+    }, 10000);
+  },
+});
+controls.append(firstHint.element, hud.element, startButton, handMeters.element, sourceButtons.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, dataButton, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».

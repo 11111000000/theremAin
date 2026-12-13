@@ -822,3 +822,49 @@ body {
   align-items: center;
   gap: 0.5rem;
 }
+
+/* ── Метры рук: что система видит от движений ────────────────────────── */
+
+.meters {
+  display: grid;
+  gap: 0.3rem;
+  width: 100%;
+}
+
+.meters__row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.meters__label {
+  color: var(--muted-foreground);
+  font-size: 0.72rem;
+  width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meters__bar {
+  flex: 1;
+  height: 0.5rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.meters__fill {
+  height: 100%;
+  width: 0;
+  transition: width 60ms linear;
+}
+
+.meters__fill--pitch {
+  background: var(--foreground);
+}
+
+.meters__fill--bow {
+  background: #7aa2f7;
+}
