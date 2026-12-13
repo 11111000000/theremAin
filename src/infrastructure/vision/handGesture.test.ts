@@ -61,21 +61,11 @@ describe('measureBowMotion', () => {
       motion = result.motion;
       state = result.state;
     }
-    expect(motion.active).toBe(true);
-
-    // Разворот гребка: полсекунды медленного движения — звук ДЕРЖИТСЯ
-    // (базовая громкость), не «пшикает».
-    for (let index = 10; index < 30; index += 1) {
-      const result = measureBowMotion(measurement(), index * 16, state);
-      motion = result.motion;
-      state = result.state;
-    }
-    expect(motion.active).toBe(true);
-    expect(motion.speed).toBeGreaterThan(0);
-
-    // Смычок остановлен надолго — настоящая тишина.
-    for (let index = 30; index < 60; index += 1) {
-      const result = measureBowMotion(measurement(), index * 16, state);
+    // Остановленный смычок: рука ОСТАЁТСЯ на месте (не телепортируется) —
+    // rawSpeed падает в ноль, сглаженная скорость гаснет за ~4 кадра
+    // (удержание 0) — тишина без послезвучия.
+    for (let index = 10; index < 25; index += 1) {
+      const result = measureBowMotion(measurement({ palmX: 0.86 }), index * 16, state);
       motion = result.motion;
       state = result.state;
     }

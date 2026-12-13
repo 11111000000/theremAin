@@ -26,8 +26,6 @@
 import { createRegistry } from '~/application/registry';
 import { loadPitchRange } from '~/application/calibration';
 import { createScaleHolder, loadScaleSetting, saveScaleSetting } from '~/application/scaleSnap';
-import { createHarmony } from '~/application/harmony';
-import { createBassDriver } from '~/application/bassDriver';
 import { createSession } from '~/application/session';
 import {
   exportProfile,
@@ -103,12 +101,11 @@ const calibrationRange = loadPitchRange();
 const scaleHolder = createScaleHolder(loadScaleSetting());
 const registry = createRegistry();
 const params = createDefaultParamBank(calibrationRange === null ? undefined : { pitchRange: calibrationRange });
-// Гармония — партнёр под терменвоксом: держит квинту ниже устойчивой ноты
-// и отпускает, когда руки ушли из кадра.
-const harmony = createHarmony({ port });
-// Бас ведёт за голосом: корень и дрон берутся из устойчивой ноты человека.
-const bass = createBassDriver({ port });
-const session = createSession({ registry, port, params, harmony, bass, scale: scaleHolder });
+// Гармония и бас-дрон УБРАНЫ из игры: игрок просил ТОЛЬКО чистый голос
+// виолончели — низкий пилообразный дрон на низах звучал гулом и
+// «шуршанием», а бас-пульс «метрономом». Модули остались в репозитории
+// (createHarmony, createBassDriver) как библиотека сопровождения.
+const session = createSession({ registry, port, params, scale: scaleHolder });
 
 /**
  * Восстановить активный профиль: перезагрузка страницы не должна сбрасывать
@@ -214,7 +211,7 @@ session.subscribe(() => {
   staff.render();
   piano.render();
 });
-const stage = createStage({ session, registry, params, harmony, getSpectrum, bass });
+const stage = createStage({ session, registry, params, getSpectrum });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
 const cameraPanel = createCameraPanel({ session });
