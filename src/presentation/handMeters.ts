@@ -11,18 +11,16 @@
  * и DOM-компонент.
  */
 
-/** Представление метров. */
+/** Представление метров: ОДНА правая рука — две полосы. */
 export type HandMetersView = {
-  /** Высота левой руки, 0…100. */
-  readonly leftHeightPct: number;
-  /** Скорость смычка правой руки, 0…100. */
-  readonly rightSpeedPct: number;
-  /** Прижатый палец левой руки, 0…4. */
-  readonly leftStop: number;
-  /** Подпись левой полосы. */
-  readonly leftLabel: string;
-  /** Подпись правой полосы. */
-  readonly rightLabel: string;
+  /** Вертикаль правой руки (высота = нота), 0…100. */
+  readonly pitchPct: number;
+  /** Скорость смычка (движение = громкость), 0…100. */
+  readonly bowPct: number;
+  /** Подпись полосы высоты. */
+  readonly pitchLabel: string;
+  /** Подпись полосы смычка. */
+  readonly bowLabel: string;
 };
 
 /** Сжать 0…1 в 0…100 с защитой от мусора. */
@@ -32,11 +30,10 @@ const toPct = (value: number | undefined): number => {
 };
 
 export const handMetersView = (channels: ReadonlyMap<string, number>): HandMetersView => ({
-  leftHeightPct: toPct(channels.get('left.height')),
-  rightSpeedPct: toPct(channels.get('right.bowSpeed')),
-  leftStop: toPct(channels.get('left.stop')) / 25,
-  leftLabel: 'Левая: высота (выше рука = ниже нота)',
-  rightLabel: 'Правая: смычок (движение = звук)',
+  pitchPct: toPct(channels.get('right.height')),
+  bowPct: toPct(channels.get('right.bowSpeed')),
+  pitchLabel: 'Правая: вверх-вниз — высота ноты',
+  bowLabel: 'Правая: влево-вправо — смычок (звук)',
 });
 
 export type HandMetersOptions = {
@@ -82,10 +79,10 @@ export const createHandMeters = (options: HandMetersOptions): HandMeters => {
 
   const render = (): void => {
     const view = handMetersView(options.session.state().channels);
-    leftLabel.textContent = `${view.leftLabel}: ${view.leftHeightPct}%`;
-    rightLabel.textContent = `${view.rightLabel}: ${view.rightSpeedPct}%`;
-    leftFill.style.width = `${view.leftHeightPct}%`;
-    rightFill.style.width = `${view.rightSpeedPct}%`;
+    leftLabel.textContent = `${view.pitchLabel}: ${view.pitchPct}%`;
+    rightLabel.textContent = `${view.bowLabel}: ${view.bowPct}%`;
+    leftFill.style.width = `${view.pitchPct}%`;
+    rightFill.style.width = `${view.bowPct}%`;
   };
 
   const unsubscribe = options.session.subscribe(render);

@@ -28,18 +28,23 @@ const VOICE_TARGETS: readonly string[] = [
 ];
 
 /**
- * Окно высоты смычка, MIDI: C3–A4 (как в реестре — наборы должны
- * совпадать, иначе панель и профиль играют по-разному).
+ * Окно высоты термена, MIDI: D3…A4 (19 полутонов) — как в реестре
+ * (наборы должны совпадать, иначе панель и профиль играют по-разному).
  */
-export const CELLO_PITCH_SPAN = { min: 52, max: 69 } as const;
+export const CELLO_PITCH_SPAN = { min: 50, max: 69 } as const;
 
-/** Набор смычка: левая вверх/вниз — высота по грифу (ниже рука = выше нота), правая — смычок. */
+/**
+ * Набор термена: ОДНА правая рука делает всё.
+ *  - ВВЕРХ/ВНИЗ (right.height) — высота: выше рука = выше нота;
+ *  - ВЛЕВО-ВПРАВО (right.bowSpeed) — смычок: движение = звук;
+ *  - дрожь руки — вибрато. Левая рука не участвует.
+ */
 export const celloBindings = (): readonly Binding[] => [
-  makeBinding('cello', 'left.height', 'voice.pitch', { invert: true, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.height', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
   makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
-  makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
 ];
 
 const makeBinding = (
@@ -64,12 +69,12 @@ export const mergeCelloBindings = (prev: readonly Binding[]): readonly Binding[]
   return [...kept, ...celloBindings()];
 };
 
-/** Подсказка режима: по одной строке на роль руки. */
+/** Подсказка режима: одна рука делает всё. */
 export const celloHints = (): readonly string[] => [
+  'Правая рука вверх-вниз — высота.',
   'Правая рука влево-вправо — смычок: движение = звук.',
-  'Левая рука вверх-вниз — высота.',
-  'Дрожь левой руки — вибрато.',
-  'Лад над сценой: дискретно или свободно.',
+  'Остановила руку — звук сразу стих.',
+  'Дрожь руки — вибрато. Лад над сценой: дискретно или свободно.',
 ];
 
 /** Портаменто смычка, с: отклик быстрый, но не отрывистый. */
@@ -118,7 +123,7 @@ export const createCelloPanel = (options: CelloPanelOptions): CelloPanel => {
   const root = el('div', 'theremin');
   const button = createIconButton({
     icon: 'cello',
-    title: 'Смычок: правой влево-вправо — звук, левой вверх-вниз — высота',
+    title: 'Термен: правой рукой — вверх-вниз высота, влево-вправо смычок',
     onClick: () => {
       if (active) {
         restore();
@@ -132,6 +137,11 @@ export const createCelloPanel = (options: CelloPanelOptions): CelloPanel => {
         if (savedBindings === null) savedBindings = session.bindings();
         port.applyParam('voice.glide', CELLO_GLIDE_S);
         port.applyParam('voice.vibratoRate', CELLO_VIBRATO_HZ);
+        // Мгновенный стоп требует сухого звука: хвост реверба и задержки
+        // звучал как «эхо после остановки руки». Резко сушим.
+        port.applyParam('space.reverb', 0.05);
+        port.applyParam('space.delayFeedback', 0.05);
+        port.applyParam('space.delayTime', 0.15);
         session.setBindings(mergeCelloBindings(savedBindings));
         if (!(session.state().sources.get('camera') ?? false)) {
           await session.startSource('camera');
