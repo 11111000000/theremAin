@@ -37,8 +37,8 @@ export type HandVibrato = {
 };
 
 const BOW_FULL_SPEED = 1.1;
-const BOW_ON_SPEED = 0.14;
-const BOW_OFF_SPEED = 0.05;
+const BOW_ON_SPEED = 0.03;
+const BOW_OFF_SPEED = 0.01;
 /**
  * Удержание звука после остановки смычка, мс.
  *
@@ -66,7 +66,7 @@ const BOW_SMOOTHING_TAU_S = 0.07;
  * на малой скорости — плавное медленное движение звучит ровно и тянется,
  * а не шёпотом. Сверху добавляется скорость: быстрее ведёшь — громче.
  */
-const BOW_BASE_LEVEL = 0.22;
+const BOW_BASE_LEVEL = 0.3;
 
 /**
  * Атака огибающей, с: СОЗНАТЕЛЬНО медленнее полугребка (~120 мс) —
