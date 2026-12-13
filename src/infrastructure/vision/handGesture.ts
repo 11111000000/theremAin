@@ -37,8 +37,8 @@ export type HandVibrato = {
 };
 
 const BOW_FULL_SPEED = 1.1;
-const BOW_ON_SPEED = 0.03;
-const BOW_OFF_SPEED = 0.01;
+const BOW_ON_SPEED = 0.1;
+const BOW_OFF_SPEED = 0.04;
 /**
  * Удержание звука после остановки смычка, мс.
  *
@@ -118,6 +118,7 @@ export const measureBowMotion = (
   measurement: Pick<HandMeasurements, 'palmX' | 'height'>,
   tMs: number,
   state: BowMotionState,
+  openness: number,
 ): { readonly motion: BowMotion; readonly state: BowMotionState } => {
   if (!state.hasPrev || !Number.isFinite(tMs)) {
     return {
@@ -156,7 +157,10 @@ export const measureBowMotion = (
   // Активность — по СЫРОЙ скорости (не сглаженной): сырое падает в ноль
   // в первый же кадр после остановки руки, и тишина наступает мгновенно.
   // Сглаженная скорость остаётся для громкости (плавное затухание).
-  const active = rawSpeed >= BOW_ON_SPEED || (state.active && quietMs < BOW_RELEASE_MS);
+    // КУЛАК = смычок в руке. Раскрыл ладонь — отпустил смычок: тишина.
+  const fistClosed = openness < 0.5;
+  const active = fistClosed
+    && (rawSpeed >= BOW_ON_SPEED || (state.active && quietMs < BOW_RELEASE_MS));
 
   // Огибающая громкости: атака быстрая (гребок тронулся — звук сразу),
   // спад медленный (на развороте скорость проваливается, но огибающая
