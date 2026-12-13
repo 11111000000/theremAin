@@ -315,19 +315,16 @@ const echoToggle = createEchoToggle({
 controls.append(firstHint.element, hud.element, startButton, handMeters.element, sourceButtons.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, echoToggle.element, tonePresets.element, dataButton, problem);
 
 /**
- * Экран: один каркас, главное сверху, второстепенное — под «ещё».
- *
- * Порядок — по важности для игры: управление (тот самый один фокус),
- * сцена (что звучит и что записано), камера. Всё остальное — привязки —
- * живёт под одной спокойной кнопкой и не мешает играть.
+ * Экран: один каркас, 3D-руки сверху, затем управление и сцена.
+ * Привязки живут под одной спокойной кнопкой и не мешают играть.
  */
 const shell = createShell({
   title: 'Терм-вокс',
   lede: 'Руки перед камерой ведут высоту и громкость. Щипок — ритм. Лад держит строй.',
   sections: [
+    { element: cameraPanel.element },
     { element: controls },
     { element: stage.element },
-    { element: cameraPanel.element },
   ],
   more: {
     summary: 'ещё: привязки',
