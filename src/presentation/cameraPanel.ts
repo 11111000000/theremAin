@@ -132,41 +132,16 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
   overlay.width = VIDEO_WIDTH;
   overlay.height = VIDEO_HEIGHT;
 
-  const metrics = document.createElement('div');
-  metrics.className = 'camera__metrics';
-
   const readout = document.createElement('div');
   readout.className = 'camera__readout';
 
-  const bars = new Map<string, { fill: HTMLDivElement; label: HTMLElement }>();
-  for (const [key, text] of [
-    ['right.height', 'высота пр'],
-    ['right.bowSpeed', 'смычок пр'],
-    ['right.vibratoDepth', 'вибрато пр'],
-    ['left.height', 'высота л'],
-    ['left.bowSpeed', 'смычок л'],
-    ['left.vibratoDepth', 'вибрато л'],
-  ] as const) {
-    const row = document.createElement('div');
-    row.className = 'camera__metric';
-    const label = document.createElement('span');
-    label.className = 'camera__metricLabel';
-    label.textContent = text;
-    const track = document.createElement('div');
-    track.className = 'camera__metricTrack';
-    const fill = document.createElement('div');
-    fill.className = 'camera__metricFill';
-    track.append(fill);
-    row.append(label, track);
-    metrics.append(row);
-    bars.set(key, { fill, label });
-  }
-
-  root.append(title, videoBox, metrics, readout);
-  videoBox.append(overlay);
-  // Видео не показываем: игроку достаточно 3D-скелета рук. Элемент
-  // остаётся в DOM — детекция требует играющего <video>.
+  root.append(title, overlay, videoBox, readout);
+  // Видео скрыто: игроку достаточно 3D-скелета. Адаптер кладёт <video>
+  // внутрь videoBox; детекции нужен играющий элемент, не видимый.
   videoBox.style.display = 'none';
+  videoBox.style.width = '0';
+  videoBox.style.height = '0';
+  videoBox.style.overflow = 'hidden';
 
   const ctx = overlay.getContext('2d');
 
