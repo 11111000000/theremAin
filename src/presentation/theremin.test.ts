@@ -12,10 +12,9 @@ describe('смычок: привязки', () => {
   it('левая рука — высота и вибрато, правая — смычок', () => {
     const bindings = celloBindings();
     expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
-      ['left.height', 'voice.pitch'],
+      ['left.depth', 'voice.pitch'],
       ['right.bowSpeed', 'voice.level'],
       ['right.bowSpeed', 'tone.cutoff'],
-      ['right.bowSpeed', 'voice.noise'],
       ['left.vibratoDepth', 'voice.vibratoDepth'],
       ['left.vibratoRate', 'voice.vibratoRate'],
     ]);
@@ -38,7 +37,7 @@ describe('смычок: привязки', () => {
 
     expect(merged.some((binding) => binding.id === 'c')).toBe(true);
     expect(merged.every((binding) => binding.id !== 'a' && binding.id !== 'b')).toBe(true);
-    expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(6);
+    expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(5);
   });
 
   it('подсказки объясняют роли рук', () => {

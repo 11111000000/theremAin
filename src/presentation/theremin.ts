@@ -27,12 +27,17 @@ const VOICE_TARGETS: readonly string[] = [
   'tone.cutoff',
 ];
 
-/** Набор смычка: правая — смычок, левая — пальцы на грифе. */
+/**
+ * Окно высоты смычка, MIDI: C3–A4 (как в реестре — наборы должны
+ * совпадать, иначе панель и профиль играют по-разному).
+ */
+export const CELLO_PITCH_SPAN = { min: 48, max: 69 } as const;
+
+/** Набор смычка: левая ближе/дальше — высота и гриф, правая — смычок. */
 export const celloBindings = (): readonly Binding[] => [
-  makeBinding('cello', 'left.height', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'left.depth', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
   makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
-  makeBinding('cello', 'right.bowSpeed', 'voice.noise', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.4, clamp: true }, CELLO_PRIORITY - 25),
   makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
 ];
