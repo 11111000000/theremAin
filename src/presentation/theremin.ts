@@ -31,7 +31,7 @@ const VOICE_TARGETS: readonly string[] = [
  * Окно высоты термена, MIDI: D3…A4 (19 полутонов) — как в реестре
  * (наборы должны совпадать, иначе панель и профиль играют по-разному).
  */
-export const CELLO_PITCH_SPAN = { min: 50, max: 69 } as const;
+export const CELLO_PITCH_SPAN = { min: 52, max: 69 } as const;
 
 /**
  * Набор термена: ОДНА правая рука делает всё.
@@ -40,11 +40,11 @@ export const CELLO_PITCH_SPAN = { min: 50, max: 69 } as const;
  *  - дрожь руки — вибрато. Левая рука не участвует.
  */
 export const celloBindings = (): readonly Binding[] => [
-  makeBinding('cello', 'right.height', 'voice.pitch', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
+  makeBinding('cello', 'left.height', 'voice.pitch', { invert: true, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
   makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
-  makeBinding('cello', 'right.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
 ];
 
 const makeBinding = (

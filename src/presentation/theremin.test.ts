@@ -12,11 +12,11 @@ describe('смычок: привязки', () => {
   it('левая рука — высота и вибрато, правая — смычок', () => {
     const bindings = celloBindings();
     expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
-      ['right.height', 'voice.pitch'],
+      ['left.height', 'voice.pitch'],
       ['right.bowSpeed', 'voice.level'],
       ['right.bowSpeed', 'tone.cutoff'],
-      ['right.vibratoDepth', 'voice.vibratoDepth'],
-      ['right.vibratoRate', 'voice.vibratoRate'],
+      ['left.vibratoDepth', 'voice.vibratoDepth'],
+      ['left.vibratoRate', 'voice.vibratoRate'],
     ]);
     expect(bindings.every((binding) => binding.source === 'camera')).toBe(true);
   });
