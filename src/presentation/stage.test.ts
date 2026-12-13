@@ -131,14 +131,14 @@ describe('патч источник → параметр', () => {
   it('строки патча строятся по включённым привязкам', () => {
     const rows = patchRows(registry, params, new Map());
     expect(rows.length).toBeGreaterThan(0);
-    const pitch = rows.find((row) => row.from === 'left.depth');
+    const pitch = rows.find((row) => row.from === 'left.height');
     expect(pitch?.to).toBe('Высота голоса');
     expect(pitch?.isAction).toBe(false);
   });
 
   it('живое значение параметра попадает в строку', () => {
     const rows = patchRows(registry, params, new Map([['voice.pitch', 56.82]]));
-    expect(rows.find((row) => row.from === 'left.depth')?.value).toBeCloseTo(56.82, 6);
+    expect(rows.find((row) => row.from === 'left.height')?.value).toBeCloseTo(56.82, 6);
     expect(rows.find((row) => row.from === 'right.bowSpeed')?.value).toBeNull();
   });
 

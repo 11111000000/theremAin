@@ -807,11 +807,11 @@ describe('сессия: ось терменвокса по-настоящему'
       params: createDefaultParamBank(),
     });
 
-    // Привязка высоты имеет окно span 48…69 (C3–A4): середина оси —
-    // 58.5, а не середина всего диапазона параметра.
-    const expected = 58.5;
+    // Привязка высоты имеет окно span 52…69 (E3–A4): середина оси —
+    // 60.5, а не середина всего диапазона параметра.
+    const expected = 60.5;
 
-    session.handleEvent(axisEvent('left.depth', 0.5, 'camera'));
+    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
 
     const note = session.state().note;
     expect(note?.midi).toBeCloseTo(expected, 9);
@@ -826,8 +826,8 @@ describe('сессия: ось терменвокса по-настоящему'
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('left.depth', 0.5, 'camera'));
-    session.handleEvent(axisEvent('left.depth', 0, 'camera', 0));
+    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
+    session.handleEvent(axisEvent('left.height', 0, 'camera', 0));
 
     expect(session.state().note).toBeNull();
   });

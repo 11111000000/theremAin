@@ -922,7 +922,7 @@ export const createSession = (deps: {
             // не в привязке: у сдвига нет своего параметра, это поправка к
             // высоте. Опоздание на кадр допустимо: позиция пальца дискретна
             // и меняется редко.
-            if (event.channel === 'left.depth') {
+            if (event.channel === 'left.height') {
               const stopNorm = channels.get('left.stop');
               if (stopNorm !== undefined && stopNorm > 0) {
                 value += fingerStopOffsetMidi(

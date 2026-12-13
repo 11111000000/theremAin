@@ -15,7 +15,7 @@ const EXPECTED_BINDINGS: readonly {
   readonly priority: number;
   readonly deadzone: number;
 }[] = [
-  { channel: 'left.depth', target: 'voice.pitch', priority: 30, deadzone: 0 },
+  { channel: 'left.height', target: 'voice.pitch', priority: 30, deadzone: 0 },
   { channel: 'right.bowSpeed', target: 'voice.level', priority: 30, deadzone: 0.02 },
   { channel: 'right.bowSpeed', target: 'tone.cutoff', priority: 5, deadzone: 0.02 },
   { channel: 'left.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0 },

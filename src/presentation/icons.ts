@@ -14,7 +14,8 @@ export type IconName =
   | 'midi'
   | 'vibrato'
   | 'play'
-  | 'stop';
+  | 'stop'
+  | 'data';
 
 /** Путь иконки: 24×24, stroke, без заливки. */
 const PATHS: Record<IconName, string> = {
@@ -28,6 +29,8 @@ const PATHS: Record<IconName, string> = {
   midi: 'M4 5 h16 v14 h-16 z M8 5 v8 M12 5 v8 M16 5 v8 M4 13 h16',
   // Вибрато: синус с растущей амплитудой.
   vibrato: 'M2 12 Q 5 9 8 12 Q 11 15 14 12 Q 17 6 20 4 M2 12 h0',
+  // Данные: столбики журнала.
+  data: 'M4 20 v-8 M10 20 v-14 M16 20 v-6 M22 20 h-20',
   // Снова играем: треугольник.
   play: 'M7 4 L20 12 L7 20 z',
   // Остановить: квадрат.
