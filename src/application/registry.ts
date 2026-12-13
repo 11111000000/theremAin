@@ -81,10 +81,11 @@ const HAND_PRIORITY = 30;
  * окна, ступень на ~1 см движения. Лад прилипает к ступеням внутри окна
  * (дискретно) или свободно — решает переключатель лада.
  */
-const PITCH_SPAN = { min: 50, max: 69 } as const;
+const PITCH_SPAN = { min: 52, max: 69 } as const;
 
-const pitchTransform: Transform = {
-  invert: false,
+// ИНВЕРСИЯ: рука НИЖЕ — нота ВЫШЕ (позиция на грифе виолончели).
+const invertedPitchTransform: Transform = {
+  invert: true,
   curve: 'linear',
   deadzone: 0,
   gain: 1,
@@ -166,11 +167,11 @@ const makeActionBinding = (
  *    «играем только правой рукой»).
  */
 const celloBindings = (): readonly Binding[] => [
-  makeBinding('camera', 'right.height', 'voice.pitch', HAND_PRIORITY, pitchTransform),
+  makeBinding('camera', 'left.height', 'voice.pitch', HAND_PRIORITY, invertedPitchTransform),
   makeBinding('camera', 'right.bowSpeed', 'voice.level', HAND_PRIORITY, bowTransform),
   makeBinding('camera', 'right.bowSpeed', 'tone.cutoff', DEFAULT_PRIORITY, brightTransform),
-  makeBinding('camera', 'right.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, vibratoTransform),
-  makeBinding('camera', 'right.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
+  makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, vibratoTransform),
+  makeBinding('camera', 'left.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
 ];
 
 /**
