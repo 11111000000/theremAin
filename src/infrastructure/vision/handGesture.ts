@@ -37,8 +37,8 @@ export type HandVibrato = {
 };
 
 const BOW_FULL_SPEED = 1.1;
-const BOW_ON_SPEED = 0.18;
-const BOW_OFF_SPEED = 0.08;
+const BOW_ON_SPEED = 0.14;
+const BOW_OFF_SPEED = 0.05;
 /**
  * Удержание звука после остановки смычка, мс.
  *
@@ -54,7 +54,12 @@ const BOW_OFF_SPEED = 0.08;
  * «мгновенно». Развороты гребка держит гистерезис включения (OFF 0.12
  * ниже ON 0.2) и сглаживание скорости.
  */
-const BOW_RELEASE_MS = 0;
+/**
+ * Мост через разворот гребка: 120 мс — развороты НЕ режутся (пауза
+ * на развороте ~30–60 мс), но остановка руки ощущается МГНОВЕННОЙ
+ * (~0.12 с — на границе восприятия «сразу»).
+ */
+const BOW_RELEASE_MS = 120;
 const BOW_SMOOTHING_TAU_S = 0.07;
 /**
  * Базовая громкость смычка, доля шкалы: активный смычок тянет звук даже
@@ -148,7 +153,10 @@ export const measureBowMotion = (
   const alpha = smoothingAlpha(dtSeconds, BOW_SMOOTHING_TAU_S);
   const speed = state.speed + alpha * (rawSpeed - state.speed);
   const quietMs = rawSpeed >= BOW_OFF_SPEED ? 0 : state.quietMs + dtSeconds * 1000;
-  const active = speed >= BOW_ON_SPEED || (state.active && quietMs < BOW_RELEASE_MS);
+  // Активность — по СЫРОЙ скорости (не сглаженной): сырое падает в ноль
+  // в первый же кадр после остановки руки, и тишина наступает мгновенно.
+  // Сглаженная скорость остаётся для громкости (плавное затухание).
+  const active = rawSpeed >= BOW_ON_SPEED || (state.active && quietMs < BOW_RELEASE_MS);
 
   // Огибающая громкости: атака быстрая (гребок тронулся — звук сразу),
   // спад медленный (на развороте скорость проваливается, но огибающая

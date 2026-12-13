@@ -64,7 +64,7 @@ describe('measureBowMotion', () => {
     // Остановленный смычок: рука ОСТАЁТСЯ на месте (не телепортируется) —
     // rawSpeed падает в ноль, сглаженная скорость гаснет за ~4 кадра
     // (удержание 0) — тишина без послезвучия.
-    for (let index = 10; index < 25; index += 1) {
+    for (let index = 10; index < 18; index += 1) {
       const result = measureBowMotion(measurement({ palmX: 0.86 }), index * 16, state);
       motion = result.motion;
       state = result.state;

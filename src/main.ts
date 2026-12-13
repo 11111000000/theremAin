@@ -265,10 +265,13 @@ const startButton = createIconButton({
   icon: 'play',
   title: 'Включить: звук и камера',
   onClick: () => {
-    wakeAudio();
-    if (!(session.state().sources.get('camera') ?? false)) {
-      void session.startSource('camera');
+    const cameraOn = session.state().sources.get('camera') ?? false;
+    if (cameraOn) {
+      session.stopSource('camera');
+      return;
     }
+    wakeAudio();
+    void session.startSource('camera');
   },
 });
 session.subscribe((state) => {
