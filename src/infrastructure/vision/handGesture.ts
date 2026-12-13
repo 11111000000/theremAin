@@ -14,6 +14,8 @@ export type BowMotionState = {
    * ровным: гребок туда-сюда звучит непрерывно и одинаково громко.
    */
   readonly level: number;
+  /** Путь за скользящее окно (накопленное смещение): > порога = играем. */
+  readonly pathLength: number;
 };
 
 export type BowMotion = {
@@ -37,8 +39,8 @@ export type HandVibrato = {
 };
 
 const BOW_FULL_SPEED = 1.1;
-const BOW_ON_SPEED = 0.1;
-const BOW_OFF_SPEED = 0.04;
+const BOW_ON_SPEED = 0.02;
+const BOW_OFF_SPEED = 0.008;
 /**
  * Удержание звука после остановки смычка, мс.
  *
@@ -59,8 +61,8 @@ const BOW_OFF_SPEED = 0.04;
  * на развороте ~30–60 мс), но остановка руки ощущается МГНОВЕННОЙ
  * (~0.12 с — на границе восприятия «сразу»).
  */
-const BOW_RELEASE_MS = 120;
-const BOW_SMOOTHING_TAU_S = 0.07;
+const BOW_RELEASE_MS = 50;
+const BOW_SMOOTHING_TAU_S = 0.04;
 /**
  * Базовая громкость смычка, доля шкалы: активный смычок тянет звук даже
  * на малой скорости — плавное медленное движение звучит ровно и тянется,
@@ -73,10 +75,10 @@ const BOW_BASE_LEVEL = 0.3;
  * гребки туда-сюда УСРЕДНЯЮТСЯ: звук ровный, без толчков на каждом
  * гребке. Резкое начало громкости всё равно быстрое (~0.1 с).
  */
-const LEVEL_ATTACK_TAU_S = 0.22;
+const LEVEL_ATTACK_TAU_S = 0.08;
 
 /** Спад огибающей, с: разворот с задержкой — лёгкая пульсация. */
-const LEVEL_DECAY_TAU_S = 0.35;
+const LEVEL_DECAY_TAU_S = 0.18;
 const VIBRATO_BASELINE_TAU_S = 0.5;
 const VIBRATO_ENVELOPE_TAU_S = 0.18;
 const VIBRATO_DEPTH_GAIN = 14;
@@ -101,6 +103,7 @@ export const initialBowMotionState = (): BowMotionState => ({
   speed: 0,
   active: false,
   quietMs: 0,
+  pathLength: 0,
   level: 0,
 });
 
@@ -191,6 +194,7 @@ export const measureBowMotion = (
       active,
       quietMs,
       level,
+      pathLength: 0,
     },
   };
 };
