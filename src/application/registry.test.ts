@@ -15,11 +15,11 @@ const EXPECTED_BINDINGS: readonly {
   readonly priority: number;
   readonly deadzone: number;
 }[] = [
-  { channel: 'left.height', target: 'voice.pitch', priority: 30, deadzone: 0 },
+  { channel: 'right.height', target: 'voice.pitch', priority: 30, deadzone: 0 },
   { channel: 'right.bowSpeed', target: 'voice.level', priority: 30, deadzone: 0.02 },
   { channel: 'right.bowSpeed', target: 'tone.cutoff', priority: 5, deadzone: 0.02 },
-  { channel: 'left.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0 },
-  { channel: 'left.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0 },
+  { channel: 'right.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0 },
+  { channel: 'right.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0 },
 ];
 
 describe('реестр виолончели', () => {
