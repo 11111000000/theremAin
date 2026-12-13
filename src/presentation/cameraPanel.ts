@@ -83,8 +83,14 @@ export const estimateFps = (timestampsMs: readonly number[]): number | null => {
 /** Зеркальная координата X: фронтальная камера показывается как зеркало. */
 export const mirroredX = (x: number): number => 1 - x;
 
+import type { ScaleSetting } from '~/domain/audio/scale';
+import { bandAtHeight, rulerBands, travelToBoundaryPercent } from '~/presentation/pitchRuler';
+import { CELLO_PITCH_SPAN } from '~/presentation/theremin';
+
 export type CameraPanelOptions = {
   readonly session: Session;
+  /** Живой лад: полосы линейки перестраиваются сразу при смене. */
+  readonly scale: () => ScaleSetting;
 };
 
 export type CameraPanel = {
@@ -92,9 +98,12 @@ export type CameraPanel = {
   readonly destroy: () => void;
 };
 
-/** Ширина панели, px: кадр камеры 4:3. */
+/** Ширина панели, px: скелет рук плюс линейка высоты справа. */
 const VIDEO_WIDTH = 240;
 const VIDEO_HEIGHT = 180;
+
+/** Ширина вертикальной линейки высоты, px. */
+const RULER_WIDTH = 26;
 
 /** Сколько кадров помнит FPS-оценка: ~2 секунды при 30 fps. */
 const FRAME_WINDOW = 60;
@@ -104,14 +113,14 @@ const frameTimes: number[] = [];
 
 /** Создать панель камеры над сессией. */
 export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
-  const { session } = options;
+  const { session, scale } = options;
 
   const root = document.createElement('div');
   root.className = 'camera';
 
   const title = document.createElement('div');
   title.className = 'camera__title';
-  title.textContent = 'Камера';
+  title.textContent = 'Руки · 3D';
 
   // Контейнер для видео: его наполняет адаптер камеры.
   const videoBox = document.createElement('div');
@@ -220,6 +229,74 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
     }
   };
 
+  /**
+   * Линейка высоты справа от скелета: полосы нот в координате руки,
+   * границы между ними, подсветка текущей полосы и точка руки. Верх
+   * линейки — рука выше (низкая нота), низ — рука ниже (высокая).
+   */
+  const drawRuler = (height: number, setting: ScaleSetting): void => {
+    if (ctx === null) return;
+    const x = overlay.width - RULER_WIDTH - 4;
+    const yTop = 6;
+    const yBottom = overlay.height - 6;
+    const span = yBottom - yTop;
+    const yOf = (handHeight: number): number =>
+      yBottom - Math.min(Math.max(handHeight, 0), 1) * span;
+
+    ctx.fillStyle = 'rgba(16, 16, 12, 0.85)';
+    ctx.fillRect(x, yTop, RULER_WIDTH, span);
+
+    const bands = rulerBands(setting, CELLO_PITCH_SPAN);
+    if (bands.length === 0) {
+      // Свободный лад: непрерывная шкала без полос, только точка руки.
+      ctx.fillStyle = 'rgba(232, 230, 227, 0.55)';
+      ctx.font = '600 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('свободно', x + RULER_WIDTH / 2, yTop + 14);
+      ctx.textAlign = 'left';
+      return;
+    }
+
+    const current = bandAtHeight(height, setting, CELLO_PITCH_SPAN);
+    for (const band of bands) {
+      const yHi = yOf(band.from);
+      const yLo = yOf(band.to);
+      const active = current !== null && current.midi === band.midi;
+      ctx.fillStyle = active ? 'rgba(122, 162, 247, 0.55)' : 'rgba(122, 162, 247, 0.13)';
+      ctx.fillRect(x + 2, yHi, RULER_WIDTH - 4, Math.max(yLo - yHi, 1));
+      if (yLo - yHi >= 13) {
+        ctx.fillStyle = active ? 'rgba(232, 230, 227, 0.98)' : 'rgba(232, 230, 227, 0.5)';
+        ctx.font = '600 10px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(band.name, x + RULER_WIDTH / 2, (yHi + yLo) / 2 + 3);
+        ctx.textAlign = 'left';
+      }
+    }
+
+    // Границы нот: линии, до которых нужно дойти рукой.
+    ctx.strokeStyle = 'rgba(232, 230, 227, 0.4)';
+    ctx.lineWidth = 1;
+    for (const band of bands) {
+      const y = yOf(band.to);
+      if (band.to > 0) {
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + RULER_WIDTH, y);
+        ctx.stroke();
+      }
+    }
+
+    // Точка руки: движется по линейке вместе с рукой.
+    const y = yOf(height);
+    ctx.fillStyle = '#e8e6e3';
+    ctx.strokeStyle = '#10100c';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x + RULER_WIDTH / 2, y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  };
+
   const render = (state: SessionState): void => {
     // Моменты кадров с рукой: по ним считается FPS детекции (T0).
     if (handMetrics(state.channels).present || handMetrics(state.channels, 'left').present) {
@@ -236,11 +313,17 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
     drawSkeleton(state.points.get('left.points') ?? [], '#e8e6e3', 'Л · высота', `${heightPct}%`);
 
     const metricsNow = handMetrics(state.channels);
-    title.textContent = metricsNow.present ? 'Камера · рука в кадре' : 'Камера · руки нет';
+    title.textContent = metricsNow.present ? 'Руки · 3D · в кадре' : 'Руки · 3D · рук нет';
     const fps = estimateFps(frameTimes);
+    const setting = scale();
+    const height = state.channels.get('left.height') ?? 0;
+    const travel = travelToBoundaryPercent(height, setting, CELLO_PITCH_SPAN);
+    const travelText = travel === null ? '' : ` · до след. ноты ${Math.round(travel)}%`;
     readout.textContent = fps === null
-      ? handMetricsText(state.channels)
-      : `${handMetricsText(state.channels)} · ${Math.round(fps)} fps`;
+      ? `${handMetricsText(state.channels)}${travelText}`
+      : `${handMetricsText(state.channels)}${travelText} · ${Math.round(fps)} fps`;
+
+    drawRuler(height, setting);
   };
 
   const unsubscribe = session.subscribe(render);
