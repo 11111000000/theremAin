@@ -138,9 +138,12 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
   root.append(title, overlay, videoBox, readout);
   // Видео скрыто: игроку достаточно 3D-скелета. Адаптер кладёт <video>
   // внутрь videoBox; детекции нужен играющий элемент, не видимый.
-  videoBox.style.display = 'none';
-  videoBox.style.width = '0';
-  videoBox.style.height = '0';
+  // opacity 0 + position fixed: видео НЕ виден на экране, но браузер
+  // продолжает отдавать кадры — MediaPipe их читает. display:none или
+  // width:0 убили бы детекцию (ноль кадров).
+  videoBox.style.position = 'fixed';
+  videoBox.style.opacity = '0';
+  videoBox.style.pointerEvents = 'none';
   videoBox.style.overflow = 'hidden';
 
   const ctx = overlay.getContext('2d');
