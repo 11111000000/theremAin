@@ -14,8 +14,8 @@ export type BowMotionState = {
    * ровным: гребок туда-сюда звучит непрерывно и одинаково громко.
    */
   readonly level: number;
-  /** Путь за скользящее окно (накопленное смещение): > порога = играем. */
-  readonly pathLength: number;
+  /** Сглаженный дрейф (накопленное смещение/с): > порога = играем. */
+  readonly drift: number;
 };
 
 export type BowMotion = {
@@ -39,8 +39,12 @@ export type HandVibrato = {
 };
 
 const BOW_FULL_SPEED = 1.1;
-const BOW_ON_SPEED = 0.02;
-const BOW_OFF_SPEED = 0.008;
+/**
+ * Порог накопленного смещения, доли кадра/с: выше — рука «ведёт смычок».
+ */
+/** Пауза после последнего движения руки, мс: дольше — тишина. */
+const STOP_TIMEOUT_MS = 300;
+
 /**
  * Удержание звука после остановки смычка, мс.
  *
@@ -61,7 +65,6 @@ const BOW_OFF_SPEED = 0.008;
  * на развороте ~30–60 мс), но остановка руки ощущается МГНОВЕННОЙ
  * (~0.12 с — на границе восприятия «сразу»).
  */
-const BOW_RELEASE_MS = 50;
 const BOW_SMOOTHING_TAU_S = 0.04;
 /**
  * Базовая громкость смычка, доля шкалы: активный смычок тянет звук даже
@@ -103,8 +106,8 @@ export const initialBowMotionState = (): BowMotionState => ({
   speed: 0,
   active: false,
   quietMs: 0,
-  pathLength: 0,
   level: 0,
+  drift: 0,
 });
 
 export const initialHandVibratoState = (): HandVibratoState => ({
@@ -156,19 +159,30 @@ export const measureBowMotion = (
   const rawSpeed = Math.hypot(dx, dy) / dtSeconds;
   const alpha = smoothingAlpha(dtSeconds, BOW_SMOOTHING_TAU_S);
   const speed = state.speed + alpha * (rawSpeed - state.speed);
-  const quietMs = rawSpeed >= BOW_OFF_SPEED ? 0 : state.quietMs + dtSeconds * 1000;
-  // Активность — по СЫРОЙ скорости (не сглаженной): сырое падает в ноль
-  // в первый же кадр после остановки руки, и тишина наступает мгновенно.
-  // Сглаженная скорость остаётся для громкости (плавное затухание).
-    // КУЛАК = смычок в руке. Раскрыл ладонь — отпустил смычок: тишина.
-  const fistClosed = openness < 0.5;
-  const active = fistClosed
-    && (rawSpeed >= BOW_ON_SPEED || (state.active && quietMs < BOW_RELEASE_MS));
 
-  // Огибающая громкости: атака быстрая (гребок тронулся — звук сразу),
-  // спад медленный (на развороте скорость проваливается, но огибающая
-  // держит громкость — гребок туда-сюда звучит РОВНО и непрерывно).
-  const speedNorm = clamp01(speed / BOW_FULL_SPEED);
+  // НАКОПИТЕЛЬНОЕ СМЕЩЕНИЕ за окно ~300 мс: если рука сместилась —
+  // «смычок ведёт», звук играет. Стоит на месте — смещение гаснет.
+  // Это УСТОЙЧИВО к разворотам гребка: на развороте мгновенная скорость
+  // проваливается, но НАКОПЛЕННЫЙ путь за 300 мс остаётся большим.
+  const displacement = Math.hypot(dx, dy);
+  const driftAlpha = smoothingAlpha(dtSeconds, 0.15);
+  const drift = state.drift + driftAlpha * (displacement / dtSeconds - state.drift);
+
+  // ГЕЙТ (binary): рука сдвинулась на >0.001 → stillMs = 0 (движение).
+  // Не двигалась → stillMs растёт. Превысила STILL_TIMEOUT → тишина.
+  // РУКА НИЖЕ = НОТА ВЫШЕ не влияет на гейт — это огибающая громкости.
+  const stillMs = displacement < 0.001
+    ? state.quietMs + dtSeconds * 1000
+    : 0;
+
+  // КУЛАК = смычок в руке. Раскрыл ладонь — смычок отпущен: тишина.
+  // Дрейф > эпсилона = рука ДЕЙСТВИТЕЛЬНО движется (не дрожит на месте).
+  const fistClosed = openness < 0.5;
+  const active = fistClosed && stillMs < STOP_TIMEOUT_MS;
+
+  // Огибающая громкости: атака по накопленному смещению — гребок тронулся,
+  // звук тянется; спад медленный — развороты гребка не проваливают звук.
+  const speedNorm = clamp01(drift / BOW_FULL_SPEED);
   const envelopeTau = speedNorm > state.level
     ? LEVEL_ATTACK_TAU_S
     : LEVEL_DECAY_TAU_S;
@@ -177,9 +191,6 @@ export const measureBowMotion = (
 
   return {
     motion: {
-      // Базовая громкость + огибающая скорости: физика смычка — трение
-      // держит струну, скорость добавляет амплитуду. Окончательно
-      // остановленный смычок (удержание истекло) — тишина.
       speed: active
         ? clamp01(BOW_BASE_LEVEL + (1 - BOW_BASE_LEVEL) * level)
         : 0,
@@ -192,9 +203,9 @@ export const measureBowMotion = (
       tPrevMs: tMs,
       speed,
       active,
-      quietMs,
+      quietMs: stillMs,
       level,
-      pathLength: 0,
+      drift,
     },
   };
 };
