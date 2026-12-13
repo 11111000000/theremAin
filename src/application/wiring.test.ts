@@ -5,7 +5,7 @@ import { createSession } from '~/application/session';
 import type { Session } from '~/application/session';
 import { createScaleHolder } from '~/application/scaleSnap';
 import { noteName } from '~/domain/audio/noteMath';
-import { CELLO_PITCH_MAX_MIDI, CELLO_PITCH_MIN_MIDI, createDefaultParamBank } from '~/domain/params/bank';
+import { createDefaultParamBank } from '~/domain/params/bank';
 import type { ActionId, ParamId, SoundPort } from '~/domain/params/types';
 import type { AxisEvent } from '~/domain/bus/types';
 
@@ -35,8 +35,11 @@ const createSpyPort = (): {
   };
 };
 
+// Окно высоты привязки (span 48…69): ось 0…1 раскладывается в него.
+const PITCH_SPAN_MIN = 48;
+const PITCH_SPAN_MAX = 69;
 const axisFor = (midi: number): number =>
-  (midi - CELLO_PITCH_MIN_MIDI) / (CELLO_PITCH_MAX_MIDI - CELLO_PITCH_MIN_MIDI);
+  (midi - PITCH_SPAN_MIN) / (PITCH_SPAN_MAX - PITCH_SPAN_MIN);
 
 const axisEvent = (channel: string, value: number, confidence = 1): AxisEvent => ({
   kind: 'axis',
@@ -67,19 +70,19 @@ describe('виолончель: от руки до параметра', () => {
   it('высота левой руки даёт голос той же высоты', () => {
     const { session, calls } = createSpySession();
 
-    session.handleEvent(axisEvent('left.height', axisFor(69)));
+    session.handleEvent(axisEvent('left.depth', axisFor(69)));
 
     const pitch = calls.find((call) => call.id === 'voice.pitch');
     expect(pitch?.value).toBeCloseTo(69, 6);
   });
 
-  it('нижняя граница струны не «едет» из-за мёртвой зоны', () => {
+  it('нижняя граница окна не «едет» из-за мёртвой зоны', () => {
     const { session, calls } = createSpySession();
 
-    session.handleEvent(axisEvent('left.height', 0));
+    session.handleEvent(axisEvent('left.depth', 0));
 
     const pitch = calls.find((call) => call.id === 'voice.pitch');
-    expect(pitch?.value).toBeCloseTo(CELLO_PITCH_MIN_MIDI, 6);
+    expect(pitch?.value).toBeCloseTo(PITCH_SPAN_MIN, 6);
   });
 
   it('движение смычка открывает громкость и делает тембр ярче', () => {
@@ -89,7 +92,8 @@ describe('виолончель: от руки до параметра', () => {
 
     expect(calls.find((call) => call.id === 'voice.level')?.value).toBeGreaterThan(0);
     expect(calls.find((call) => call.id === 'tone.cutoff')?.value).toBeGreaterThan(120);
-    expect(calls.find((call) => call.id === 'voice.noise')?.value).toBeGreaterThan(0);
+    // Шумового слоя у смычка больше нет: пользователь просил чистый голос.
+    expect(calls.every((call) => call.id !== 'voice.noise')).toBe(true);
   });
 
   it('вибрация левой руки задаёт глубину и частоту вибрато', () => {
@@ -107,7 +111,7 @@ describe('виолончель: всегда в лад', () => {
   it('пентатоника: высота прилипает к ближайшей ступени', () => {
     const { session, calls } = createSpySession(createScaleHolder({ kind: 'pentatonic', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('left.depth', axisFor(66.4)));
 
     expect(calls.find((call) => call.id === 'voice.pitch')?.value).toBe(67);
   });
@@ -115,7 +119,7 @@ describe('виолончель: всегда в лад', () => {
   it('хроматика: прилипание к ближайшему полутону', () => {
     const { session, calls } = createSpySession(createScaleHolder({ kind: 'chromatic', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('left.depth', axisFor(66.4)));
 
     expect(calls.find((call) => call.id === 'voice.pitch')?.value).toBe(66);
   });
@@ -123,7 +127,7 @@ describe('виолончель: всегда в лад', () => {
   it('свободно: микро-высота проходит как есть', () => {
     const { session, calls } = createSpySession(createScaleHolder({ kind: 'free', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('left.depth', axisFor(66.4)));
 
     expect(calls.find((call) => call.id === 'voice.pitch')?.value).toBeCloseTo(66.4, 6);
   });
@@ -133,7 +137,7 @@ describe('виолончель: индикатор ноты', () => {
   it('индикатор показывает применённую высоту', () => {
     const { session } = createSpySession(createScaleHolder({ kind: 'pentatonic', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('left.depth', axisFor(66.4)));
 
     expect(session.state().note?.midi).toBe(67);
     expect(session.state().note?.name).toBe(noteName(67));
@@ -142,10 +146,10 @@ describe('виолончель: индикатор ноты', () => {
   it('потеря руки убирает ноту', () => {
     const { session } = createSpySession();
 
-    session.handleEvent(axisEvent('left.height', 0.5));
+    session.handleEvent(axisEvent('left.depth', 0.5));
     expect(session.state().note).not.toBeNull();
 
-    session.handleEvent(axisEvent('left.height', 0, 0));
+    session.handleEvent(axisEvent('left.depth', 0, 0));
     expect(session.state().note).toBeNull();
   });
 });

@@ -74,12 +74,24 @@ const HAND_PRIORITY = 30;
  * нельзя. Мёртвая зона нужна там, где шкала шумная (уровень, тембр), а не
  * там, где сигнал уже отфильтрован.
  */
+/**
+ * Окно высоты виолончели, MIDI: от C3 до A4 (вершина регистра инструмента).
+ *
+ * Весь диапазон параметра на движение руки — слишком крупно: сантиметр
+ * руки «прыгает» на несколько полутонов, и играть невозможно. Окно в 21
+ * полутон означает: полный ход руки — полтора тона-октавы, сантиметр —
+ * примерно ступень. Лад прилипает к ступеням внутри окна; окно обрезается
+ * диапазоном параметра (36…69), если залезло ниже.
+ */
+const PITCH_SPAN = { min: 48, max: 69 } as const;
+
 const pitchTransform: Transform = {
   invert: false,
   curve: 'linear',
   deadzone: 0,
   gain: 1,
   clamp: true,
+  span: { ...PITCH_SPAN },
 };
 
 const bowTransform: Transform = {
@@ -95,14 +107,6 @@ const brightTransform: Transform = {
   curve: 'linear',
   deadzone: 0.02,
   gain: 0.55,
-  clamp: true,
-};
-
-const breathTransform: Transform = {
-  invert: false,
-  curve: 'linear',
-  deadzone: 0.02,
-  gain: 0.4,
   clamp: true,
 };
 
@@ -156,15 +160,17 @@ const makeActionBinding = (
 });
 
 /**
- * Привязки виолончели: левая рука вверх/вниз ведёт высоту, правая — смычок.
- * Смычок открывает звук, а его скорость делает тембр ярче и шумнее.
- * Мелкая дрожь левой руки превращается в глубину и частоту вибрато.
+ * Привязки виолончели (телефон лежит, камера смотрит вверх):
+ *  - левая рука БЛИЖЕ/ДАЛЬШЕ от камеры ведёт высоту: ближе — выше, две
+ *    октавы на весь ход руки;
+ *  - правая влево-вправо — смычок: движение открывает звук, скорость
+ *    делает тембр ярче (шумового слоя НЕТ — он и был «шуршанием»);
+ *  - мелкая дрожь левой руки — вибрато.
  */
 const celloBindings = (): readonly Binding[] => [
-  makeBinding('camera', 'left.height', 'voice.pitch', HAND_PRIORITY, pitchTransform),
+  makeBinding('camera', 'left.depth', 'voice.pitch', HAND_PRIORITY, pitchTransform),
   makeBinding('camera', 'right.bowSpeed', 'voice.level', HAND_PRIORITY, bowTransform),
   makeBinding('camera', 'right.bowSpeed', 'tone.cutoff', DEFAULT_PRIORITY, brightTransform),
-  makeBinding('camera', 'right.bowSpeed', 'voice.noise', DEFAULT_PRIORITY, breathTransform),
   makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, vibratoTransform),
   makeBinding('camera', 'left.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
 ];

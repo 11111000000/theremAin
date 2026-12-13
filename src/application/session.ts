@@ -37,8 +37,6 @@ import type { AdapterContext, AxisEvent, InputEvent, Point3, TriggerEvent } from
 import type { ActionBinding, Binding } from '~/domain/binding/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
 import type { GridSpec } from '~/domain/grid/types';
-import { BASS_BEATS_PER_CYCLE, bassNotesInCycle } from '~/domain/bass/line';
-import { chordRootsForCycle } from '~/domain/harmony/chords';
 import {
   closeLoop,
   cutHitsToCycle,
@@ -753,27 +751,12 @@ export const createSession = (deps: {
       }
     }
 
-    // Бас играет под циклом: пульс на долях даёт ритму тело. Пока цикл
-    // открыт (челововек хлопает) — баса нет: фраза ещё не знает своей
-    // длины, и бас опирался бы на сетку, а не на неё.
-    if (pattern.cycleMs <= 0) return;
-    // Корень берётся у голоса: бас играет в тональности человека.
-    const root = deps.bass?.rootMidi() ?? undefined;
-    // Гармония (IDEAS §1): корни аккордов выводятся из записанной мелодии
-    // на каждой доле цикла — бас ведёт мелодию, а не метроном. Вывод
-    // пересчитывается на каждое окно: мелодия может дописываться живьём,
-    // и гармония следует за ней без пересборки цикла.
-    const chords = chordRootsForCycle(melody, pattern.cycleStartMs, pattern.cycleMs, BASS_BEATS_PER_CYCLE);
-    for (const note of bassNotesInCycle(
-      pattern.cycleStartMs,
-      pattern.cycleMs,
-      fromMs,
-      toMs,
-      root,
-      chords,
-    )) {
-      port.playNote(note.midi, note.durationMs, note.timeMs);
-    }
+    // Пульс баса и гармония-аккомпанемент в воспроизведении ВЫКЛЮЧЕНЫ:
+    // человек просил чистый голос виолончели, а ровный низ звучал
+    // «метрономом с шуршанием». Низ держит ДРОН бас-драйвера — он тянется,
+    // пока поёшь, и не отстукивает доли. Линия пульса и вывод аккордов
+    // остались в домене (bassNotesInCycle, chordRootsForCycle) — библиотека
+    // на случай, когда сопровождение снова понадобится.
   };
 
   /**
@@ -935,12 +918,11 @@ export const createSession = (deps: {
             : resolution.value;
           if (resolution.paramId === 'voice.pitch' && deps.scale !== undefined) {
             // Гриф виолончели: прижатый палец левой руки сдвигает ноту на
-            // ступени лада ОТ базовой высоты. Составление — здесь, а не в
-            // привязке: у сдвига нет своего параметра, это поправка к
-            // высоте. Только для канала высоты смычка — в других режимах
-            // пальцы ничего не значат. Опоздание на кадр допустимо: позиция
-            // пальца дискретна и меняется редко.
-            if (event.channel === 'left.height') {
+            // ступени лада ОТ базовой высоты (левая ближе/дальше). Здесь, а
+            // не в привязке: у сдвига нет своего параметра, это поправка к
+            // высоте. Опоздание на кадр допустимо: позиция пальца дискретна
+            // и меняется редко.
+            if (event.channel === 'left.depth') {
               const stopNorm = channels.get('left.stop');
               if (stopNorm !== undefined && stopNorm > 0) {
                 value += fingerStopOffsetMidi(

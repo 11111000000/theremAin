@@ -807,11 +807,11 @@ describe('сессия: ось терменвокса по-настоящему'
       params: createDefaultParamBank(),
     });
 
-    const pitchSpec = createDefaultParamBank().get('voice.pitch');
-    expect(pitchSpec).toBeDefined();
-    const expected = (pitchSpec?.min ?? 0) + 0.5 * ((pitchSpec?.max ?? 0) - (pitchSpec?.min ?? 0));
+    // Привязка высоты имеет окно span 48…69 (C3–A4): середина оси —
+    // 58.5, а не середина всего диапазона параметра.
+    const expected = 58.5;
 
-    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
+    session.handleEvent(axisEvent('left.depth', 0.5, 'camera'));
 
     const note = session.state().note;
     expect(note?.midi).toBeCloseTo(expected, 9);
@@ -826,8 +826,8 @@ describe('сессия: ось терменвокса по-настоящему'
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
-    session.handleEvent(axisEvent('left.height', 0, 'camera', 0));
+    session.handleEvent(axisEvent('left.depth', 0.5, 'camera'));
+    session.handleEvent(axisEvent('left.depth', 0, 'camera', 0));
 
     expect(session.state().note).toBeNull();
   });
@@ -1094,12 +1094,11 @@ describe('сессия: ритм', () => {
 
     // Мелодия повторяется в цикле: нота была на 1200, цикл начался на 1000
     // и длится 520 мс (400 мс фразы + 120 мс хвоста — свободный темп, без
-    // сетки). Фаза ноты 200 мс — она звучит на 1200, 1720, 2240… В окно
-    // попадает и бас: он пульсирует четвертями ЦИКЛА (130 мс) ПО ГАРМОНИИ —
-    // корни аккордов выведены из мелодии: единственная нота A4 (pc 9)
-    // держит все доли → корень аккорда A → бас A2 (45) на 2170.
+    // сетки). Фаза ноты 200 мс — она звучит на 1200, 1720, 2240… Бас-пульса
+    // в воспроизведении больше нет: нужен чистый голос виолончели (M7),
+    // низ держит дрон бас-драйвера.
     loop.fire(2150, 2260);
-    expect(clockPort.notes.map((note) => [note[0], note[2]])).toEqual([[69, 2240], [45, 2170]]);
+    expect(clockPort.notes.map((note) => [note[0], note[2]])).toEqual([[69, 2240]]);
   });
 
   it('замкнуть петлю вручную: записанное становится повторяемым', async () => {
@@ -1216,7 +1215,7 @@ describe('сессия: ритм', () => {
     expect(atChordTime).toContain(69);
   });
 
-  it('бас приходит вместе с замкнутым циклом и повторяет его', async () => {
+  it('цикл замкнулся — бас-пульса нет: низ держит дрон, играет только мелодия', async () => {
     const adapter = makeAdapter();
     const clockPort = makeClockPort();
     const loop = makeLoopScheduler();
@@ -1232,30 +1231,27 @@ describe('сессия: ритм', () => {
       clockPort.setClock(atMs);
       session.handleEvent({ ...triggerEvent(), tsMs: atMs });
     }
+    clockPort.setClock(1200);
+    session.handleEvent({
+      kind: 'note',
+      source: 'mic',
+      channel: 'mic.note',
+      tsMs: 1200,
+      midi: 69,
+      cents: 0,
+      startMs: 1200,
+      durationMs: 400,
+      vibratoCents: 0,
+    });
     clockPort.notes.length = 0;
 
-    // Пока фраза пишется, баса нет: он опирался бы на сетку, а не на
-    // записанный ритм.
-    loop.fire(1400, 1520);
-    expect(clockPort.notes).toHaveLength(0);
-
-    // Человек замолчал — цикл замкнулся, и бас пошёл по нему: пульс на
-    // ЧЕТВЕРТЯХ ЦИКЛА (свободный темп: цикл 520 мс → доля 130 мс), и
-    // повторяется вместе с ним.
     clockPort.setClock(2100);
     loop.fire(1000, 3000);
-    expect(clockPort.notes.length).toBeGreaterThan(0);
-    const first = clockPort.notes[0];
-    // Нота баса — низкая MIDI-нота.
-    expect(first?.[0]).toBeGreaterThanOrEqual(40);
-    expect(first?.[0]).toBeLessThanOrEqual(60);
-    // Интервал между соседними нотами баса — четверть цикла, не шаг сетки.
-    const cycleMs = session.state().rhythm.pattern.cycleMs;
-    expect(cycleMs).toBeGreaterThan(0);
-    const second = clockPort.notes[1];
-    if (second !== undefined && first !== undefined) {
-      expect(second[2]! - first[2]!).toBeCloseTo(cycleMs / 4, 0);
-    }
+
+    // Чистый голос виолончели: только записанная мелодия, без пульса.
+    const played = clockPort.notes.map((note) => note[0]);
+    expect(played.every((midi) => midi === 69)).toBe(true);
+    expect(played.length).toBeGreaterThan(0);
   });
 
   it('без ударов бас молчит: линия не спорит с тишиной', async () => {
@@ -1457,11 +1453,10 @@ describe('сессия: бас ведёт за голосом', () => {
     };
   };
 
-  it('пульс лупа играется в корне, который взял голос', async () => {
+  it('пульс лупа не играется: чистый голос без метронома', async () => {
     const adapter = makeAdapter();
     const { port, notes } = makePort();
     const loop = makeLoopScheduler();
-    let root = 45; // A2 — корень под голосом A4
     const session = createSession({
       registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
       port,
@@ -1470,35 +1465,23 @@ describe('сессия: бас ведёт за голосом', () => {
       bass: {
         update: () => undefined,
         release: () => undefined,
-        rootMidi: () => root,
-        state: () => ({ rootMidi: root, droneMidi: root }),
+        rootMidi: () => 45,
+        state: () => ({ rootMidi: 45, droneMidi: 45 }),
       },
     });
 
     await session.start();
 
-    // Удар → в луп появляется запись, и пульс баса начинает играть.
+    // Удар → в луп появляется запись, но пульса баса не звучит.
     session.handleEvent({
       kind: 'trigger', source: 'test', channel: 'test.hit', tsMs: 250, strength: 0.9,
     });
     loop.fire(0, 1000);
 
     const played = notes.map(([midi]) => midi);
-    expect(played.length).toBeGreaterThan(0);
-    // Пентатоника от корня A2: A, C, D, E, G (плюс акцент на сильной доле).
-    for (const midi of played) {
-      expect([45, 48, 50, 52, 55]).toContain(midi);
-    }
-
-    // Сменился корень — сменилась тональность пульса.
-    root = 48; // C3 — теперь пульс в до-миноре
-    notes.length = 0;
-    loop.fire(0, 1000);
-    const moved = notes.map(([midi]) => midi);
-    expect(moved.length).toBeGreaterThan(0);
-    for (const midi of moved) {
-      expect([48, 51, 53, 55, 58]).toContain(midi);
-    }
+    // Пентатоника от корня A2 больше не играет: пользователь просил чистый
+    // голос виолончели. Корень остаётся в дроне (bassDriver).
+    expect(played.every((midi) => midi !== 45 && midi !== 48 && midi !== 50 && midi !== 52 && midi !== 55)).toBe(true);
   });
 });
 
