@@ -525,9 +525,12 @@ body {
 }
 
 .camera__overlay {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
+  display: block;
+  width: 100%;
+  height: clamp(300px, 48vh, 420px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: #10100c;
 }
 
 .camera__metrics {
