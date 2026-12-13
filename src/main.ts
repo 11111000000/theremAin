@@ -49,13 +49,13 @@ import { createRecorder } from '~/application/capture';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { createTonePresets } from '~/presentation/tonePresets';
 import { createVibratoToggle, VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
+import { createEchoToggle, echoValues } from '~/presentation/echoToggle';
 import { createStaff } from '~/presentation/staff';
 import { createPiano } from '~/presentation/piano';
 import { pulseHaptic } from '~/infrastructure/haptics';
 import { createFirstHint } from '~/presentation/onboarding';
 import { createCameraPanel } from '~/presentation/cameraPanel';
 import { createStage } from '~/presentation/stage';
-import { createCosmos } from '~/presentation/cosmos';
 import { createShell } from '~/presentation/shell';
 
 /** Движок звука: null, пока пользователь не нажал кнопку. */
@@ -300,7 +300,16 @@ const dataButton = createIconButton({
     }, 10000);
   },
 });
-controls.append(firstHint.element, hud.element, startButton, handMeters.element, sourceButtons.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, tonePresets.element, dataButton, problem);
+// Эхо — отдельной кнопкой: по умолчанию сухо и мгновенно, пространство
+// включается осознанно одним тапом.
+const echoToggle = createEchoToggle({
+  onApply: (on) => {
+    for (const [id, value] of Object.entries(echoValues(on))) {
+      port.applyParam(id, value);
+    }
+  },
+});
+controls.append(firstHint.element, hud.element, startButton, handMeters.element, sourceButtons.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, echoToggle.element, tonePresets.element, dataButton, problem);
 
 /**
  * Экран: один каркас, главное сверху, второстепенное — под «ещё».
@@ -325,12 +334,8 @@ const shell = createShell({
 
 const root = document.querySelector<HTMLElement>('#app');
 
-// Космос за инструментом: небо живёт за приложением и не мешает вводу.
-const cosmos = createCosmos();
-
 if (root !== null) {
   root.append(shell.element);
-  document.body.append(cosmos.element);
 } else {
   showProblem('Страница сломана: нет #app, приложению некуда встать.');
 }

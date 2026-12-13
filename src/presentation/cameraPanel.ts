@@ -155,37 +155,68 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
 
   root.append(title, videoBox, metrics, readout);
   videoBox.append(overlay);
+  // Видео не показываем: игроку достаточно 3D-скелета рук. Элемент
+  // остаётся в DOM — детекция требует играющего <video>.
+  videoBox.style.display = 'none';
 
   const ctx = overlay.getContext('2d');
 
-  const drawSkeleton = (points: readonly Point3[]): void => {
+  /**
+   * Псевдо-3D скелет руки: x зеркалится, глубина (z) даёт параллакс по x,
+   * размер и яркость точек — по расстоянию до камеры. Рядом с кистью —
+   * подпись того, что с этой руки считывается.
+   */
+  const drawSkeleton = (
+    points: readonly Point3[],
+    color: string,
+    label: string,
+    labelValue: string,
+  ): void => {
     if (ctx === null) return;
-    ctx.clearRect(0, 0, overlay.width, overlay.height);
     if (points.length === 0) return;
 
     const px = (index: number): number => {
       const point = points[index];
-      return point === undefined ? 0 : mirroredX(point.x) * overlay.width;
+      if (point === undefined) return 0;
+      // Параллакс: z сдвигает проекцию — кисть видно в глубину.
+      return mirroredX(point.x + point.z * 0.12) * overlay.width;
     };
     const py = (index: number): number => {
       const point = points[index];
       return point === undefined ? 0 : point.y * overlay.height;
     };
 
-    ctx.strokeStyle = 'rgba(232, 230, 227, 0.85)';
+    ctx.strokeStyle = color;
     ctx.lineWidth = 2;
     for (const [from, to] of HAND_EDGES) {
+      const a = points[from];
+      const b = points[to];
+      if (a === undefined || b === undefined) continue;
+      ctx.globalAlpha = 0.9;
       ctx.beginPath();
       ctx.moveTo(px(from), py(from));
       ctx.lineTo(px(to), py(to));
       ctx.stroke();
     }
 
-    ctx.fillStyle = '#e8e6e3';
     for (let i = 0; i < points.length; i += 1) {
+      const point = points[i];
+      if (point === undefined) continue;
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(px(i), py(i), 2.6, 0, Math.PI * 2);
+      // Ближе к камере (z больше) — точка крупнее.
+      ctx.arc(px(i), py(i), 3 + point.z * 1.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Подпись у основания ладони: что с этой руки считывается.
+    const wrist = points[0];
+    if (wrist !== undefined) {
+      ctx.fillStyle = 'rgba(232, 230, 227, 0.95)';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.fillText(`${label} ${labelValue}`, mirroredX(wrist.x) * overlay.width - 30, wrist.y * overlay.height + 26);
     }
   };
 
@@ -195,16 +226,16 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
       frameTimes.push(performance.now());
       if (frameTimes.length > FRAME_WINDOW) frameTimes.shift();
     }
-    drawSkeleton(state.points.get('hand.points') ?? []);
-    drawSkeleton(state.points.get('left.points') ?? []);
+
+    ctx?.clearRect(0, 0, overlay.width, overlay.height);
+
+    const bowPct = Math.round((state.channels.get('right.bowSpeed') ?? 0) * 100);
+    const heightPct = Math.round((state.channels.get('left.height') ?? 0) * 100);
+
+    drawSkeleton(state.points.get('hand.points') ?? [], '#7aa2f7', 'П · смычок', `${bowPct}%`);
+    drawSkeleton(state.points.get('left.points') ?? [], '#e8e6e3', 'Л · высота', `${heightPct}%`);
+
     const metricsNow = handMetrics(state.channels);
-    const leftMetrics = handMetrics(state.channels, 'left');
-    for (const [key, bar] of bars) {
-      const metrics = key.startsWith('right.') ? metricsNow : leftMetrics;
-      const value = metrics[key.replace(/^(right|left)\./, '') as keyof typeof metrics];
-      const shown = typeof value === 'number' ? value : 0;
-      bar.fill.style.width = `${Math.round(Math.min(Math.max(shown, 0), 1) * 100)}%`;
-    }
     title.textContent = metricsNow.present ? 'Камера · рука в кадре' : 'Камера · руки нет';
     const fps = estimateFps(frameTimes);
     readout.textContent = fps === null
