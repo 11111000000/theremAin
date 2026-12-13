@@ -324,6 +324,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
         { palmX: x.value, height: height.value },
         nowMs,
         state.bow,
+        openness.value,
       );
       const vibrato = measureHandVibrato(measurements.height, nowMs, state.vibrato);
       state.filters.height = height.state;

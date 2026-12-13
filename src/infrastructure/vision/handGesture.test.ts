@@ -23,7 +23,7 @@ describe('measureBowMotion', () => {
     let state = initialBowMotionState();
     let motion = { speed: 0, active: false };
     for (let index = 0; index < 8; index += 1) {
-      const result = measureBowMotion(measurement(), index * 16, state);
+      const result = measureBowMotion(measurement(), index * 16, state, 0);
       motion = result.motion;
       state = result.state;
     }
@@ -39,7 +39,7 @@ describe('measureBowMotion', () => {
       const result = measureBowMotion(
         measurement({ palmX: 0.5 + index * 0.04 }),
         index * 16,
-        state,
+        state, 0,
       );
       motion = result.motion;
       state = result.state;
@@ -56,7 +56,7 @@ describe('measureBowMotion', () => {
       const result = measureBowMotion(
         measurement({ palmX: 0.5 + index * 0.04 }),
         index * 16,
-        state,
+        state, 0,
       );
       motion = result.motion;
       state = result.state;
@@ -65,7 +65,7 @@ describe('measureBowMotion', () => {
     // rawSpeed падает в ноль, сглаженная скорость гаснет за ~4 кадра
     // (удержание 0) — тишина без послезвучия.
     for (let index = 10; index < 18; index += 1) {
-      const result = measureBowMotion(measurement({ palmX: 0.86 }), index * 16, state);
+      const result = measureBowMotion(measurement({ palmX: 0.86 }), index * 16, state, 0);
       motion = result.motion;
       state = result.state;
     }
@@ -84,7 +84,7 @@ describe('гребок туда-сюда — ровный уровень', () =>
         t += 16;
         const phase = i / 15;
         const x = stroke % 2 === 0 ? 0.3 + phase * 0.4 : 0.7 - phase * 0.4;
-        const result = measureBowMotion(measurement({ palmX: x }), t, state);
+        const result = measureBowMotion(measurement({ palmX: x }), t, state, 0);
         state = result.state;
         if (result.motion.active && stroke > 0 && i > 2 && i < 12) {
           minLevel = Math.min(minLevel, result.motion.speed);
@@ -99,13 +99,13 @@ describe('гребок туда-сюда — ровный уровень', () =>
     let t = 0;
     for (let i = 0; i < 12; i += 1) {
       t += 16;
-      const result = measureBowMotion(measurement({ palmX: 0.3 + i * 0.03 }), t, state);
+      const result = measureBowMotion(measurement({ palmX: 0.3 + i * 0.03 }), t, state, 0);
       state = result.state;
     }
     expect(state.active).toBe(true);
     for (let i = 0; i < 60; i += 1) {
       t += 16;
-      const result = measureBowMotion(measurement({ palmX: 0.62 }), t, state);
+      const result = measureBowMotion(measurement({ palmX: 0.62 }), t, state, 0);
       state = result.state;
     }
     expect(state.active).toBe(false);
