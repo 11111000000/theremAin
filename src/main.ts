@@ -214,7 +214,7 @@ session.subscribe(() => {
 const stage = createStage({ session, registry, params, getSpectrum });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
-const cameraPanel = createCameraPanel({ session });
+const cameraPanel = createCameraPanel({ session, scale: () => scaleHolder.get() });
 
 const firstHint = createFirstHint({ session });
 
