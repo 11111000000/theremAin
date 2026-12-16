@@ -246,6 +246,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     session.stop();
     expect(adapter.stops).toBe(1);
@@ -266,6 +267,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     expect(seen).toBe(1234);
   });
@@ -288,6 +290,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     expect(getUserMedia).toHaveBeenCalledWith({ audio: true });
     expect(granted).toBe(true);
@@ -313,6 +316,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     expect(granted).toBe(false);
     expect(session.state().mode).toBe('listening');
@@ -332,6 +336,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     expect(session.state().mode).toBe('listening');
     expect(session.state().log.join('\n')).toContain('захват не удался');
@@ -353,6 +358,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     expect(granted).toBe(false);
     expect(session.state().mode).toBe('listening');
@@ -499,6 +505,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     const log = session.state().log;
     expect(log.length).toBe(50);
@@ -518,6 +525,7 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     expect(session.state().log).toContain('Микрофон: захват пошёл');
   });
@@ -861,6 +869,7 @@ describe('сессия: запись лупа и геометрия', () => {
       createLoopScheduler: makeLoopScheduler(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent());
     expect(session.state().rhythm.pattern.hits).toHaveLength(1);
 
@@ -957,6 +966,26 @@ describe('сессия: ритм', () => {
     };
   };
 
+  it('лупер выключен при старте: удар звучит, но в луп не попадает', () => {
+    const adapter = makeAdapter();
+    const { port, triggers } = makePort();
+    const loop = makeLoopScheduler();
+    const session = createSession({
+      registry: makeRegistry([adapter], [], {}, {}, [hitBinding()]),
+      port,
+      params: createDefaultParamBank(),
+      createLoopScheduler: loop.factory,
+    });
+
+    session.handleEvent(triggerEvent());
+
+    // Живой удар звучит всегда; в луп попадает только включённая запись
+    // (лупер — два клика «вкл/стоп», по умолчанию он выключен).
+    expect(triggers).toEqual([['percussion.hit', 0.8, 1234]]);
+    expect(session.state().rhythm.recording).toBe(false);
+    expect(session.state().rhythm.pattern.hits).toHaveLength(0);
+  });
+
   it('удар звучит сразу и записывается в луп', () => {
     const adapter = makeAdapter();
     const { port, triggers } = makePort();
@@ -968,6 +997,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent());
 
     // Живой удар — «фан-дубль»: звучит в момент события, а не в свой шаг.
@@ -991,6 +1021,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: makeLoopScheduler().factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent());
     session.handleEvent({ ...triggerEvent(), tsMs: 262 });
 
@@ -1014,6 +1045,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent());
 
     expect(triggers).toEqual([]);
@@ -1032,6 +1064,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     // Человек хлопнул четыре раза через 400 мс.
     for (const atMs of [1000, 1400, 1800, 2200]) {
@@ -1067,6 +1100,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     // Человек хлопнул и на свисте напел: удары задают ритм, ноты — мелодию.
     for (const atMs of [1000, 1400]) {
@@ -1113,6 +1147,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     for (const atMs of [1000, 1400]) {
       clockPort.setClock(atMs);
@@ -1139,6 +1174,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     clockPort.setClock(1000);
     session.handleEvent({ ...triggerEvent(), tsMs: 1000 });
@@ -1177,6 +1213,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     // Два штриха: Am (64, 69) на 1000 и E (64, 71) на 1500.
     const strums: readonly (readonly [number, number])[] = [[1000, 64], [1020, 69], [1500, 64], [1520, 71]];
@@ -1227,6 +1264,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     for (const atMs of [1000, 1400]) {
       clockPort.setClock(atMs);
@@ -1266,6 +1304,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     // Удара не было — луп пуст, планировщик не запускался, но окно всё равно
     // спрашиваем: баса быть не должно.
@@ -1284,6 +1323,7 @@ describe('сессия: ритм', () => {
       createLoopScheduler: loop.factory,
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
     session.handleEvent(triggerEvent());
     session.stop();
@@ -1414,6 +1454,7 @@ describe('сессия: живая перепривязка', () => {
       createLoopScheduler: makeLoopScheduler(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent());
     expect(triggers).toHaveLength(1);
 
@@ -1471,6 +1512,7 @@ describe('сессия: бас ведёт за голосом', () => {
       },
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     await session.start();
 
     // Удар → в луп появляется запись, но пульса баса не звучит.
@@ -1569,6 +1611,7 @@ describe('сессия: отметка своих звуков', () => {
       createLoopScheduler: makeLoopScheduler(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent());
 
     expect(marked).toHaveLength(1);
@@ -1594,6 +1637,7 @@ describe('сессия: отметка своих звуков', () => {
       createLoopScheduler: makeLoopScheduler(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent());
 
     // 1234 (приложение) − 334 (микрофон) = 900 мс разницы часов.
@@ -1689,6 +1733,7 @@ describe('сессия: лупер «нажал — свистишь — отж�
       createLoopScheduler: makeLoopScheduler(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent()); // удар в 300
     session.handleEvent({ ...triggerEvent(), tsMs: 700 }); // удар в 700
     session.handleEvent(noteEvent(69, 0)); // нота мелодии start 100
@@ -1714,6 +1759,7 @@ describe('сессия: лупер «нажал — свистишь — отж�
       createLoopScheduler: makeLoopScheduler(),
     });
 
+    session.setRecording(true); // лупер «вкл»: тесту нужна запись в луп
     session.handleEvent(triggerEvent()); // 300
     session.handleEvent({ ...triggerEvent(), tsMs: 1500 }); // 1500
     session.closeLoopNow();

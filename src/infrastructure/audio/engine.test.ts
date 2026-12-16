@@ -257,7 +257,7 @@ describe('createAudioEngine — порт звука', () => {
 
     engine.port.applyParam('voice.noise', 0.3);
 
-    expect(lastCall(paramOf(parts(mock).noiseGain, 'gain'))?.value).toBeCloseTo(0.3, 6);
+    expect(lastCall(paramOf(parts(mock).noiseGain, 'gain'))?.value).toBeCloseTo(0.06, 6);
   });
 
   it('тембр: срез и резонанс идут в оба фильтра', () => {

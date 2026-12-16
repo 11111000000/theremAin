@@ -32,6 +32,12 @@ describe('пресеты тембра', () => {
     }
   });
 
+  it('каждый пресет задаёт шум явно — иначе шипение перетекает между пресетами', () => {
+    for (const preset of TONE_PRESETS) {
+      expect(preset.values['voice.noise'], preset.id).toBeDefined();
+    }
+  });
+
   it('чипы: подписи читаются, активный один', () => {
     const view = tonePresetsView('classic');
     expect(view.chips.map((chip) => chip.label)).toEqual(['Термен', 'Синтвейв', 'Космос', 'Свирель']);

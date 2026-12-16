@@ -172,10 +172,13 @@ describe('патч источник → параметр', () => {
 
   it('статус лупа объясняет, что происходит с ритмом', () => {
     const empty = loopStatusText(makeState().rhythm);
-    expect(empty).toContain('НАЧНУ С ПЕРВОГО УДАРА');
+    expect(empty).toContain('ЛУП ВЫКЛЮЧЕН');
 
     const open = loopStatusText(makeState({
-      rhythm: { pattern: { ...emptyLoop(2), hits: [{ atMs: 100, strength: 1 }] } },
+      rhythm: {
+        recording: true,
+        pattern: { ...emptyLoop(2), hits: [{ atMs: 100, strength: 1 }] },
+      },
     }).rhythm);
     expect(open).toContain('ЗАПИСЫВАЮ');
 

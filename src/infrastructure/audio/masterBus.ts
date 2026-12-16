@@ -10,6 +10,8 @@
  *                                                            ↓
  *                                        panner → ширина → merger → output
  *                                                                  │
+ *                                                         limiter (пики)
+ *                                                                  │
  *                                                            analyser → destination
  *
  * Зачем ветки
@@ -37,6 +39,14 @@
  * идёт левая сумма, а на вход 1 — правая. Иначе получилось бы «mid влево,
  * side вправо»: моно-источник (голос) звучал бы только в левом наушнике,
  * а «ширина 0» означала бы не моно, а «только левое ухо».
+ *
+ * Ограничитель
+ * ------------
+ * Сумма голоса, перкуссии, баса и «хвостов» эффектов может превысить
+ * полную шкалу: колонки жёстко клипируют, и это слышно как хрип (жалоба
+ * игрока: «динамики хрипят, звук должен быть плавным и чистым»). Перед
+ * анализатором стоит мягкий ограничитель: тихая игра проходит без
+ * изменений, пики выше −6 дБФС прибираются плавно.
  */
 
 import { createImpulseResponse } from '~/infrastructure/audio/reverb';
@@ -96,6 +106,17 @@ const MAX_DELAY_FEEDBACK = 0.7;
  * боковой сигнал вдвое сильнее исходного. Отсюда `w = ширина · 2`.
  */
 const MAX_SIDE_GAIN = 2;
+
+/** Порог ограничителя, дБФС: трогает только пики, тихая игра проходит. */
+const LIMITER_THRESHOLD_DB = -6;
+/** Колено, дБ: мягкий вход ограничения вместо резкого излома. */
+const LIMITER_KNEE_DB = 6;
+/** Отношение сжатия: пики прибираются, но звук не «накачивается». */
+const LIMITER_RATIO = 16;
+/** Атака, с: короче — успевает поймать сам пик клипирования. */
+const LIMITER_ATTACK_S = 0.002;
+/** Восстановление, с: заметно дольше атаки — без дрожания на ударах. */
+const LIMITER_RELEASE_S = 0.25;
 
 const clamp = (value: number, min: number, max: number): number =>
   value < min ? min : value > max ? max : value;
@@ -193,11 +214,20 @@ export const createMasterBus = (ctx: AudioContext, destination: AudioNode): Mast
   const output = ctx.createGain();
   merger.connect(output);
 
+  // ── Ограничитель: страховка от хрипа клипирования на колонках ─────────
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = LIMITER_THRESHOLD_DB;
+  limiter.knee.value = LIMITER_KNEE_DB;
+  limiter.ratio.value = LIMITER_RATIO;
+  limiter.attack.value = LIMITER_ATTACK_S;
+  limiter.release.value = LIMITER_RELEASE_S;
+  output.connect(limiter);
+
   // ── Самопрослушивание ──────────────────────────────────────────────────
   // Анализатор врезан в выход: он должен слышать ровно то, что уходит в
   // колонки, — иначе показания индикатора не совпали бы со звуком.
   const analyser = ctx.createAnalyser();
-  output.connect(analyser);
+  limiter.connect(analyser);
   analyser.connect(destination);
 
   // Начальное состояние — как в банке параметров.
@@ -258,6 +288,7 @@ export const createMasterBus = (ctx: AudioContext, destination: AudioNode): Mast
       rightSum,
       merger,
       output,
+      limiter,
       analyser,
     ]) {
       node.disconnect();

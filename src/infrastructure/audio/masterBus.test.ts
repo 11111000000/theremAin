@@ -196,13 +196,26 @@ describe('createMasterBus — граф', () => {
     expect(midSum).toBe(splitter.outputs[1]);
   });
 
-  it('выход уходит в анализатор и дальше в колонки', () => {
+  it('выход идёт через ограничитель в анализатор и дальше в колонки', () => {
     const { mock, bus } = setup();
     const analyser = only(mock, 'analyser');
+    const limiter = only(mock, 'compressor');
 
-    expect(isConnected(nodeOf(bus.output), analyser)).toBe(true);
+    expect(isConnected(nodeOf(bus.output), limiter)).toBe(true);
+    expect(isConnected(limiter, analyser)).toBe(true);
     expect(isConnected(analyser, mock.destination)).toBe(true);
     expect(bus.analyser).toBeDefined();
+  });
+
+  it('ограничитель прибирает только пики: порог −6 дБФС, мягкое колено', () => {
+    const { mock } = setup();
+    const limiter = only(mock, 'compressor');
+
+    expect(paramOf(limiter, 'threshold').value).toBe(-6);
+    expect(paramOf(limiter, 'knee').value).toBe(6);
+    expect(paramOf(limiter, 'ratio').value).toBe(16);
+    expect(paramOf(limiter, 'attack').value).toBeCloseTo(0.002, 6);
+    expect(paramOf(limiter, 'release').value).toBeCloseTo(0.25, 6);
   });
 
   it('stop() разъединяет узлы', () => {

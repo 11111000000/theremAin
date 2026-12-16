@@ -105,14 +105,31 @@ const MAX_CUTOFF_HZ = 20000;
 /** Нижняя граница резонанса: Q = 0 делает фильтр вырожденным. */
 const MIN_RESONANCE = 0.0001;
 
-/** Верхняя граница резонанса: выше фильтр начинает самовозбуждаться. */
-const MAX_RESONANCE = 1000;
+/**
+ * Верхняя граница резонанса.
+ *
+ * Фильтра два, и они каскадом: пики на срезе перемножаются (примерно
+ * Q²), поэтому Q = 18 из банка давал бы подъём в тысячи раз — фильтр
+ * самовозбуждался, и звук «хрипел» на любой громкости. 8 на каскаде
+ * остаётся выразительным, но управляемым; остальное прибирает
+ * ограничитель шины.
+ */
+const MAX_RESONANCE = 8;
 
 /** Длина шумового буфера, с: хватает на петлю без заметного повтора. */
 const NOISE_BUFFER_SECONDS = 2;
 
 /** Нижняя частота шумового слоя, Гц: «дыхание» — это шум повыше. */
 const NOISE_LOW_CUTOFF_HZ = 1000;
+
+/**
+ * Наибольшая громкость шумового слоя, доли полной шкалы.
+ *
+ * Буфер — белый шум почти полной шкалы (±1), и усиление 1.0 превращало
+ * слой в шипение, которое заглушало голос («шуршит» — жалоба игрока).
+ * Слой — краска для дыхания, а не солист: единица шкалы = 0.2 усиления.
+ */
+const NOISE_MAX_GAIN = 0.2;
 
 const clamp = (value: number, min: number, max: number): number =>
   value < min ? min : value > max ? max : value;
@@ -303,7 +320,7 @@ export const createSynthVoice = (
   };
 
   const setNoise = (x: number, rampMs: number = DEFAULT_NOISE_RAMP_MS): void => {
-    rampTarget(noiseGain.gain, clamp01(x), rampMs, ctx.currentTime);
+    rampTarget(noiseGain.gain, clamp01(x) * NOISE_MAX_GAIN, rampMs, ctx.currentTime);
   };
 
   const setCutoff = (hz: number, rampMs: number = DEFAULT_CUTOFF_RAMP_MS): void => {

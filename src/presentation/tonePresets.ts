@@ -5,6 +5,10 @@
  * «Как звучит» решает движок; здесь только выбор и применение. Панель
  * стоит рядом с переключателем лада: лад и тембр — два решения о звуке,
  * которые новичок должен принимать чипами, а не двадцатью бегунками.
+ *
+ * Исключение — шум: `voice.noise` задают ВСЕ пресеты. Снапшот частичный,
+ * и без явного нуля шипение от предыдущего пресета («Свирель» с дыханием)
+ * перетекало бы в «Синтвейв» — звучало бы как грязь, а не как выбор.
  */
 
 /** Один пресет тембра. */
@@ -39,7 +43,7 @@ export const TONE_PRESETS: readonly TonePreset[] = [
       'voice.timbre': 0.9,
       'tone.cutoff': 8000,
       'tone.resonance': 3,
-      'tone.drive': 2.5,
+      'voice.noise': 0,
       'space.reverb': 0.25,
       'space.delayTime': 0.3,
       'space.delayFeedback': 0.35,
@@ -53,6 +57,7 @@ export const TONE_PRESETS: readonly TonePreset[] = [
       'tone.cutoff': 2500,
       'voice.vibratoDepth': 0.15,
       'voice.vibratoRate': 3,
+      'voice.noise': 0,
       'space.reverb': 0.6,
       'space.delayTime': 0.5,
       'space.delayFeedback': 0.45,
