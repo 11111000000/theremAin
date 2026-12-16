@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createHarmony, HARMONY_LEVEL_CHANNEL } from '~/application/harmony';
+import { createHarmony, HARMONY_LEVEL_PARAM } from '~/application/harmony';
 import { STABLE_MS } from '~/domain/harmony/harmony';
 
 const makeHarmony = () => {
@@ -17,7 +17,7 @@ const makeHarmony = () => {
     },
   });
   const levels = (level: number): ReadonlyMap<string, number> =>
-    new Map([[HARMONY_LEVEL_CHANNEL, level]]);
+    new Map([[HARMONY_LEVEL_PARAM, level]]);
   return { harmony, played, levels, releases: () => releases };
 };
 

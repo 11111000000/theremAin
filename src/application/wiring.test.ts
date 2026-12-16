@@ -87,14 +87,27 @@ describe('виолончель: от руки до параметра', () => {
     expect(pitch?.value).toBeCloseTo(PITCH_SPAN_MAX, 6);
   });
 
-  it('движение смычка открывает громкость и делает тембр ярче (без шумового слоя)', () => {
+  it('сжатие кулака ведёт громкость: ладонь — тишина, кулак — громко', () => {
     const { session, calls } = createSpySession();
 
-    session.handleEvent(axisEvent('right.bowSpeed', 0.8));
-
-    expect(calls.find((call) => call.id === 'voice.level')?.value).toBeGreaterThan(0);
+    // Почти кулак: громко и ярко (давление смычка).
+    session.handleEvent(axisEvent('right.openness', 0.2));
+    const levelCalls = (): number | undefined =>
+      calls.filter((call) => call.id === 'voice.level').at(-1)?.value;
+    const loud = levelCalls() ?? 0;
+    expect(loud).toBeGreaterThan(0.5);
     expect(calls.find((call) => call.id === 'tone.cutoff')?.value).toBeGreaterThan(120);
-    // Шумового слоя у смычка больше нет: пользователь просил чистый голос.
+
+    // Середина — плавный фейд, а не скачок.
+    session.handleEvent(axisEvent('right.openness', 0.5));
+    const mid = levelCalls() ?? 0;
+    expect(mid).toBeGreaterThan(0.2);
+    expect(mid).toBeLessThan(loud);
+
+    // Раскрытая ладонь — тишина.
+    session.handleEvent(axisEvent('right.openness', 1));
+    expect(levelCalls()).toBe(0);
+    // Шумового слоя у сжатия нет: пользователь просил чистый голос.
     expect(calls.every((call) => call.id !== 'voice.noise')).toBe(true);
   });
 

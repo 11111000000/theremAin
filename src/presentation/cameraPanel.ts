@@ -58,15 +58,14 @@ export const handMetrics = (channels: ReadonlyMap<string, number>, prefix: 'righ
  * Замерная строка T0: числа осей с двумя знаками.
  *
  * Полосы дают форму, числа — величину: «джиттер 0.03 или 0.30» по полосе
- * не видно, а для выбора канала громкости (depth vs openness) нужна
- * именно величина.
+ * не видно, а для калибровки сжатия (openness) нужна именно величина.
  */
 export const handMetricsText = (channels: ReadonlyMap<string, number>): string => {
   const right = handMetrics(channels, 'right');
   const left = handMetrics(channels, 'left');
   const two = (value: number): string => value.toFixed(2);
   const hand = (metrics: HandMetrics): string =>
-    `h ${two(metrics.height)} · bow ${two(metrics.bowSpeed)} · vib ${two(metrics.vibratoDepth)}@${two(metrics.vibratoRate)}`;
+    `h ${two(metrics.height)} · open ${two(metrics.openness)} · vib ${two(metrics.vibratoDepth)}@${two(metrics.vibratoRate)}`;
   return `П ${hand(right)}\nЛ ${hand(left)}`;
 };
 
@@ -284,10 +283,14 @@ export const createCameraPanel = (options: CameraPanelOptions): CameraPanel => {
 
     ctx?.clearRect(0, 0, overlay.width, overlay.height);
 
-    const bowPct = Math.round((state.channels.get('right.bowSpeed') ?? 0) * 100);
+    // Зеркало оси раскрытости для игрока: кулак = громче, поэтому подпись
+    // показывает сжатие, а не сырую раскрытость. Канала нет (руки нет) —
+    // ноль, а не «полностью сжато».
+    const openness = state.channels.get('right.openness');
+    const squeezePct = openness === undefined ? 0 : Math.round((1 - openness) * 100);
     const heightPct = Math.round((state.channels.get('left.height') ?? 0) * 100);
 
-    drawSkeleton(state.points.get('hand.points') ?? [], '#7aa2f7', 'П · смычок', `${bowPct}%`);
+    drawSkeleton(state.points.get('hand.points') ?? [], '#7aa2f7', 'П · сжатие', `${squeezePct}%`);
     drawSkeleton(state.points.get('left.points') ?? [], '#e8e6e3', 'Л · высота', `${heightPct}%`);
 
     const metricsNow = handMetrics(state.channels);

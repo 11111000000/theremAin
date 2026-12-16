@@ -9,19 +9,21 @@ import {
 } from '~/presentation/theremin';
 
 describe('смычок: привязки', () => {
-  it('левая рука — высота и вибрато, правая — смычок', () => {
+  it('левая рука — высота и вибрато, правая — громкость от сжатия', () => {
     const bindings = celloBindings();
     expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
       ['left.height', 'voice.pitch'],
-      ['right.bowSpeed', 'voice.level'],
-      ['right.bowSpeed', 'tone.cutoff'],
+      ['right.openness', 'voice.level'],
+      ['right.openness', 'tone.cutoff'],
       ['left.vibratoDepth', 'voice.vibratoDepth'],
       ['left.vibratoRate', 'voice.vibratoRate'],
     ]);
     expect(bindings.every((binding) => binding.source === 'camera')).toBe(true);
+    // Кулак = громче: инверсия раскрытости — в самой привязке.
+    expect(bindings.find((binding) => binding.target === 'voice.level')?.transform.invert).toBe(true);
   });
 
-  it('высота без мёртвой зоны, смычок молчит в покое', () => {
+  it('высота без мёртвой зоны, у сжатия мёртвая зона от дрожи трекинга', () => {
     const bindings = celloBindings();
     expect(bindings.find((binding) => binding.target === 'voice.pitch')?.transform.deadzone).toBe(0);
     expect(bindings.find((binding) => binding.target === 'voice.level')?.transform.deadzone).toBeGreaterThan(0);
@@ -42,8 +44,8 @@ describe('смычок: привязки', () => {
 
   it('подсказки объясняют роли рук', () => {
     const hints = celloHints().join(' ');
-    expect(hints).toContain('влево-вправо');
-    expect(hints).toContain('смычок');
+    expect(hints).toContain('сжал кулак');
+    expect(hints).toContain('громче');
     expect(hints).toContain('высота');
   });
 });

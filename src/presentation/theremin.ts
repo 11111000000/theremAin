@@ -1,10 +1,11 @@
 /**
  * Панель «Смычок»: управление двумя руками, как у виолончели.
  *
- * Правая рука влево-вправо — СМЫЧОК: движение рождает звук (скорость
- * смычка = громкость и яркость), покой — тишина. Левая рука вверх-вниз —
- * ВЫСОТА: дискретно по ступеням лада (гистерезис гасит мигание у границы)
- * или свободно — решает переключатель лада, панель его не трогает.
+ * Правая рука СЖАТИЕ — ДИНАМИКА: сжал кулак = прижал смычок (громко,
+ * ярко), раскрыл ладонь = снял смычок (тишина), середина — плавный фейд.
+ * Левая рука вверх-вниз — ВЫСОТА: дискретно по ступеням лада (гистерезис
+ * гасит мигание у границы) или свободно — решает переключатель лада,
+ * панель его не трогает.
  *
  * Режим — НАБОР ПРИВЯЗОК, а не код: панель сохраняет прежний набор и
  * возвращает его при выключении.
@@ -34,15 +35,16 @@ const VOICE_TARGETS: readonly string[] = [
 export const CELLO_PITCH_SPAN = { min: 52, max: 69 } as const;
 
 /**
- * Набор термена: ОДНА правая рука делает всё.
- *  - ВВЕРХ/ВНИЗ (right.height) — высота: выше рука = выше нота;
- *  - ВЛЕВО-ВПРАВО (right.bowSpeed) — смычок: движение = звук;
- *  - дрожь руки — вибрато. Левая рука не участвует.
+ * Набор термена:
+ *  - ПРАВАЯ рука СЖАТИЕ (right.openness) — громкость и яркость: инверсия
+ *    в привязке, кулак = громче; наборы должны совпадать с реестром;
+ *  - ЛЕВАЯ рука вверх-вниз (left.height) — высота;
+ *  - дрожь левой руки — вибрато.
  */
 export const celloBindings = (): readonly Binding[] => [
   makeBinding('cello', 'left.height', 'voice.pitch', { invert: true, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.bowSpeed', 'tone.cutoff', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
+  makeBinding('cello', 'right.openness', 'voice.level', { invert: true, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.openness', 'tone.cutoff', { invert: true, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
   makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
 ];
@@ -71,10 +73,9 @@ export const mergeCelloBindings = (prev: readonly Binding[]): readonly Binding[]
 
 /** Подсказка режима: одна рука делает всё. */
 export const celloHints = (): readonly string[] => [
-  'Правая рука вверх-вниз — высота.',
-  'Правая рука влево-вправо — смычок: движение = звук.',
-  'Остановила руку — звук сразу стих.',
-  'Дрожь руки — вибрато. Лад над сценой: дискретно или свободно.',
+  'Правая рука: сжал кулак — громче, раскрыл ладонь — тише.',
+  'Левая рука вверх-вниз — высота.',
+  'Дрожь левой руки — вибрато. Лад над сценой: дискретно или свободно.',
 ];
 
 /** Портаменто смычка, с: отклик быстрый, но не отрывистый. */
@@ -123,7 +124,7 @@ export const createCelloPanel = (options: CelloPanelOptions): CelloPanel => {
   const root = el('div', 'theremin');
   const button = createIconButton({
     icon: 'cello',
-    title: 'Термен: правой рукой — вверх-вниз высота, влево-вправо смычок',
+    title: 'Термен: правой сжимай кулак — громкость, левой вверх-вниз — высота',
     onClick: () => {
       if (active) {
         restore();
@@ -174,7 +175,7 @@ export const createCelloPanel = (options: CelloPanelOptions): CelloPanel => {
     button.classList.toggle('iconbtn--active', active);
     button.title = active
       ? 'Выключить смычок'
-      : 'Смычок: правой влево-вправо — звук, левой вверх-вниз — высота';
+      : 'Кулак: правой сжатие — громкость, левой вверх-вниз — высота';
     button.setAttribute('aria-label', button.title);
   };
 

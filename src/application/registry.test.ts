@@ -14,12 +14,13 @@ const EXPECTED_BINDINGS: readonly {
   readonly target: string;
   readonly priority: number;
   readonly deadzone: number;
+  readonly invert: boolean;
 }[] = [
-  { channel: 'left.height', target: 'voice.pitch', priority: 30, deadzone: 0 },
-  { channel: 'right.bowSpeed', target: 'voice.level', priority: 30, deadzone: 0.02 },
-  { channel: 'right.bowSpeed', target: 'tone.cutoff', priority: 5, deadzone: 0.02 },
-  { channel: 'left.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0 },
-  { channel: 'left.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0 },
+  { channel: 'left.height', target: 'voice.pitch', priority: 30, deadzone: 0, invert: true },
+  { channel: 'right.openness', target: 'voice.level', priority: 30, deadzone: 0.02, invert: true },
+  { channel: 'right.openness', target: 'tone.cutoff', priority: 5, deadzone: 0.02, invert: true },
+  { channel: 'left.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0, invert: false },
+  { channel: 'left.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0, invert: false },
 ];
 
 describe('реестр виолончели', () => {
@@ -53,6 +54,7 @@ describe('реестр виолончели', () => {
       target: binding.target,
       priority: binding.priority,
       deadzone: binding.transform.deadzone,
+      invert: binding.transform.invert,
     }));
     expect(actual).toEqual(EXPECTED_BINDINGS);
   });

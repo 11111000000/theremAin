@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { createBassDriver } from '~/application/bassDriver';
 import { STABLE_MS } from '~/domain/harmony/harmony';
-import { VOICE_LEVEL_CHANNEL } from '~/application/voiceLevel';
+import { VOICE_LEVEL_PARAM } from '~/application/voiceLevel';
 
 const makeBass = () => {
   const played: { midi: number; durationMs: number; atMs: number | undefined }[] = [];
@@ -18,7 +18,7 @@ const makeBass = () => {
     },
   });
   const levels = (level: number): ReadonlyMap<string, number> =>
-    new Map([[VOICE_LEVEL_CHANNEL, level]]);
+    new Map([[VOICE_LEVEL_PARAM, level]]);
   return { bass, played, levels, releases: () => releases };
 };
 
