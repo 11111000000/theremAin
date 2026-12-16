@@ -188,6 +188,9 @@ export const loopStatusText = (
 ): string => {
   const open = rhythm.pattern.cycleMs <= 0;
   if (open) {
+    // Лупер выключен — честно говорим об этом: удары звучат, но в луп
+    // не пишутся, пока запись не включена (кнопка «Записать луп»).
+    if (!rhythm.recording) return 'ЛУП ВЫКЛЮЧЕН';
     return rhythm.pattern.hits.length > 0
       ? `СТУЧИ — ЗАПИСЫВАЮ · ${rhythm.pattern.hits.length}`
       : 'СТУЧИ — НАЧНУ С ПЕРВОГО УДАРА';
@@ -281,34 +284,25 @@ export const createStage = (options: StageOptions): Stage => {
   const recordButton = document.createElement('button');
   recordButton.className = 'stage__button';
   recordButton.type = 'button';
-  recordButton.textContent = 'Удержи и играй правой рукой';
+  recordButton.textContent = 'Записать луп';
 
-  // Лупер: нажал — запись с чистого листа, играешь мелодию рукой, отжал —
-  // через короткий хвост цикл замыкается и мелодия повторяется.
-  const startHold = (): void => {
+  // Лупер — два клика, НЕ удержание (просьба игрока: обе руки заняты
+  // инструментом, держать кнопку нечем). Первый клик — «вкл»: запись с
+  // чистого листа. Второй — «стоп»: короткий хвост, цикл замыкается и
+  // мелодия повторяется. Обычный click покрывает и клавиатуру (Enter и
+  // пробел браузер сам превращает в click на кнопке).
+  const toggleRecording = (): void => {
+    const rhythm = session.state().rhythm;
+    // Запись идёт, только пока цикл открыт: цикл замкнулся (автоматом по
+    // паузе) — запись уже закончилась, клик начнёт новую попытку.
+    if (rhythm.recording && rhythm.pattern.cycleMs <= 0) {
+      session.finishRecording();
+      return;
+    }
     session.clearLoop();
     session.setRecording(true);
   };
-  const endHold = (): void => {
-    session.finishRecording();
-  };
-  recordButton.addEventListener('pointerdown', startHold);
-  recordButton.addEventListener('pointerup', endHold);
-  recordButton.addEventListener('pointercancel', endHold);
-  recordButton.addEventListener('pointerleave', endHold);
-  // Клавиатура: то же удержание пробелом или Enter.
-  recordButton.addEventListener('keydown', (event) => {
-    if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
-      event.preventDefault();
-      startHold();
-    }
-  });
-  recordButton.addEventListener('keyup', (event) => {
-    if (event.key === ' ' || event.key === 'Enter') {
-      event.preventDefault();
-      endHold();
-    }
-  });
+  recordButton.addEventListener('click', toggleRecording);
 
   const shorterButton = document.createElement('button');
   shorterButton.className = 'stage__button';
@@ -642,10 +636,11 @@ export const createStage = (options: StageOptions): Stage => {
       ? ''
       : ` · удар: ${state.rhythm.lastHit.kind ?? '?'}`;
     caption.textContent = `${noteText}${harmonyText}${bassText}${hitText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
-    recordButton.textContent = recording
-      ? 'Играй! Отпусти — зациклится'
-      : 'Удержи и играй правой рукой';
-    recordButton.classList.toggle('stage__button--recording', recording);
+    const takeInProgress = recording && pattern.cycleMs <= 0;
+    recordButton.textContent = takeInProgress
+      ? 'Стоп — зациклить'
+      : 'Записать луп';
+    recordButton.classList.toggle('stage__button--recording', takeInProgress);
     // Длина цикла меняется, только когда цикл закрыт: у открытой записи
     // длины ещё нет.
     shorterButton.disabled = pattern.cycleMs <= 0;
