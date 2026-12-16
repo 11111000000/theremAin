@@ -17,7 +17,7 @@
  *   voice.output → voiceMix (параметр `mix.voice`) → bus.input
  *   percussion.output → percussionMix (параметр `mix.percussion`) → bus.input
  *   bass.output → bassMix (параметр `mix.bass`) → bus.input
- *   bus.output → analyser → destination
+ *   bus.output → limiter → analyser → destination
  *
  * Молчание на старте
  * ------------------

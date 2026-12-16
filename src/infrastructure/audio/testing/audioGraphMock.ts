@@ -118,6 +118,11 @@ export class MockAudioNode {
   Q: MockAudioParam | null = null;
   pan: MockAudioParam | null = null;
   delayTime: MockAudioParam | null = null;
+  threshold: MockAudioParam | null = null;
+  knee: MockAudioParam | null = null;
+  ratio: MockAudioParam | null = null;
+  attack: MockAudioParam | null = null;
+  release: MockAudioParam | null = null;
   /** Тип узла: 'sine' у осциллятора, 'lowpass' у фильтра. */
   type = 'sine';
   /** Буфер источника шума. */
@@ -159,6 +164,14 @@ export class MockAudioNode {
     else if (name === 'Q') this.Q = param;
     else if (name === 'pan') this.pan = param;
     else if (name === 'delayTime') this.delayTime = param;
+    // У DynamicsCompressorNode эти параметры — свойства AudioParam: без
+    // их публикации код шины (`limiter.threshold.value = …`) падал бы на
+    // моке, хотя на настоящем контексте он корректен.
+    else if (name === 'threshold') this.threshold = param;
+    else if (name === 'knee') this.knee = param;
+    else if (name === 'ratio') this.ratio = param;
+    else if (name === 'attack') this.attack = param;
+    else if (name === 'release') this.release = param;
     return param;
   }
 
@@ -301,6 +314,18 @@ export class MockAudioContext {
 
   createConvolver(): MockAudioNode {
     return this.node('convolver');
+  }
+
+  createDynamicsCompressor(): MockAudioNode {
+    const node = this.node('compressor');
+    // Значения — типовые умолчания Web Audio: тест проверяет свои
+    // установки, а не эти.
+    node.addParam('threshold', -24);
+    node.addParam('knee', 30);
+    node.addParam('ratio', 12);
+    node.addParam('attack', 0.003);
+    node.addParam('release', 0.25);
+    return node;
   }
 
   createAnalyser(): MockAudioNode {

@@ -349,7 +349,9 @@ describe('createSynthVoice — шум и громкость', () => {
 
     voice.setNoise(0.4);
 
-    expect(lastCall(paramOf(noiseGain, 'gain'))?.value).toBeCloseTo(0.4, 6);
+    // Шум — белое шипение почти полной шкалы: движок держит его краской
+    // дыхания (0.4 шкалы = 0.08 усиления), а не вторым голосом.
+    expect(lastCall(paramOf(noiseGain, 'gain'))?.value).toBeCloseTo(0.08, 6);
   });
 
   it('громкость голоса — на выходе', () => {
