@@ -140,7 +140,7 @@ describe('патч источник → параметр', () => {
     // value = 56.82 — текущее значение параметра высоты (MIDI).
     const rows = patchRows(registry, params, new Map([['voice.pitch', 56.82]]));
     expect(rows.find((row) => row.from === 'left.height')?.value).toBeCloseTo(56.82, 6);
-    expect(rows.find((row) => row.from === 'right.bowSpeed')?.value).toBeNull();
+    expect(rows.find((row) => row.from === 'right.openness')?.value).toBeNull();
   });
 
   it('триггерная привязка помечена отдельным типом строки', () => {

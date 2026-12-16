@@ -19,7 +19,7 @@ import {
   isStableNote,
 } from '~/domain/harmony/harmony';
 import type { SoundPort } from '~/domain/params/types';
-import { VOICE_LEVEL_CHANNEL } from '~/application/voiceLevel';
+import { VOICE_LEVEL_PARAM } from '~/application/voiceLevel';
 
 /** Состояние гармонии: что сейчас звучит в ответ на голос. */
 export type HarmonyState = {
@@ -34,13 +34,13 @@ export type HarmonyDriver = {
   /**
    * Сообщить текущее состояние голоса.
    *
-   * @param note     нота человека (MIDI) или null — голоса нет
-   * @param channels карта каналов источников (нужен уровень голоса)
-   * @param tsMs     время, мс аудио-часов
+   * @param note    нота человека (MIDI) или null — голоса нет
+   * @param applied карта применённых параметров (нужен уровень голоса)
+   * @param tsMs    время, мс аудио-часов
    */
   readonly update: (
     note: { readonly midi: number } | null,
-    channels: ReadonlyMap<string, number>,
+    applied: ReadonlyMap<string, number>,
     tsMs: number,
   ) => void;
   /** Отпустить гармонию (источник выключен, голос пропал). */
@@ -52,20 +52,19 @@ export type HarmonyDriver = {
 export type HarmonyPort = Pick<SoundPort, 'playHarmony' | 'releaseHarmony'>;
 
 /**
- * Канал уровня по умолчанию — общий для гармонии и баса.
+ * Параметр уровня по умолчанию — общий для гармонии и баса.
  *
- * Канал живёт в application, а не в сессии: сессия не должна знать, что у
- * микрофона есть «уровень» (FR-15 — ядро не содержит знаний о конкретных
- * источниках).
+ * Имя параметра, а не канала источника: громкость может вести любой
+ * источник через привязку, а сопровождение следит за результатом.
  */
-export const HARMONY_LEVEL_CHANNEL = VOICE_LEVEL_CHANNEL;
+export const HARMONY_LEVEL_PARAM = VOICE_LEVEL_PARAM;
 
 /** Создать драйвер гармонии. Молчит до первого `update`. */
 export const createHarmony = (deps: {
   readonly port: HarmonyPort;
-  readonly levelChannel?: string;
+  readonly levelParam?: string;
 }): HarmonyDriver => {
-  const levelChannel = deps.levelChannel ?? VOICE_LEVEL_CHANNEL;
+  const levelParam = deps.levelParam ?? VOICE_LEVEL_PARAM;
   let lastMidi: number | null = null;
   /** С какого момента текущая нота держится. */
   let stableSinceMs: number | null = null;
@@ -82,10 +81,10 @@ export const createHarmony = (deps: {
 
   const update = (
     note: { readonly midi: number } | null,
-    channels: ReadonlyMap<string, number>,
+    applied: ReadonlyMap<string, number>,
     tsMs: number,
   ): void => {
-    const level = channels.get(levelChannel) ?? 0;
+    const level = applied.get(levelParam) ?? 0;
     // Голоса нет или он тише порога — гармония замолкает.
     if (note === null || !Number.isFinite(level) || level < QUIET_LEVEL) {
       release();

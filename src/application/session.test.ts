@@ -401,7 +401,7 @@ describe('сессия', () => {
     expect(calls).toEqual([['voice.level', 0.5]]);
   });
 
-  it('реальный реестр ведёт скорость смычка в громкость голоса', () => {
+  it('реальный реестр ведёт сжатие кулака в громкость голоса', () => {
     const { port, calls } = makePort();
     const session = createSession({
       registry: createRegistry(),
@@ -409,9 +409,10 @@ describe('сессия', () => {
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('right.bowSpeed', 1, 'camera'));
+    // Кулак: раскрытость 0 после инверсии даёт полную громкость.
+    session.handleEvent(axisEvent('right.openness', 0, 'camera'));
     expect(calls).toContainEqual(['voice.level', 1]);
-    expect(session.state().channels.get('right.bowSpeed')).toBe(1);
+    expect(session.state().channels.get('right.openness')).toBe(0);
   });
 
   it('гейт голоса: тихий уровень закрывает ноту в ноль', () => {
@@ -1492,14 +1493,24 @@ describe('сессия: подыгрывание', () => {
     stop: () => undefined,
   });
 
-  it('сессия кормит гармонию нотой и картой каналов', () => {
+  it('сессия кормит гармонию нотой и применённой громкостью', () => {
     const adapter = makeAdapter();
     const { port } = makePort();
     const seen: { midi: number | null; level: number }[] = [];
+    // Привязка источника mic: громкость mic.level ведёт voice.level.
+    const micLevelBinding: Binding = {
+      id: 'mic.mic.level->voice.level',
+      source: 'mic',
+      channel: 'mic.level',
+      target: 'voice.level',
+      transform: identityTransform,
+      enabled: true,
+      priority: 10,
+    };
     const session = createSession({
       registry: makeRegistry(
         [adapter],
-        [],
+        [micLevelBinding],
         {},
         { 'mic.pitch': { kind: 'midi', min: 60, max: 72 } },
       ),
@@ -1507,8 +1518,8 @@ describe('сессия: подыгрывание', () => {
       params: createDefaultParamBank(),
       createLoopScheduler: makeLoopScheduler(),
       harmony: {
-        update: (note, channels) => {
-          seen.push({ midi: note?.midi ?? null, level: channels.get('mic.level') ?? 0 });
+        update: (note, applied) => {
+          seen.push({ midi: note?.midi ?? null, level: applied.get('voice.level') ?? 0 });
         },
         release: () => undefined,
         state: () => ({ activeMidi: null, interval: null }),

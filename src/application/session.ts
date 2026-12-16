@@ -961,9 +961,11 @@ export const createSession = (deps: {
         }
         updateNote(event, undefined);
       }
-      // Подыгрывание: драйжеры сами разберутся, слышно ли человека.
-      deps.harmony?.update(note, channels, port.nowMs());
-      deps.bass?.update(note, channels, port.nowMs());
+      // Подыгрывание: драйверы смотрят на ПРИМЕНЁННЫЕ параметры, а не на
+      // сырые оси: закон громкости (что ведёт voice.level) может менять
+      // любая привязка, а «слышно ли человека» для них — одно и то же.
+      deps.harmony?.update(note, applied, port.nowMs());
+      deps.bass?.update(note, applied, port.nowMs());
       publishSoon();
       return;
     }

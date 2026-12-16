@@ -28,9 +28,9 @@ describe('панель камеры', () => {
     expect(metrics.present).toBe(false);
   });
 
-  it('текст показывает обе руки, смычок и вибрато', () => {
+  it('текст показывает обе руки, раскрытость и вибрато', () => {
     const text = handMetricsText(new Map([
-      ['right.bowSpeed', 0.5],
+      ['right.openness', 0.5],
       ['right.vibratoDepth', 0.2],
       ['right.vibratoRate', 5.5],
       ['left.height', 0.7],
@@ -38,7 +38,7 @@ describe('панель камеры', () => {
 
     expect(text).toContain('П');
     expect(text).toContain('Л');
-    expect(text).toContain('bow 0.50');
+    expect(text).toContain('open 0.50');
     expect(text).toContain('vib 0.20@5.50');
   });
 

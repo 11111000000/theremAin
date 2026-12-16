@@ -31,7 +31,7 @@ describe('recorder — журнал данных рук', () => {
     recorder.start(0);
     recorder.sample(
       100,
-      channels({ 'left.height': 0.25, 'left.stop': 0.25, 'right.bowSpeed': 0.6, 'right.x': 0.4 }),
+      channels({ 'left.height': 0.25, 'left.stop': 0.25, 'right.openness': 0.6, 'right.x': 0.4 }),
       66.4,
     );
 
@@ -40,7 +40,7 @@ describe('recorder — журнал данных рук', () => {
         tMs: number;
         leftHeight: number;
         leftStop: number;
-        rightSpeed: number;
+        rightOpenness: number;
         rightX: number;
         pitch: number | null;
       }[];
@@ -49,7 +49,7 @@ describe('recorder — журнал данных рук', () => {
       tMs: 100,
       leftHeight: 0.25,
       leftStop: 1,
-      rightSpeed: 0.6,
+      rightOpenness: 0.6,
       rightX: 0.4,
       pitch: 66.4,
     });

@@ -93,16 +93,31 @@ const invertedPitchTransform: Transform = {
   span: { ...PITCH_SPAN },
 };
 
-const bowTransform: Transform = {
-  invert: false,
+/**
+ * Трансформация сжатия: раскрытая ладонь — тишина, кулак — громко.
+ *
+ * Инверсия живёт здесь, в привязке: адаптер отдаёт физическую раскрытость
+ * ладони (1 — раскрыта), а «кулак = громче» — закон инструмента, а не
+ * свойство камеры. Мёртвая зона 2% отсекает дрожь трекинга у раскрытой
+ * ладони: иначе тишина «шептала» бы от случайного процента раскрытия.
+ */
+const squeezeTransform: Transform = {
+  invert: true,
   curve: 'linear',
   deadzone: 0.02,
   gain: 1,
   clamp: true,
 };
 
-const brightTransform: Transform = {
-  invert: false,
+/**
+ * Яркость от того же сжатия: сильнее сжал — громче И ярче (давление
+ * смычка). Отдельная привязка с тем же каналом: у параметров разные
+ * приоритеты и усиление. Инверсия обязательна, иначе неподвижный кулак
+ * звучал бы громко, но сквозь самый тёмный фильтр — «самый громкий звук»
+ * не прозвучал бы.
+ */
+const squeezeBrightTransform: Transform = {
+  invert: true,
   curve: 'linear',
   deadzone: 0.02,
   gain: 0.55,
@@ -159,17 +174,19 @@ const makeActionBinding = (
 });
 
 /**
- * Привязки виолончели — ОДНА ПРАВАЯ РУКА делает всё:
- *  - ВВЕРХ/ВНИЗ (right.height) — высота: выше рука = выше нота;
- *  - ВЛЕВО-ВПРАВО (right.bowSpeed) — смычок: движение = звук, остановил
- *    руку — звук мгновенно стих (порог и удержание в handGesture);
- *  - дрожь руки — вибрато. Левая рука не участвует (просьба игрока:
- *    «играем только правой рукой»).
+ * Привязки виолончели:
+ *  - ЛЕВАЯ рука вверх/вниз (left.height) — высота: рука ниже = нота выше
+ *    (позиция на грифе виолончели);
+ *  - ПРАВАЯ рука СЖАТИЕ (right.openness) — громкость и яркость: сжал
+ *    кулак = прижал смычок (громко, ярко), раскрыл ладонь = снял смычок
+ *    (тишина), середина = плавный фейд (просьба игрока: громкость —
+ *    степенью сжатия правой руки);
+ *  - дрожь левой руки — вибрато.
  */
 const celloBindings = (): readonly Binding[] => [
   makeBinding('camera', 'left.height', 'voice.pitch', HAND_PRIORITY, invertedPitchTransform),
-  makeBinding('camera', 'right.bowSpeed', 'voice.level', HAND_PRIORITY, bowTransform),
-  makeBinding('camera', 'right.bowSpeed', 'tone.cutoff', DEFAULT_PRIORITY, brightTransform),
+  makeBinding('camera', 'right.openness', 'voice.level', HAND_PRIORITY, squeezeTransform),
+  makeBinding('camera', 'right.openness', 'tone.cutoff', DEFAULT_PRIORITY, squeezeBrightTransform),
   makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, vibratoTransform),
   makeBinding('camera', 'left.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
 ];
@@ -205,7 +222,7 @@ export const createRegistry = (): Registry => {
 
   const axisScale = (channel: string): ChannelScale | undefined => scales.get(channel);
 
-  // Профиль по умолчанию — виолончель: левая рука ведёт высоту, правая — смычок.
+  // Профиль по умолчанию — виолончель: левая рука ведёт высоту, правая — сжатие (громкость).
   const bindings: readonly Binding[] = celloBindings();
   const actionBindings: readonly ActionBinding[] = [
     makeActionBinding('camera', 'right.pinch', 'percussion.hit', HIT_PRIORITY, false),

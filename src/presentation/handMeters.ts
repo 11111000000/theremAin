@@ -1,11 +1,11 @@
 /**
  * Живые метры рук: что система ВИДИТ от твоих движений.
  *
- * Две полосы: высота ЛЕВОЙ руки (это будущая нота) и скорость ПРАВОЙ
- * руки (это смычок и громкость). Человек двигает руки и сразу видит,
- * доходит ли движение до инструмента: полоса ползёт — система слышит,
- * полоса стоит — движение не поймано. Числа в процентах — чтобы говорить
- * об одном и том же («у меня высота 80, а нота низкая»).
+ * Две полосы: высота ЛЕВОЙ руки (это нота) и сжатие ПРАВОЙ (это громкость:
+ * кулак = смычок прижат, раскрытая ладонь = снят). Человек двигает руки
+ * и сразу видит, доходит ли движение до инструмента: полоса ползёт —
+ * система слышит, полоса стоит — движение не поймано. Числа в процентах —
+ * чтобы говорить об одном и том же («у меня высота 80, а нота низкая»).
  *
  * Как у остальных панелей: чистая функция-вьюмодель (тестируется без DOM)
  * и DOM-компонент.
@@ -15,12 +15,12 @@
 export type HandMetersView = {
   /** Вертикаль правой руки (высота = нота), 0…100. */
   readonly pitchPct: number;
-  /** Скорость смычка (движение = громкость), 0…100. */
-  readonly bowPct: number;
+  /** Сжатие правого кулака (кулак = громче), 0…100. */
+  readonly squeezePct: number;
   /** Подпись полосы высоты. */
   readonly pitchLabel: string;
-  /** Подпись полосы смычка. */
-  readonly bowLabel: string;
+  /** Подпись полосы сжатия. */
+  readonly squeezeLabel: string;
 };
 
 /** Сжать 0…1 в 0…100 с защитой от мусора. */
@@ -30,10 +30,18 @@ const toPct = (value: number | undefined): number => {
 };
 
 export const handMetersView = (channels: ReadonlyMap<string, number>): HandMetersView => ({
-  pitchPct: toPct(channels.get('right.height')),
-  bowPct: toPct(channels.get('right.bowSpeed')),
-  pitchLabel: 'Правая: вверх-вниз — высота ноты',
-  bowLabel: 'Правая: влево-вправо — смычок (звук)',
+  pitchPct: toPct(channels.get('left.height')),
+  // Инверсия раскрытости здесь — ТОЛЬКО зеркало для показа: полоса должна
+  // наполняться в ту же сторону, что звук (кулак = громче). Закон громкости
+  // живёт в привязках (registry), метр ничего не ведёт.
+  // Канала нет — сжатия нет: рука не в кадре, полоса пустая.
+  squeezePct: toPct(
+    channels.get('right.openness') === undefined
+      ? undefined
+      : 1 - (channels.get('right.openness') ?? 0),
+  ),
+  pitchLabel: 'Левая: вверх-вниз — высота ноты',
+  squeezeLabel: 'Правая: сжатие кулака — громкость',
 });
 
 export type HandMetersOptions = {
@@ -71,7 +79,7 @@ export const createHandMeters = (options: HandMetersOptions): HandMeters => {
   const rightBar = document.createElement('div');
   rightBar.className = 'meters__bar';
   const rightFill = document.createElement('div');
-  rightFill.className = 'meters__fill meters__fill--bow';
+  rightFill.className = 'meters__fill meters__fill--squeeze';
   rightBar.append(rightFill);
   rightRow.append(rightLabel, rightBar);
 
@@ -80,9 +88,9 @@ export const createHandMeters = (options: HandMetersOptions): HandMeters => {
   const render = (): void => {
     const view = handMetersView(options.session.state().channels);
     leftLabel.textContent = `${view.pitchLabel}: ${view.pitchPct}%`;
-    rightLabel.textContent = `${view.bowLabel}: ${view.bowPct}%`;
+    rightLabel.textContent = `${view.squeezeLabel}: ${view.squeezePct}%`;
     leftFill.style.width = `${view.pitchPct}%`;
-    rightFill.style.width = `${view.bowPct}%`;
+    rightFill.style.width = `${view.squeezePct}%`;
   };
 
   const unsubscribe = options.session.subscribe(render);

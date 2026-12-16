@@ -14,7 +14,7 @@
 import { AUDIBLE_LEVEL, QUIET_LEVEL, STABLE_MS, isStableNote } from '~/domain/harmony/harmony';
 import { bassRootFor } from '~/domain/bass/follow';
 import type { SoundPort } from '~/domain/params/types';
-import { VOICE_LEVEL_CHANNEL } from '~/application/voiceLevel';
+import { VOICE_LEVEL_PARAM } from '~/application/voiceLevel';
 
 /** Состояние баса: чем он сейчас держит низ. */
 export type BassState = {
@@ -29,7 +29,7 @@ export type BassDriver = {
   /** Сообщить состояние голоса. */
   readonly update: (
     note: { readonly midi: number } | null,
-    channels: ReadonlyMap<string, number>,
+    applied: ReadonlyMap<string, number>,
     tsMs: number,
   ) => void;
   /** Отпустить бас (источник выключен, голос пропал). */
@@ -51,9 +51,9 @@ const DRONE_REFRESH_MS = 2000;
 /** Создать драйвер баса. Молчит до первого `update`. */
 export const createBassDriver = (deps: {
   readonly port: BassPort;
-  readonly levelChannel?: string;
+  readonly levelParam?: string;
 }): BassDriver => {
-  const levelChannel = deps.levelChannel ?? VOICE_LEVEL_CHANNEL;
+  const levelParam = deps.levelParam ?? VOICE_LEVEL_PARAM;
 
   let lastMidi: number | null = null;
   let stableSinceMs: number | null = null;
@@ -69,10 +69,10 @@ export const createBassDriver = (deps: {
 
   const update = (
     note: { readonly midi: number } | null,
-    channels: ReadonlyMap<string, number>,
+    applied: ReadonlyMap<string, number>,
     tsMs: number,
   ): void => {
-    const level = channels.get(levelChannel) ?? 0;
+    const level = applied.get(levelParam) ?? 0;
     if (note === null || !Number.isFinite(level) || level < QUIET_LEVEL) {
       release();
       lastMidi = null;
