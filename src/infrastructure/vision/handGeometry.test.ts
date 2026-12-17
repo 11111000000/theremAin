@@ -76,7 +76,9 @@ describe('measureHand', () => {
   it('поднятая ладонь даёт верх шкалы, опущенная — низ', () => {
     const up = measureHand(makeHand({ palmY: 0.1 }));
     const down = measureHand(makeHand({ palmY: 0.89 }));
-    expect(up?.height).toBe(1);
+    // Зона широкая (0.1…0.9 кадра): поднятая рука почти у верха шкалы,
+    // но не за краем — диапазон больше, и ось не «упирается» в потолок.
+    expect(up?.height).toBeCloseTo(0.95, 2);
     expect(down?.height).toBe(0);
   });
 
