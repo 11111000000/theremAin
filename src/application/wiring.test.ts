@@ -90,7 +90,8 @@ describe('виолончель: от руки до параметра', () => {
   it('сжатие кулака ведёт громкость: ладонь — тишина, кулак — громко', () => {
     const { session, calls } = createSpySession();
 
-    // Почти кулак: громко и ярко (давление смычка).
+    // Почти кулак: громко и ярко (давление смычка). Кривая силы —
+    // экспонента после инверсии: 0.8 → 0.64 → ~0.63 с мёртвой зоной.
     session.handleEvent(axisEvent('right.openness', 0.2));
     const levelCalls = (): number | undefined =>
       calls.filter((call) => call.id === 'voice.level').at(-1)?.value;
@@ -98,17 +99,34 @@ describe('виолончель: от руки до параметра', () => {
     expect(loud).toBeGreaterThan(0.5);
     expect(calls.find((call) => call.id === 'tone.cutoff')?.value).toBeGreaterThan(120);
 
-    // Середина — плавный фейд, а не скачок.
+    // Середина — мягкий фейд: экспонента тише линейной (0.25 → ~0.23).
     session.handleEvent(axisEvent('right.openness', 0.5));
     const mid = levelCalls() ?? 0;
     expect(mid).toBeGreaterThan(0.2);
     expect(mid).toBeLessThan(loud);
+    // Тихий ход действительно плавный: середина шкалы — четверть громкости.
+    expect(mid).toBeLessThan(0.4);
 
     // Раскрытая ладонь — тишина.
     session.handleEvent(axisEvent('right.openness', 1));
     expect(levelCalls()).toBe(0);
     // Шумового слоя у сжатия нет: пользователь просил чистый голос.
     expect(calls.every((call) => call.id !== 'voice.noise')).toBe(true);
+  });
+
+  it('скорость правой руки добавляется к громкости сжатия', () => {
+    const { session, calls } = createSpySession();
+
+    // Сжатие даёт базу (0.5 → ~0.23), движение подливает сверху.
+    session.handleEvent(axisEvent('right.openness', 0.5));
+    const squeezeOnly = calls.filter((call) => call.id === 'voice.level').at(-1)?.value ?? 0;
+
+    session.handleEvent(axisEvent('right.bowSpeed', 0.8));
+    const withMotion = calls.filter((call) => call.id === 'voice.level').at(-1)?.value ?? 0;
+
+    // «Сложить» (INPUT-BUS §8.2): 0.23 + 0.48 ≈ 0.71, а не «победил один».
+    expect(withMotion).toBeGreaterThan(squeezeOnly);
+    expect(withMotion).toBeGreaterThan(0.5);
   });
 
   it('вибрация левой руки задаёт глубину и частоту вибрато', () => {

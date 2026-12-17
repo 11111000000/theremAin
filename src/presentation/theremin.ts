@@ -1,8 +1,10 @@
 /**
  * Панель «Смычок»: управление двумя руками, как у виолончели.
  *
- * Правая рука СЖАТИЕ — ДИНАМИКА: сжал кулак = прижал смычок (громко,
- * ярко), раскрыл ладонь = снял смычок (тишина), середина — плавный фейд.
+ * Правая рука — СИЛА ИГРЫ: сжал кулак = прижал смычок (громко, ярко),
+ * раскрыл ладонь = снял смычок (тишина), слабое сжатие — тихо и мягко
+ * (экспоненциальная кривая силы). Движение правой руки добавляет
+ * громкости сверху; дрожь любой руки — тонкое вибрато.
  * Левая рука вверх-вниз — ВЫСОТА: дискретно по ступеням лада (гистерезис
  * гасит мигание у границы) или свободно — решает переключатель лада,
  * панель его не трогает.
@@ -36,17 +38,22 @@ export const CELLO_PITCH_SPAN = { min: 52, max: 69 } as const;
 
 /**
  * Набор термена:
- *  - ПРАВАЯ рука СЖАТИЕ (right.openness) — громкость и яркость: инверсия
- *    в привязке, кулак = громче; наборы должны совпадать с реестром;
+ *  - ПРАВАЯ рука — сила игры: сжатие (right.openness) — основа громкости
+ *    и яркости (кривая силы: слабое сжатие — тихо и мягко), скорость
+ *    (right.bowSpeed) добавляется к громкости; наборы должны совпадать
+ *    с реестром;
  *  - ЛЕВАЯ рука вверх-вниз (left.height) — высота;
- *  - дрожь левой руки — вибрато.
+ *  - дрожь обеих рук — тонкое вибрато, частоту ведёт левая.
  */
 export const celloBindings = (): readonly Binding[] => [
   makeBinding('cello', 'left.height', 'voice.pitch', { invert: true, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.openness', 'voice.level', { invert: true, curve: 'linear', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.openness', 'tone.cutoff', { invert: true, curve: 'linear', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
-  makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.openness', 'voice.level', { invert: true, curve: 'exp', deadzone: 0.02, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.6, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.openness', 'tone.cutoff', { invert: true, curve: 'exp', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
+  makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 0.7, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 0.4, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
+  makeBinding('cello', 'right.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY - 25),
 ];
 
 const makeBinding = (
@@ -74,8 +81,9 @@ export const mergeCelloBindings = (prev: readonly Binding[]): readonly Binding[]
 /** Подсказка режима: одна рука делает всё. */
 export const celloHints = (): readonly string[] => [
   'Правая рука: сжал кулак — громче, раскрыл ладонь — тише.',
+  'Движение правой руки подливает громкость.',
   'Левая рука вверх-вниз — высота.',
-  'Дрожь левой руки — вибрато. Лад над сценой: дискретно или свободно.',
+  'Дрожь любой руки — тонкое вибрато. Лад над сценой: дискретно или свободно.',
 ];
 
 /** Портаменто смычка, с: отклик быстрый, но не отрывистый. */
