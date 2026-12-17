@@ -33,6 +33,7 @@ import type { ParamBank, ParamId } from '~/domain/params/types';
 import { stepDurationMs } from '~/domain/grid/quantize';
 import { centsFromMidi } from '~/domain/audio/noteMath';
 import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
+import { CELLO_PITCH_SPAN } from '~/presentation/theremin';
 
 /** Логический размер сцены, px. */
 export const STAGE_WIDTH = 720;
@@ -180,6 +181,20 @@ export const soundingNote = (
 };
 
 /**
+ * Цвет ноты на радуге: чем выше нота, тем дальше по спектру.
+ *
+ * Холистическая визуализация: обе руки и голос горят ОДНИМ цветом —
+ * цветом звучащей ноты. Окно — виолончельное (E3…A4): низ — красный,
+ * верх — пурпурный, между ними вся радуга по порядку. null — ноты нет.
+ */
+export const rainbowHue = (midi: number | null | undefined): number | null => {
+  if (midi === null || midi === undefined || !Number.isFinite(midi)) return null;
+  const span = CELLO_PITCH_SPAN.max - CELLO_PITCH_SPAN.min;
+  const position = (midi - CELLO_PITCH_SPAN.min) / span;
+  return Math.min(Math.max(position, 0), 1) * 300;
+};
+
+/**
  * Статус лупа — одна строка, которая отвечает на вопрос «что происходит с
  * моим ритмом»: стучу — записываю; замолчал — луп замкнулся и повторяется.
  */
@@ -265,9 +280,6 @@ const COLOR_MUTED = 'rgba(158, 178, 204, 0.9)';
 const COLOR_REC = '#ff6b5e';
 const COLOR_HARMONY = '#b48cff';
 const COLOR_VOICE = '#7ef0ff';
-const COLOR_HAND_RIGHT = '#7ef0ff';
-const COLOR_HAND_LEFT = '#ffc46b';
-
 /** Создать сцену над сессией. */
 export const createStage = (options: StageOptions): Stage => {
   const { session, registry, params } = options;
@@ -458,24 +470,53 @@ export const createStage = (options: StageOptions): Stage => {
     const level = state.channels.get('left.depth') ?? 0;
     const marker = fieldMarker(state.note?.midi ?? null, level, field, pitchScale);
 
-    // ── Обе руки: холодная и тёплая орбы ─────────────────────────────
-    // Камера держит две руки, и обе должны быть видны: человек играет
-    // двумя, а видит — тоже двумя.
-    const hands: readonly { side: 'right' | 'left'; height: number | undefined; color: string }[] = [
-      { side: 'right', height: state.channels.get('right.height'), color: COLOR_HAND_RIGHT },
-      { side: 'left', height: state.channels.get('left.height'), color: COLOR_HAND_LEFT },
-    ];
-    for (const hand of hands) {
-      const orb = handOrb(hand.height, hand.side, field);
-      ctx.globalAlpha = orb.active ? 1 : 0.28;
-      ctx.fillStyle = hand.color;
-      ctx.shadowColor = hand.color;
-      ctx.shadowBlur = orb.active ? 16 : 0;
+    // ── Два центра: руки и звук — одно цветное целое ────────────────
+    // Обе руки горят цветом звучащей ноты (радуга идёт за высотой):
+    // человек видит ЖЕСТ и ЗВУК как одну картинку. Правый центр растёт
+    // от силы игры (сжатие + движение), левый дышит от вибрато.
+    // Свечение — радиальные градиенты: shadowBlur на каждый кадр слишком
+    // дорог для слабых устройств (просьба игрока: визуализация лёгкая).
+    const hue = rainbowHue(state.params.get('voice.pitch') ?? state.note?.midi ?? null);
+    const force = Math.min(Math.max(state.params.get('voice.level') ?? 0, 0), 1);
+    const bow = Math.min(Math.max(state.channels.get('right.bowSpeed') ?? 0, 0), 1);
+    const tremble = Math.min(Math.max(state.channels.get('left.vibratoDepth') ?? 0, 0), 1);
+    const drawCenter = (
+      x: number, y: number, radius: number, active: boolean, orbHue: number | null,
+    ): void => {
+      const color = orbHue === null ? 'rgba(154, 178, 204, 0.5)' : `hsla(${orbHue}, 88%, 66%, 1)`;
+      const glowColor = orbHue === null
+        ? 'rgba(154, 178, 204, 0.18)'
+        : `hsla(${orbHue}, 88%, 66%, ${0.12 + force * 0.4})`;
+      const glow = ctx.createRadialGradient(x, y, 1, x, y, radius * 3.2);
+      glow.addColorStop(0, glowColor);
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(orb.x, orb.y, orb.active ? 8 : 5, 0, Math.PI * 2);
+      ctx.arc(x, y, radius * 3.2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
+      ctx.globalAlpha = active ? 0.95 : 0.3;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, active ? radius : 5, 0, Math.PI * 2);
+      ctx.fill();
       ctx.globalAlpha = 1;
+    };
+    const centerHue = hue ?? 190;
+    for (const hand of [
+      { side: 'right' as const, height: state.channels.get('right.height'), radius: 7 + force * 11 },
+      { side: 'left' as const, height: state.channels.get('left.height'), radius: 7 + tremble * 6 },
+    ]) {
+      const orb = handOrb(hand.height, hand.side, field);
+      drawCenter(orb.x, orb.y, hand.radius, orb.active, orb.active ? centerHue : null);
+    }
+    if (bow > 0.02 && hue !== null) {
+      // Кольцо движения: правая рука ведёт — кольцо расходится вокруг центра.
+      const rightOrb = handOrb(state.channels.get('right.height'), 'right', field);
+      ctx.strokeStyle = `hsla(${hue}, 88%, 66%, 0.45)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(rightOrb.x, rightOrb.y, 7 + force * 11 + 4 + bow * 12, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     // ── Гармония: чем приложение подыгрывает ────────────────────────
@@ -508,8 +549,6 @@ export const createStage = (options: StageOptions): Stage => {
       ctx.arc(marker.x, marker.y, 22, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = COLOR_VOICE;
-      ctx.shadowColor = COLOR_VOICE;
-      ctx.shadowBlur = 18;
       ctx.beginPath();
       ctx.arc(marker.x, marker.y, 9, 0, Math.PI * 2);
       ctx.fill();
