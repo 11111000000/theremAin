@@ -45,13 +45,12 @@ import { createBindingsEditor } from '~/presentation/bindings';
 import { createCelloPanel } from '~/presentation/theremin';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { createIconButton, iconSvg } from '~/presentation/icons';
-import { createHandMeters } from '~/presentation/handMeters';
 import { createRecorder } from '~/application/capture';
 import { createScaleToggle } from '~/presentation/scaleToggle';
-import { createTonePresets } from '~/presentation/tonePresets';
+import { TONE_PRESETS } from '~/presentation/tonePresets';
 import { createRadialMenu } from '~/presentation/radialMenu';
-import { createVibratoToggle, VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
-import { createEchoToggle, echoValues } from '~/presentation/echoToggle';
+import { VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
+import { echoValues } from '~/presentation/echoToggle';
 import { createStaff } from '~/presentation/staff';
 import { createPiano } from '~/presentation/piano';
 import { pulseHaptic } from '~/infrastructure/haptics';
@@ -217,6 +216,9 @@ const stage = createStage({ session, registry, params, getSpectrum });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
 const cameraPanel = createCameraPanel({ session, scale: () => scaleHolder.get() });
+// Сырой видео-слой по умолчанию спрятан: главный экран — визуализация
+// на сцене. Показывается из кругового меню («3D-руки»).
+cameraPanel.element.style.display = 'none';
 
 const firstHint = createFirstHint({ session });
 
@@ -230,17 +232,79 @@ controls.className = 'controls';
 // Терменвокс — главный режим на камере, и его кнопка должна быть видна
 // сразу, а не в свёрнутом «ещё»: пользователь искал её и не находил.
 const scaleToggle = createScaleToggle({ holder: scaleHolder, save: saveScaleSetting });
-// Круговое меню поверх сцены: экран — визуализация, функции — из кнопки
-// (просьба игрока: «меню не должно мешать картинке»). Лад перебирается
-// по кругу, луп — те же два клика, что у кнопки на сцене.
+/**
+ * Круговое меню: ВСЕ функции инструмента в одном месте.
+ *
+ * Просьба игрока: главный экран — визуализация, кнопки не должны её
+ * заваливать. Поэтому сюда переехали и источники, и тембровые тумблеры:
+ * состояние держат замыкания ниже, а не спрятанные чипы.
+ */
 const SCALE_CYCLE: readonly ScaleSetting[] = [
   { kind: 'pentatonic', tonic: 0 },
   { kind: 'chromatic', tonic: 0 },
   { kind: 'free', tonic: 0 },
 ];
+let vibratoOn = false;
+let echoOn = false;
+let presetIndex = -1;
+let hands3dVisible = false;
 const radialMenu = createRadialMenu({
   title: 'Меню инструмента',
   items: [
+    {
+      icon: 'camera',
+      label: 'Камера и звук: вкл / стоп',
+      active: () => (session.state().sources.get('camera') ?? false),
+      action: () => {
+        if (session.state().sources.get('camera') ?? false) {
+          session.stopSource('camera');
+          return;
+        }
+        wakeAudio();
+        void session.startSource('camera');
+      },
+    },
+    {
+      icon: 'vibrato',
+      label: 'Вибрато: качание пальцев левой',
+      active: () => vibratoOn,
+      action: () => {
+        vibratoOn = !vibratoOn;
+        const values = vibratoOn ? VIBRATO_ON_VALUES : VIBRATO_OFF_VALUES;
+        for (const [id, value] of Object.entries(values)) port.applyParam(id, value);
+      },
+    },
+    {
+      icon: 'echo',
+      label: 'Эхо: пространство',
+      active: () => echoOn,
+      action: () => {
+        echoOn = !echoOn;
+        for (const [id, value] of Object.entries(echoValues(echoOn))) {
+          port.applyParam(id, value);
+        }
+      },
+    },
+    {
+      icon: 'theremin',
+      label: 'Пресет тембра: по кругу',
+      active: () => presetIndex >= 0,
+      action: () => {
+        presetIndex = (presetIndex + 1) % TONE_PRESETS.length;
+        const preset = TONE_PRESETS[presetIndex];
+        if (preset === undefined) return;
+        for (const [id, value] of Object.entries(preset.values)) port.applyParam(id, value);
+      },
+    },
+    {
+      icon: 'cube',
+      label: '3D-руки: показать / спрятать',
+      active: () => hands3dVisible,
+      action: () => {
+        hands3dVisible = !hands3dVisible;
+        cameraPanel.element.style.display = hands3dVisible ? '' : 'none';
+      },
+    },
     {
       icon: 'scale',
       label: 'Лад: пентатоника → хроматика → свободно',
@@ -278,28 +342,13 @@ const radialMenu = createRadialMenu({
     { icon: 'clear', label: 'Очистить луп', action: () => session.clearLoop() },
   ],
 });
-// Вибрато «как на скрипке»: один тап — плавная модуляция включена.
-const vibratoToggle = createVibratoToggle({
-  onApply: (on) => {
-    const values = on ? VIBRATO_ON_VALUES : VIBRATO_OFF_VALUES;
-    for (const [id, value] of Object.entries(values)) port.applyParam(id, value);
-  },
-});
-// Пресеты тембра — рядом с ладом: оба решают «как звучит», одним тапом.
-const tonePresets = createTonePresets({
-  onApply: (preset) => {
-    for (const [id, value] of Object.entries(preset.values)) {
-      port.applyParam(id, value);
-    }
-  },
-});
+
 /**
  * Кнопки ручных источников: камера и MIDI стартуют по кнопке, и перед
  * запуском ОБЯЗАНЫ разбудить звук — источник в несуществующий движок
  * молчит («камера работает, а тихо»).
  */
 const sourceButtons = createSourceButtons({ session, registry, onStart: wakeAudio });
-const handMeters = createHandMeters({ session });
 // Рекордер данных: журнал кадров рук для разбора «что видит система».
 const recorder = createRecorder();
 session.subscribe((state) => {
@@ -353,32 +402,26 @@ const dataButton = createIconButton({
     }, 10000);
   },
 });
-// Эхо — отдельной кнопкой: по умолчанию сухо и мгновенно, пространство
-// включается осознанно одним тапом.
-const echoToggle = createEchoToggle({
-  onApply: (on) => {
-    for (const [id, value] of Object.entries(echoValues(on))) {
-      port.applyParam(id, value);
-    }
-  },
-});
-controls.append(firstHint.element, hud.element, startButton, handMeters.element, sourceButtons.element, celloPanel.element, scaleToggle.element, vibratoToggle.element, echoToggle.element, tonePresets.element, dataButton, problem);
+// На экране остаётся только игра: подсказка, индикатор, старт и сцена.
+// Все функции — в круговом меню; диагностика, MIDI и смычок — в «ещё».
+controls.append(firstHint.element, hud.element, startButton, problem);
 
 /**
- * Экран: один каркас, 3D-руки сверху, затем управление и сцена.
- * Привязки живут под одной спокойной кнопкой и не мешают играть.
+ * Экран: СЦЕНА — главное (визуализация рук и звука), под ней старт.
+ * 3D-руки по умолчанию спрятаны (сырой видео-слой, включается из меню),
+ * привязки, MIDI и диагностика — под спокойным «ещё».
  */
 const shell = createShell({
   title: 'Терм-вокс',
   lede: 'Руки перед камерой ведут высоту и громкость. Щипок — ритм. Лад держит строй.',
   sections: [
-    { element: cameraPanel.element },
+    { title: 'Сцена', element: stage.element },
     { element: controls },
-    { element: stage.element },
+    { element: cameraPanel.element },
   ],
   more: {
-    summary: 'ещё: привязки',
-    elements: [bindingsEditor.element],
+    summary: 'ещё: привязки, MIDI и диагностика',
+    elements: [bindingsEditor.element, sourceButtons.element, celloPanel.element, dataButton],
   },
 });
 

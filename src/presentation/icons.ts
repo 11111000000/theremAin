@@ -21,7 +21,8 @@ export type IconName =
   | 'scale'
   | 'shrink'
   | 'expand'
-  | 'clear';
+  | 'clear'
+  | 'cube';
 
 /** Путь иконки: 24×24, stroke, без заливки. */
 const PATHS: Record<IconName, string> = {
@@ -53,6 +54,8 @@ const PATHS: Record<IconName, string> = {
   expand: 'M4 9 V4 h5 M20 9 V4 h-5 M4 15 v5 h5 M20 15 v5 h-5',
   // Очистить: крест.
   clear: 'M5 5 L19 19 M19 5 L5 19',
+  // 3D: куб.
+  cube: 'M12 3 L21 8 v8 L12 21 L3 16 V8 z M12 12 L21 8 M12 12 L3 8 M12 12 v9',
 };
 
 /** SVG-разметка иконки: вставляется в кнопку через innerHTML. */

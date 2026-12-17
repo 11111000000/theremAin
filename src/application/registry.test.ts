@@ -23,9 +23,7 @@ const EXPECTED_BINDINGS: readonly {
   { channel: 'right.bowSpeed', target: 'voice.level', priority: 30, deadzone: 0.02, invert: false, curve: 'linear', gain: 0.6 },
   { channel: 'right.openness', target: 'tone.cutoff', priority: 5, deadzone: 0.02, invert: true, curve: 'exp', gain: 0.55 },
   { channel: 'left.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0, invert: false, curve: 'linear', gain: 0.7 },
-  { channel: 'right.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0, invert: false, curve: 'linear', gain: 0.4 },
   { channel: 'left.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0, invert: false, curve: 'linear', gain: 1 },
-  { channel: 'right.vibratoRate', target: 'voice.vibratoRate', priority: 5, deadzone: 0, invert: false, curve: 'linear', gain: 1 },
 ];
 
 describe('реестр виолончели', () => {

@@ -11,6 +11,7 @@ import type { HandMeasurements } from '~/infrastructure/vision/handGeometry';
 const measurement = (overrides: Partial<HandMeasurements> = {}): HandMeasurements => ({
   height: 0.5,
   palmX: 0.5,
+  fingersY: 0.5,
   depth: 0.5,
   openness: 1,
   pinchDistance: 1,

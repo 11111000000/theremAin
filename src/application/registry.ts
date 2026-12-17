@@ -142,24 +142,14 @@ const bowSpeedTransform: Transform = {
 };
 
 /**
- * Глубина вибрато — «тонко»: дрожь руки не должна тряси́ть ноту на
- * полтона. Полная шкала вибрато (100 центов) достигается только при
- * сильной дрожи обеих рук: левая ведёт (0.7), правая подливаёт (0.4),
- * сумма в движке клипится единицей.
+ * Глубина вибрато — «тонко»: качание пальцев левой руки не должно трясти
+ * ноту на полтона. Единица шкалы = 70% полной глубины (100 центов).
  */
 const leftVibratoDepthTransform: Transform = {
   invert: false,
   curve: 'linear',
   deadzone: 0,
   gain: 0.7,
-  clamp: true,
-};
-
-const rightVibratoDepthTransform: Transform = {
-  invert: false,
-  curve: 'linear',
-  deadzone: 0,
-  gain: 0.4,
   clamp: true,
 };
 
@@ -211,8 +201,9 @@ const makeActionBinding = (
  *  - ПРАВАЯ рука — сила игры: сжатие (right.openness) — основа громкости
  *    и яркости (кулак = громко и ярко, ладонь = тишина), скорость
  *    (right.bowSpeed) добавляется к громкости сверху;
- *  - дрожь обеих рук (vibratoDepth) — тонкое вибрато, частота задаёт
- *    левая (правая — запасная, ниже приоритетом).
+ *  - качание пальцев ЛЕВОЙ руки (vibratoDepth) — тонкое вибрато; правой
+ *    руке вибрато не досталось: она занята громкостью, и её дрожь
+ *    путалась под руку (просьба игрока).
  */
 const celloBindings = (): readonly Binding[] => [
   makeBinding('camera', 'left.height', 'voice.pitch', HAND_PRIORITY, invertedPitchTransform),
@@ -220,9 +211,7 @@ const celloBindings = (): readonly Binding[] => [
   makeBinding('camera', 'right.bowSpeed', 'voice.level', HAND_PRIORITY, bowSpeedTransform),
   makeBinding('camera', 'right.openness', 'tone.cutoff', DEFAULT_PRIORITY, squeezeBrightTransform),
   makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, leftVibratoDepthTransform),
-  makeBinding('camera', 'right.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, rightVibratoDepthTransform),
   makeBinding('camera', 'left.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
-  makeBinding('camera', 'right.vibratoRate', 'voice.vibratoRate', DEFAULT_PRIORITY, rateTransform),
 ];
 
 /**

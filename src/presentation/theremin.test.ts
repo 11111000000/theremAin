@@ -17,9 +17,7 @@ describe('смычок: привязки', () => {
       ['right.bowSpeed', 'voice.level'],
       ['right.openness', 'tone.cutoff'],
       ['left.vibratoDepth', 'voice.vibratoDepth'],
-      ['right.vibratoDepth', 'voice.vibratoDepth'],
       ['left.vibratoRate', 'voice.vibratoRate'],
-      ['right.vibratoRate', 'voice.vibratoRate'],
     ]);
     expect(bindings.every((binding) => binding.source === 'camera')).toBe(true);
     // Кулак = громче: инверсия раскрытости — в самой привязке.
@@ -44,7 +42,7 @@ describe('смычок: привязки', () => {
 
     expect(merged.some((binding) => binding.id === 'c')).toBe(true);
     expect(merged.every((binding) => binding.id !== 'a' && binding.id !== 'b')).toBe(true);
-    expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(8);
+    expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(6);
   });
 
   it('подсказки объясняют роли рук', () => {

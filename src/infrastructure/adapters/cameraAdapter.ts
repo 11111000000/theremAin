@@ -326,7 +326,9 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
         state.bow,
         openness.value,
       );
-      const vibrato = measureHandVibrato(measurements.height, nowMs, state.vibrato);
+      // Вибрато — по кончикам пальцев: качка пальцев по струне, а не
+      // тряска всей ладони (просьба игрока: «вибратор — пальцами»).
+      const vibrato = measureHandVibrato(measurements.fingersY, nowMs, state.vibrato);
       state.filters.height = height.state;
       state.filters.x = x.state;
       state.filters.depth = depth.state;
