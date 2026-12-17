@@ -421,6 +421,30 @@ describe('сессия', () => {
     expect(session.state().channels.get('right.openness')).toBe(0);
   });
 
+  it('два канала складываются в один параметр (режим «сложить»)', () => {
+    const adapter = makeAdapter();
+    const { port, calls } = makePort();
+    const session = createSession({
+      registry: makeRegistry(
+        [adapter],
+        [binding('test.squeeze', 'voice.level'), binding('test.motion', 'voice.level')],
+      ),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    session.handleEvent(axisEvent('test.squeeze', 0.3));
+    const squeezeOnly = calls.filter((call) => call[0] === 'voice.level').at(-1)?.[1] ?? 0;
+
+    session.handleEvent(axisEvent('test.motion', 0.2));
+    const combined = calls.filter((call) => call[0] === 'voice.level').at(-1)?.[1] ?? 0;
+
+    // 0.3 + 0.2 = 0.5: вклады каналов суммируются, а не вытесняют друг
+    // друга — так сжатие кулака и скорость смычка ведут громкость вместе.
+    expect(squeezeOnly).toBeCloseTo(0.3, 6);
+    expect(combined).toBeCloseTo(0.5, 6);
+  });
+
   it('гейт голоса: тихий уровень закрывает ноту в ноль', () => {
     const adapter = makeAdapter();
     const { port, calls } = makePort();

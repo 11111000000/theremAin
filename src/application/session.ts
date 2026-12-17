@@ -26,6 +26,7 @@
  */
 
 import { createBindingEngine } from '~/domain/binding/engine';
+import type { BindingResolution } from '~/domain/binding/engine';
 import { routeActions } from '~/domain/binding/actions';
 import { updateVoiceGate } from '~/domain/audio/envelope';
 import type { VoiceGateState } from '~/domain/audio/envelope';
@@ -49,7 +50,7 @@ import {
 import { emptyMelody, melodyNoteCount, melodyNotesInRange, recordMelodyNote } from '~/domain/melody/loop';
 import type { MelodyLoop } from '~/domain/melody/types';
 import type { LoopPattern } from '~/domain/pattern/types';
-import type { ParamBank, ParamId, SoundPort } from '~/domain/params/types';
+import type { ParamBank, ParamId, ParamSpec, SoundPort } from '~/domain/params/types';
 import { buildTimingReport, gradeTap } from '~/domain/timing/grade';
 import { estimateTempo } from '~/domain/timing/tempo';
 import { detectStyle, styleById, styleGrid } from '~/domain/pattern/style';
@@ -379,6 +380,40 @@ const HIT_TIMES_LIMIT = 12;
 const TEMPO_TRUST_CONFIDENCE = 0.5;
 
 /**
+ * Собрать параметр из вкладов каналов (INPUT-BUS §8).
+ *
+ * Суммирование — в ЕДИНИЦАХ ПАРАМЕТРА, а не в шкале 0…1: у привязки может
+ * быть своё окно (span) высоты, и значение вклада уже отображено в него.
+ * Пересборка из normalized через весь банк возвращала бы высоту окна
+ * банка (52.5 вместо 60.5). Правило прежнее: побеждает высший приоритет;
+ * при равенстве вклады складываются и клипятся диапазоном параметра.
+ */
+const combineContributions = (
+  entries: readonly BindingResolution[],
+  spec: ParamSpec,
+): BindingResolution | null => {
+  const first = entries[0];
+  if (first === undefined) return null;
+  let priority = Number.NEGATIVE_INFINITY;
+  for (const entry of entries) {
+    if (entry.priority > priority) priority = entry.priority;
+  }
+  const winners = entries.filter((entry) => entry.priority === priority);
+  const winner = winners[0];
+  if (winner === undefined) return null;
+  let value = 0;
+  for (const entry of winners) value += entry.value;
+  return {
+    paramId: first.paramId,
+    normalized: winner.normalized,
+    value: Math.min(Math.max(value, spec.min), spec.max),
+    source: winner.source,
+    channel: winner.channel,
+    priority,
+  };
+};
+
+/**
  * Кадр по умолчанию, мс.
  *
  * Вспомогательная величина для браузеров без `requestAnimationFrame`: там
@@ -484,6 +519,16 @@ export const createSession = (deps: {
   const startedSources = new Set<string>();
   const channels = new Map<string, number>();
   const applied = new Map<ParamId, number>();
+  /**
+   * Последний вклад каждого канала в каждый параметр.
+   *
+   * Привязки «сложить» (INPUT-BUS §8.2) живут здесь: сжатие кулака и
+   * скорость правой руки вдвоём ведут громкость, дрожь обеих рук —
+   * вибрато. Движок stateless и видит по одному событию, поэтому сумма
+   * собирается в сессии: пришло событие — обновили вклад его канала и
+   * пересобрали параметр из всех вкладов сразу.
+   */
+  const contributions = new Map<ParamId, Map<string, BindingResolution>>();
   const log: string[] = [];
   const notes: ClosedNote[] = [];
   let note: SessionNote | null = null;
@@ -910,24 +955,42 @@ export const createSession = (deps: {
       if (event.confidence > 0) {
         const resolutions = engine.apply(event, registry.axisRange(event.channel));
         let appliedPitch: number | undefined;
+        const touched = new Set<ParamId>();
         for (const resolution of resolutions) {
-          if (resolution.paramId === 'voice.level') {
+          let perChannel = contributions.get(resolution.paramId);
+          if (perChannel === undefined) {
+            perChannel = new Map();
+            contributions.set(resolution.paramId, perChannel);
+          }
+          perChannel.set(resolution.channel, resolution);
+          touched.add(resolution.paramId);
+        }
+        // Пересобрать из ВСЕХ вкладов сразу: у «сложить» вклады одного
+        // кадра идут вместе (сжатие + скорость), у конфликта побеждает
+        // высший приоритет (INPUT-BUS §8.1).
+        for (const paramId of touched) {
+          const spec = params.get(paramId);
+          if (spec === undefined) continue;
+          const entries = [...(contributions.get(paramId)?.values() ?? [])];
+          const combined = combineContributions(entries, spec);
+          if (combined === null) continue;
+          if (combined.paramId === 'voice.level') {
             // Гейт обновляется ДО решения о значении: громкое событие
             // открывает ноту и звучит сразу, а не со следующего кадра.
-            voiceGate = updateVoiceGate(resolution.value, voiceGate);
+            voiceGate = updateVoiceGate(combined.value, voiceGate);
           }
           // Уровень голоса проходит гейт: закрыт — нота молчит (в ноль),
           // открыт — звучит. Рампы атаки/релиза — в движке.
-          let value = resolution.paramId === 'voice.level' && !voiceGate.open
+          let value = combined.paramId === 'voice.level' && !voiceGate.open
             ? 0
-            : resolution.value;
-          if (resolution.paramId === 'voice.pitch' && deps.scale !== undefined) {
+            : combined.value;
+          if (combined.paramId === 'voice.pitch' && deps.scale !== undefined) {
             // Гриф виолончели: прижатый палец левой руки сдвигает ноту на
             // ступени лада ОТ базовой высоты (левая ближе/дальше). Здесь, а
             // не в привязке: у сдвига нет своего параметра, это поправка к
             // высоте. Опоздание на кадр допустимо: позиция пальца дискретна
             // и меняется редко.
-            if (event.channel === 'left.height') {
+            if (combined.channel === 'left.height') {
               const stopNorm = channels.get('left.stop');
               if (stopNorm !== undefined && stopNorm > 0) {
                 value += fingerStopOffsetMidi(
@@ -943,9 +1006,9 @@ export const createSession = (deps: {
             value = snapMidiStable(value, deps.scale.get(), lastSnappedMidi);
             lastSnappedMidi = value;
           }
-          port.applyParam(resolution.paramId, value);
-          applied.set(resolution.paramId, value);
-          if (resolution.paramId === 'voice.pitch') appliedPitch = value;
+          port.applyParam(paramId, value);
+          applied.set(paramId, value);
+          if (paramId === 'voice.pitch') appliedPitch = value;
         }
         updateNote(event, appliedPitch);
       }
@@ -1112,6 +1175,9 @@ export const createSession = (deps: {
 
   const setBindings = (bindings: readonly Binding[], nextActionBindings?: readonly ActionBinding[]): void => {
     engine = createBindingEngine(bindings, params);
+    // Вклады от старых привязок не должны досуммироваться в новые: после
+    // смены набора параметр собирается заново, с чистого листа.
+    contributions.clear();
     axisBindings = bindings;
     if (nextActionBindings !== undefined) actionBindings = nextActionBindings;
     publishNow();
@@ -1266,6 +1332,7 @@ export const createSession = (deps: {
       port.applyParam(spec.id, spec.default);
       applied.set(spec.id, spec.default);
     }
+    contributions.clear();
     mode = 'idle';
     // Ноты нет: источник выключен, а застывшая нота вводила бы в
     // заблуждение («инструмент помнит последнее, что играли»).

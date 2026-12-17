@@ -98,12 +98,14 @@ const invertedPitchTransform: Transform = {
  *
  * Инверсия живёт здесь, в привязке: адаптер отдаёт физическую раскрытость
  * ладони (1 — раскрыта), а «кулак = громче» — закон инструмента, а не
- * свойство камеры. Мёртвая зона 2% отсекает дрожь трекинга у раскрытой
- * ладони: иначе тишина «шептала» бы от случайного процента раскрытия.
+ * свойство камеры. Кривая экспоненциальная ПОСЛЕ инверсии: слабое сжатие
+ * звучит мягко и тихо, решимость слышна ближе к кулаку — это и есть
+ * «сила игры» (просьба игрока: плавный фейд, а не прямая линия).
+ * Мёртвая зона 2% отсекает дрожь трекинга у раскрытой ладони.
  */
 const squeezeTransform: Transform = {
   invert: true,
-  curve: 'linear',
+  curve: 'exp',
   deadzone: 0.02,
   gain: 1,
   clamp: true,
@@ -111,24 +113,53 @@ const squeezeTransform: Transform = {
 
 /**
  * Яркость от того же сжатия: сильнее сжал — громче И ярче (давление
- * смычка). Отдельная привязка с тем же каналом: у параметров разные
+ * смычка) — и по той же кривой силы игры: мягкая рука звучит тихо и
+ * темно. Отдельная привязка с тем же каналом: у параметров разные
  * приоритеты и усиление. Инверсия обязательна, иначе неподвижный кулак
  * звучал бы громко, но сквозь самый тёмный фильтр — «самый громкий звук»
  * не прозвучал бы.
  */
 const squeezeBrightTransform: Transform = {
   invert: true,
-  curve: 'linear',
+  curve: 'exp',
   deadzone: 0.02,
   gain: 0.55,
   clamp: true,
 };
 
-const vibratoTransform: Transform = {
+/**
+ * Скорость смычка добавляется к громкости (режим «сложить», INPUT-BUS
+ * §8.2): сжатие — сила игры, движение — её движение. Канал сам обнуляется
+ * в покое и на раскрытой ладони, поэтому добавка не звучит «сама по
+ * себе». Усиление < 1: движение подпитывает, а не перекрывает сжатие.
+ */
+const bowSpeedTransform: Transform = {
+  invert: false,
+  curve: 'linear',
+  deadzone: 0.02,
+  gain: 0.6,
+  clamp: true,
+};
+
+/**
+ * Глубина вибрато — «тонко»: дрожь руки не должна тряси́ть ноту на
+ * полтона. Полная шкала вибрато (100 центов) достигается только при
+ * сильной дрожи обеих рук: левая ведёт (0.7), правая подливаёт (0.4),
+ * сумма в движке клипится единицей.
+ */
+const leftVibratoDepthTransform: Transform = {
   invert: false,
   curve: 'linear',
   deadzone: 0,
-  gain: 1,
+  gain: 0.7,
+  clamp: true,
+};
+
+const rightVibratoDepthTransform: Transform = {
+  invert: false,
+  curve: 'linear',
+  deadzone: 0,
+  gain: 0.4,
   clamp: true,
 };
 
@@ -177,18 +208,21 @@ const makeActionBinding = (
  * Привязки виолончели:
  *  - ЛЕВАЯ рука вверх/вниз (left.height) — высота: рука ниже = нота выше
  *    (позиция на грифе виолончели);
- *  - ПРАВАЯ рука СЖАТИЕ (right.openness) — громкость и яркость: сжал
- *    кулак = прижал смычок (громко, ярко), раскрыл ладонь = снял смычок
- *    (тишина), середина = плавный фейд (просьба игрока: громкость —
- *    степенью сжатия правой руки);
- *  - дрожь левой руки — вибрато.
+ *  - ПРАВАЯ рука — сила игры: сжатие (right.openness) — основа громкости
+ *    и яркости (кулак = громко и ярко, ладонь = тишина), скорость
+ *    (right.bowSpeed) добавляется к громкости сверху;
+ *  - дрожь обеих рук (vibratoDepth) — тонкое вибрато, частота задаёт
+ *    левая (правая — запасная, ниже приоритетом).
  */
 const celloBindings = (): readonly Binding[] => [
   makeBinding('camera', 'left.height', 'voice.pitch', HAND_PRIORITY, invertedPitchTransform),
   makeBinding('camera', 'right.openness', 'voice.level', HAND_PRIORITY, squeezeTransform),
+  makeBinding('camera', 'right.bowSpeed', 'voice.level', HAND_PRIORITY, bowSpeedTransform),
   makeBinding('camera', 'right.openness', 'tone.cutoff', DEFAULT_PRIORITY, squeezeBrightTransform),
-  makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, vibratoTransform),
+  makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, leftVibratoDepthTransform),
+  makeBinding('camera', 'right.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, rightVibratoDepthTransform),
   makeBinding('camera', 'left.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
+  makeBinding('camera', 'right.vibratoRate', 'voice.vibratoRate', DEFAULT_PRIORITY, rateTransform),
 ];
 
 /**

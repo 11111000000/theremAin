@@ -14,13 +14,18 @@ describe('смычок: привязки', () => {
     expect(bindings.map((binding) => [binding.channel, binding.target])).toEqual([
       ['left.height', 'voice.pitch'],
       ['right.openness', 'voice.level'],
+      ['right.bowSpeed', 'voice.level'],
       ['right.openness', 'tone.cutoff'],
       ['left.vibratoDepth', 'voice.vibratoDepth'],
+      ['right.vibratoDepth', 'voice.vibratoDepth'],
       ['left.vibratoRate', 'voice.vibratoRate'],
+      ['right.vibratoRate', 'voice.vibratoRate'],
     ]);
     expect(bindings.every((binding) => binding.source === 'camera')).toBe(true);
     // Кулак = громче: инверсия раскрытости — в самой привязке.
     expect(bindings.find((binding) => binding.target === 'voice.level')?.transform.invert).toBe(true);
+    // Сила игры — кривая: слабое сжатие звучит мягко, кулак — решительно.
+    expect(bindings.find((binding) => binding.channel === 'right.openness' && binding.target === 'voice.level')?.transform.curve).toBe('exp');
   });
 
   it('высота без мёртвой зоны, у сжатия мёртвая зона от дрожи трекинга', () => {
@@ -39,7 +44,7 @@ describe('смычок: привязки', () => {
 
     expect(merged.some((binding) => binding.id === 'c')).toBe(true);
     expect(merged.every((binding) => binding.id !== 'a' && binding.id !== 'b')).toBe(true);
-    expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(5);
+    expect(merged.filter((binding) => binding.id.startsWith('cello.'))).toHaveLength(8);
   });
 
   it('подсказки объясняют роли рук', () => {

@@ -321,10 +321,10 @@ MediaPipe Hands даёт 21 точку и, что важнее, `worldLandmarks`
 | `hand.depth` | расстояние по world landmarks | `space.reverb` (накал) |
 | `hand.roll` | угол кисти | `tone.cutoff` |
 | `hand.pinch` | расстояние большой–указательный | триггер перкуссии |
-| `hand.open` | раскрытость пальцев | виолончель: `voice.level`, `tone.cutoff` (инверсия в привязке: кулак = громче и ярче) |
+| `hand.open` | раскрытость пальцев | виолончель: `voice.level`, `tone.cutoff` (инверсия + экспонента силы: кулак = громче и ярче, слабое сжатие — мягко) |
 | `two.hands` | две руки | левая — высота, правая — ритм |
-| `hand.bowSpeed` | сглаженная скорость ладони с гистерезисом; покой = смычок вне струны | — (свободен для своих привязок; виолончель перешла на сжатие кулака) |
-| `hand.vibratoDepth` | дрожь высоты после удаления медленного дрейфа | `voice.vibratoDepth` |
+| `hand.bowSpeed` | сглаженная скорость ладони с гистерезисом; покой = смычок вне струны | виолончель: добавляется к `voice.level` (режим «сложить») |
+| `hand.vibratoDepth` | дрожь высоты после удаления медленного дрейфа | `voice.vibratoDepth` (обе руки: левая 0.7 + правая 0.4 — тонко) |
 | `hand.vibratoRate` | частота периодической дрожи 3…8 Гц | `voice.vibratoRate` |
 
 Лицо (`FaceLandmarker`): наклон головы → `voice.pitch` (как у настоящего
@@ -357,7 +357,7 @@ MediaPipe Hands даёт 21 точку и, что важнее, `worldLandmarks`
 | Профиль | Что внутри |
 |---|---|
 | `Свист` | только микрофон: `mic.pitchFast` → `voice.pitch`, `mic.level` → `voice.level`, `mic.centroid` → `tone.cutoff`, `mic.breath` → `voice.noise`, `mic.vibrato` → `voice.vibratoDepth`, `mic.vibratoRate` → `voice.vibratoRate`; удар → перкуссия появится с M2 |
-| `Виолончель` | только камера: левая `height` → pitch, дрожь → вибрато; правая `openness` (кулак = громче) → level/cutoff; щипок выключен |
+| `Виолончель` | только камера: левая `height` → pitch, дрожь → вибрато (тонко); правая `openness` (сила игры) + `bowSpeed` → level, `openness` → cutoff; щипок выключен |
 | `Телефон` | только движение: tilt → `tone.cutoff`, shake → триггер, yaw → pan |
 | `Пульт` | геймпад: оси → pitch/cutoff, кнопки → шаги сетки |
 | `Пустой` | без привязок — чистый лист для ручной настройки |
