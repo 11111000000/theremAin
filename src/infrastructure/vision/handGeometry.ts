@@ -24,6 +24,15 @@ export type HandMeasurements = {
   readonly height: number;
   /** Центр ладони по горизонтали: 0 — левый край кадра, 1 — правый. */
   readonly palmX: number;
+  /**
+   * Средняя высота кончиков пальцев, доли кадра.
+   *
+   * Вибрато виолончелиста живёт в ПАЛЬЦАХ: они катаются по струне и
+   * колеблются вокруг своей позиции. По средней высоте кончиков (а не по
+   * ладони) эта качка видна отдельно от движения всей руки: медленный
+   * дрейф съедает базовая линия, остаётся быстрая волна пальцев.
+   */
+  readonly fingersY: number;
   /** Видимый размер кисти: 0 — далеко, 1 — вплотную к камере. */
   readonly depth: number;
   /** Раскрытость: 0 — кулак, 1 — раскрытая ладонь. */
@@ -153,12 +162,16 @@ export const measureHand = (
       }
     }
     tipsSpan /= FINGER_TIPS.length;
+    let fingersY = 0;
+    for (const finger of FINGER_TIPS) fingersY += point(landmarks, finger).y;
+    fingersY /= FINGER_TIPS.length;
 
     return {
       // Линейная карта palmY: TOP → 1 (рука вверху), BOTTOM → 0.
       height: clamp01((HEIGHT_BOTTOM_Y - palmY) / (HEIGHT_BOTTOM_Y - HEIGHT_TOP_Y)),
       // X кадра уже 0…1: кламп на случай выхода ладони за край.
       palmX: clamp01(palmX),
+      fingersY,
       depth: clamp01((handSize - DEPTH_MIN) / (DEPTH_MAX - DEPTH_MIN)),
       openness: clamp01((tipsSpan / handSize - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
       pinchDistance: distance2D(thumbTip, indexTip) / handSize,

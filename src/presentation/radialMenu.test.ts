@@ -4,7 +4,7 @@ import { radialMenuLayout } from '~/presentation/radialMenu';
 
 describe('круговое меню', () => {
   it('пункты расходятся по кругу: первый сверху, остальные по часовой', () => {
-    const spots = radialMenuLayout(5);
+    const spots = radialMenuLayout(5, 116);
     expect(spots).toHaveLength(5);
     // Первый — строго сверху от центра кнопки.
     expect(spots[0]).toEqual({ x: 0, y: -116 });
@@ -22,8 +22,9 @@ describe('круговое меню', () => {
     expect(Math.abs(sumY)).toBeLessThan(2);
   });
 
-  it('один пункт не делит круг: он просто сверху', () => {
-    expect(radialMenuLayout(1)).toEqual([{ x: 0, y: -116 }]);
-    expect(radialMenuLayout(0)).toHaveLength(1);
+  it('один пункт не делит круг: он просто сверху; радиус настраивается', () => {
+    expect(radialMenuLayout(1, 116)).toEqual([{ x: 0, y: -116 }]);
+    expect(radialMenuLayout(0, 116)).toHaveLength(1);
+    expect(radialMenuLayout(1, 84)).toEqual([{ x: 0, y: -84 }]);
   });
 });

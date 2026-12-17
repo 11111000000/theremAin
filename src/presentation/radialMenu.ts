@@ -31,8 +31,8 @@ export type RadialMenuItem = {
  */
 export const radialMenuLayout = (
   count: number,
+  radius = 116,
 ): readonly { readonly x: number; readonly y: number }[] => {
-  const radius = 116;
   const spots: { x: number; y: number }[] = [];
   const total = Math.max(count, 1);
   for (let index = 0; index < total; index += 1) {
@@ -77,12 +77,13 @@ export const createRadialMenu = (options: {
   };
 
   const open = (): void => {
-    // Пункты ставятся от центра КНОПКИ: окно любого размера, меню всегда
-    // расходится вокруг того места, куда игрок ткнул.
-    const rect = fab.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const spots = radialMenuLayout(options.items.length);
+    // Пункты расходятся от ЦЕНТРА ЭКРАНА, а не от кнопки: кнопка в углу,
+    // и круг от неё уезжал бы за экран телефона. Радиус — по размеру
+    // окна, чтобы пункты гарантированно влезли.
+    const cx = window.innerWidth / 2;
+    const cy = window.innerHeight / 2;
+    const radius = Math.max(84, Math.min(150, Math.floor(Math.min(window.innerWidth, window.innerHeight) / 2) - 72));
+    const spots = radialMenuLayout(options.items.length, radius);
     ring.replaceChildren(...options.items.map((item, index) => {
       const spot = spots[index] ?? { x: 0, y: 0 };
       const button = document.createElement('button');
@@ -93,8 +94,11 @@ export const createRadialMenu = (options: {
       button.title = item.label;
       button.setAttribute('aria-label', item.label);
       button.innerHTML = iconSvg(item.icon);
-      button.style.left = `${Math.round(cx + spot.x)}px`;
-      button.style.top = `${Math.round(cy + spot.y)}px`;
+      // Страховка: пункт не выходит за экран, даже если круг упёрся.
+      const left = Math.min(Math.max(cx + spot.x, 40), window.innerWidth - 40);
+      const top = Math.min(Math.max(cy + spot.y, 40), window.innerHeight - 40);
+      button.style.left = `${Math.round(left)}px`;
+      button.style.top = `${Math.round(top)}px`;
       button.addEventListener('click', () => {
         close();
         item.action();

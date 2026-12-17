@@ -42,8 +42,9 @@ export const CELLO_PITCH_SPAN = { min: 52, max: 69 } as const;
  *    и яркости (кривая силы: слабое сжатие — тихо и мягко), скорость
  *    (right.bowSpeed) добавляется к громкости; наборы должны совпадать
  *    с реестром;
- *  - ЛЕВАЯ рука вверх-вниз (left.height) — высота;
- *  - дрожь обеих рук — тонкое вибрато, частоту ведёт левая.
+ *  - ЛЕВАЯ рука вверх-вниз (left.height) — высота, качание пальцев —
+ *    тонкое вибрато (правой руке вибрато не досталось: она занята
+ *    громкостью).
  */
 export const celloBindings = (): readonly Binding[] => [
   makeBinding('cello', 'left.height', 'voice.pitch', { invert: true, curve: 'linear', deadzone: 0, gain: 1, clamp: true, span: { ...CELLO_PITCH_SPAN } }, CELLO_PRIORITY),
@@ -51,9 +52,7 @@ export const celloBindings = (): readonly Binding[] => [
   makeBinding('cello', 'right.bowSpeed', 'voice.level', { invert: false, curve: 'linear', deadzone: 0.02, gain: 0.6, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'right.openness', 'tone.cutoff', { invert: true, curve: 'exp', deadzone: 0.02, gain: 0.55, clamp: true }, CELLO_PRIORITY - 25),
   makeBinding('cello', 'left.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 0.7, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.vibratoDepth', 'voice.vibratoDepth', { invert: false, curve: 'linear', deadzone: 0, gain: 0.4, clamp: true }, CELLO_PRIORITY),
   makeBinding('cello', 'left.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY),
-  makeBinding('cello', 'right.vibratoRate', 'voice.vibratoRate', { invert: false, curve: 'linear', deadzone: 0, gain: 1, clamp: true }, CELLO_PRIORITY - 25),
 ];
 
 const makeBinding = (
@@ -83,7 +82,7 @@ export const celloHints = (): readonly string[] => [
   'Правая рука: сжал кулак — громче, раскрыл ладонь — тише.',
   'Движение правой руки подливает громкость.',
   'Левая рука вверх-вниз — высота.',
-  'Дрожь любой руки — тонкое вибрато. Лад над сценой: дискретно или свободно.',
+  'Качание пальцев левой руки — тонкое вибрато. Лад над сценой: дискретно или свободно.',
 ];
 
 /** Портаменто смычка, с: ноты перетекают, а не перескакивают. */

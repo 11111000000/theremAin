@@ -138,6 +138,18 @@ describe('виолончель: от руки до параметра', () => {
     expect(calls.find((call) => call.id === 'voice.vibratoDepth')?.value).toBeGreaterThan(0);
     expect(calls.find((call) => call.id === 'voice.vibratoRate')?.value).toBeCloseTo(5.5, 6);
   });
+
+  it('вибрато — только от левой руки: правая занята громкостью', () => {
+    const { session, calls } = createSpySession();
+
+    session.handleEvent(axisEvent('left.vibratoDepth', 0.5));
+    session.handleEvent(axisEvent('right.vibratoDepth', 0.9));
+
+    // Левая даёт 0.35 (0.5 × 0.7 — тонко); дрожь правой игнорируется:
+    // её тряска путалась под игру громкости (просьба игрока).
+    const depth = calls.filter((call) => call.id === 'voice.vibratoDepth').at(-1)?.value ?? 0;
+    expect(depth).toBeCloseTo(0.35, 2);
+  });
 });
 
 describe('виолончель: всегда в лад', () => {
