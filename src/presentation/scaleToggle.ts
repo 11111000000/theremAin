@@ -73,6 +73,8 @@ export type ScaleToggleOptions = {
 
 export type ScaleToggle = {
   readonly element: HTMLElement;
+  /** Перерисовать чипы: лад сменили не через чипы (например, из меню). */
+  readonly refresh: () => void;
   readonly destroy: () => void;
 };
 
@@ -122,6 +124,7 @@ export const createScaleToggle = (options: ScaleToggleOptions): ScaleToggle => {
 
   return {
     element: root,
+    refresh: render,
     destroy: () => {
       root.replaceChildren();
     },
