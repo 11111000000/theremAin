@@ -871,3 +871,57 @@ body {
 .meters__fill--squeeze {
   background: #7aa2f7;
 }
+
+/* ── Круговое меню: кнопка в углу, пункты расходятся вокруг неё ── */
+.radial {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+}
+
+.radial__fab {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(10, 12, 22, 0.82);
+  color: var(--foreground);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.radial__fab:hover {
+  border-color: rgba(126, 240, 255, 0.6);
+}
+
+.radial__overlay {
+  position: fixed;
+  inset: 0;
+  display: none;
+  background: rgba(5, 8, 16, 0.45);
+}
+
+.radial--open .radial__overlay {
+  display: block;
+}
+
+.radial__item {
+  position: fixed;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(10, 12, 22, 0.94);
+  color: var(--foreground);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.radial__item--active {
+  border-color: rgba(126, 240, 255, 0.8);
+  color: #7ef0ff;
+}

@@ -16,7 +16,12 @@ export type IconName =
   | 'echo'
   | 'play'
   | 'stop'
-  | 'data';
+  | 'data'
+  | 'menu'
+  | 'scale'
+  | 'shrink'
+  | 'expand'
+  | 'clear';
 
 /** Путь иконки: 24×24, stroke, без заливки. */
 const PATHS: Record<IconName, string> = {
@@ -38,6 +43,16 @@ const PATHS: Record<IconName, string> = {
   play: 'M7 4 L20 12 L7 20 z',
   // Остановить: квадрат.
   stop: 'M6 6 h12 v12 h-12 z',
+  // Меню: три точки.
+  menu: 'M12 5 h0.01 M12 12 h0.01 M12 19 h0.01',
+  // Лад: ступени.
+  scale: 'M4 20 h4 v-4 h4 v-4 h4 v-4 h4',
+  // Короче: углы внутрь.
+  shrink: 'M9 4 H4 v5 M15 4 h5 v5 M9 20 H4 v-5 M15 20 h5 v-5',
+  // Длиннее: углы наружу.
+  expand: 'M4 9 V4 h5 M20 9 V4 h-5 M4 15 v5 h5 M20 15 v5 h-5',
+  // Очистить: крест.
+  clear: 'M5 5 L19 19 M19 5 L5 19',
 };
 
 /** SVG-разметка иконки: вставляется в кнопку через innerHTML. */

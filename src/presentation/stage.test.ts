@@ -11,6 +11,7 @@ import {
   spectrumCurve,
   stageLayout,
   stepX,
+  rainbowHue,
 } from '~/presentation/stage';
 import { createRegistry } from '~/application/registry';
 import { createDefaultParamBank } from '~/domain/params/bank';
@@ -50,6 +51,18 @@ const makeState = (overrides: {
 
 describe('сцена', () => {
   const layout = stageLayout(720, 320);
+
+  it('радуга: чем выше нота, тем дальше цвет по спектру', () => {
+    // Окно виолончели E3(52)…A4(69): низ — красный (0°), верх — пурпур (300°).
+    expect(rainbowHue(52)).toBe(0);
+    expect(rainbowHue(60.5)).toBeCloseTo(150, 6);
+    expect(rainbowHue(69)).toBe(300);
+    // Вне окна — по краям радуги, а не мимо шкалы.
+    expect(rainbowHue(40)).toBe(0);
+    expect(rainbowHue(90)).toBe(300);
+    expect(rainbowHue(null)).toBeNull();
+    expect(rainbowHue(undefined)).toBeNull();
+  });
 
   it('раскладка: поле слева, таймлайн справа, без наложения', () => {
     expect(layout.field.x).toBe(0);

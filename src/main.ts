@@ -26,6 +26,7 @@
 import { createRegistry } from '~/application/registry';
 import { loadPitchRange } from '~/application/calibration';
 import { createScaleHolder, loadScaleSetting, saveScaleSetting } from '~/application/scaleSnap';
+import type { ScaleSetting } from '~/domain/audio/scale';
 import { createSession } from '~/application/session';
 import {
   exportProfile,
@@ -48,6 +49,7 @@ import { createHandMeters } from '~/presentation/handMeters';
 import { createRecorder } from '~/application/capture';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { createTonePresets } from '~/presentation/tonePresets';
+import { createRadialMenu } from '~/presentation/radialMenu';
 import { createVibratoToggle, VIBRATO_OFF_VALUES, VIBRATO_ON_VALUES } from '~/presentation/vibratoToggle';
 import { createEchoToggle, echoValues } from '~/presentation/echoToggle';
 import { createStaff } from '~/presentation/staff';
@@ -228,6 +230,54 @@ controls.className = 'controls';
 // Терменвокс — главный режим на камере, и его кнопка должна быть видна
 // сразу, а не в свёрнутом «ещё»: пользователь искал её и не находил.
 const scaleToggle = createScaleToggle({ holder: scaleHolder, save: saveScaleSetting });
+// Круговое меню поверх сцены: экран — визуализация, функции — из кнопки
+// (просьба игрока: «меню не должно мешать картинке»). Лад перебирается
+// по кругу, луп — те же два клика, что у кнопки на сцене.
+const SCALE_CYCLE: readonly ScaleSetting[] = [
+  { kind: 'pentatonic', tonic: 0 },
+  { kind: 'chromatic', tonic: 0 },
+  { kind: 'free', tonic: 0 },
+];
+const radialMenu = createRadialMenu({
+  title: 'Меню инструмента',
+  items: [
+    {
+      icon: 'scale',
+      label: 'Лад: пентатоника → хроматика → свободно',
+      active: () => scaleHolder.get().kind !== 'free',
+      action: () => {
+        const current = scaleHolder.get().kind;
+        const index = SCALE_CYCLE.findIndex((setting) => setting.kind === current);
+        const next = SCALE_CYCLE[(index + 1) % SCALE_CYCLE.length];
+        if (next === undefined) return;
+        const setting = { kind: next.kind, tonic: scaleHolder.get().tonic };
+        scaleHolder.set(setting);
+        saveScaleSetting(setting);
+        scaleToggle.refresh();
+      },
+    },
+    {
+      icon: 'play',
+      label: 'Луп: записать / стоп',
+      active: () => {
+        const rhythm = session.state().rhythm;
+        return rhythm.recording && rhythm.pattern.cycleMs <= 0;
+      },
+      action: () => {
+        const rhythm = session.state().rhythm;
+        if (rhythm.recording && rhythm.pattern.cycleMs <= 0) {
+          session.finishRecording();
+          return;
+        }
+        session.clearLoop();
+        session.setRecording(true);
+      },
+    },
+    { icon: 'shrink', label: 'Цикл короче ×2', action: () => session.setCycleLength(0.5) },
+    { icon: 'expand', label: 'Цикл длиннее ×2', action: () => session.setCycleLength(2) },
+    { icon: 'clear', label: 'Очистить луп', action: () => session.clearLoop() },
+  ],
+});
 // Вибрато «как на скрипке»: один тап — плавная модуляция включена.
 const vibratoToggle = createVibratoToggle({
   onApply: (on) => {
@@ -336,6 +386,8 @@ const root = document.querySelector<HTMLElement>('#app');
 
 if (root !== null) {
   root.append(shell.element);
+  // Меню живёт поверх всего окна: fixed-позиция не зависит от каркаса.
+  root.append(radialMenu.element);
 } else {
   showProblem('Страница сломана: нет #app, приложению некуда встать.');
 }
