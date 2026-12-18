@@ -40,7 +40,6 @@ import { DEFAULT_PARAM_SPECS, createDefaultParamBank } from '~/domain/params/ban
 import type { SoundPort } from '~/domain/params/types';
 import { createAudioEngine } from '~/infrastructure/audio/engine';
 import type { AudioEngine } from '~/infrastructure/audio/engine';
-import { createHud } from '~/presentation/hud';
 import { createBindingsEditor } from '~/presentation/bindings';
 import { createCelloPanel } from '~/presentation/theremin';
 import { createSourceButtons } from '~/presentation/sourceButtons';
@@ -56,7 +55,6 @@ import { echoValues } from '~/presentation/echoToggle';
 import { createStaff } from '~/presentation/staff';
 import { createPiano } from '~/presentation/piano';
 import { pulseHaptic } from '~/infrastructure/haptics';
-import { createFirstHint } from '~/presentation/onboarding';
 import { createStage } from '~/presentation/stage';
 import { createShell } from '~/presentation/shell';
 
@@ -162,12 +160,6 @@ const wakeAudio = (): void => {
   void engine.resume();
 };
 
-const hud = createHud({
-  session,
-  // Статус звука: браузер может не дать контексту звучать без жеста, и
-  // человек должен видеть это как подсказку, а не как поломку.
-  audioStatus: () => engine?.status() ?? 'suspended',
-});
 
 const bindingsEditor = createBindingsEditor({
   session,
@@ -256,11 +248,25 @@ session.subscribe(() => {
   staff.render();
   piano.render();
 });
-const stage = createStage({ session, registry, params, getSpectrum, scale: () => scaleHolder.get(), chords: { toggle: chordsToggle, state: () => chordsOn } });
+const PATTERN_LABELS: Record<string, string> = { up: '↑', down: '↓', pingpong: '↕' };
+const stage = createStage({
+  session,
+  registry,
+  params,
+  getSpectrum,
+  scale: () => scaleHolder.get(),
+  chords: {
+    toggle: chordsToggle,
+    state: () => chordsOn,
+    cyclePattern: () => {
+      const pattern = chordsArp.cyclePattern();
+      return PATTERN_LABELS[pattern] ?? '↑';
+    },
+  },
+});
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
 
-const firstHint = createFirstHint({ session });
 
 /**
  * Управление в одной карточке: подсказка, индикатор, кнопки источников и
@@ -452,7 +458,8 @@ const dataButton = createIconButton({
 });
 // На экране остаётся только игра: подсказка, индикатор, старт и сцена.
 // Все функции — в круговом меню; диагностика, MIDI и смычок — в «ещё».
-controls.append(startButton, hud.element, firstHint.element, problem);
+// Верх — только кнопка включения: визуализация занимает весь экран.
+controls.append(startButton, problem);
 
 /**
  * Экран: СЦЕНА — главное (визуализация рук и звука), под ней старт.

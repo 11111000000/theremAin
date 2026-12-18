@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createChordsArp } from '~/application/chordsArp';
+import { arpIndex, createChordsArp } from '~/application/chordsArp';
 
 describe('арпеджио аккордов', () => {
   afterEach(() => {
@@ -66,5 +66,31 @@ describe('арпеджио аккордов', () => {
     arp.setEnabled(true);
     vi.advanceTimersByTime(1000);
     expect(played).toEqual([]);
+  });
+});
+
+describe('рисунок арпеджио', () => {
+  it('вверх: по кругу с корня', () => {
+    expect(arpIndex('up', 0, 3)).toBe(0);
+    expect(arpIndex('up', 2, 3)).toBe(2);
+    expect(arpIndex('up', 3, 3)).toBe(0);
+  });
+
+  it('вниз: с вершины', () => {
+    expect(arpIndex('down', 0, 3)).toBe(2);
+    expect(arpIndex('down', 2, 3)).toBe(0);
+    expect(arpIndex('down', 3, 3)).toBe(2);
+  });
+
+  it('маятник: 0,1,2,1,0,1…', () => {
+    expect([0, 1, 2, 3, 4, 5].map((step) => arpIndex('pingpong', step, 3))).toEqual([0, 1, 2, 1, 0, 1]);
+  });
+
+  it('cyclePattern идёт по кругу: вверх → вниз → маятник', () => {
+    const arp = createChordsArp({ port: { playHarmony: () => undefined, releaseHarmony: () => undefined } });
+    expect(arp.state().pattern).toBe('up');
+    expect(arp.cyclePattern()).toBe('down');
+    expect(arp.cyclePattern()).toBe('pingpong');
+    expect(arp.cyclePattern()).toBe('up');
   });
 });
