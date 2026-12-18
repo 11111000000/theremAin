@@ -35,6 +35,8 @@ import { centsFromMidi } from '~/domain/audio/noteMath';
 import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
 import { CELLO_PITCH_SPAN } from '~/presentation/theremin';
 import { HAND_EDGES } from '~/presentation/cameraPanel';
+import { chordDegreeFor, chordSectorCount } from '~/domain/harmony/scaleChords';
+import type { ScaleSetting } from '~/domain/audio/scale';
 
 /** Логический размер сцены, px. */
 export const STAGE_WIDTH = 720;
@@ -231,6 +233,8 @@ export type StageOptions = {
     readonly toggle: () => boolean;
     readonly state: () => boolean;
   };
+  /** Живой лад: колесо аккордов рисуется по его ступеням. */
+  readonly scale?: () => ScaleSetting;
 };
 
 /**
@@ -279,6 +283,9 @@ export type Stage = {
   readonly element: HTMLElement;
   readonly destroy: () => void;
 };
+
+/** Римские цифры ступеней: подписи секторов колеса аккордов. */
+const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
 
 /** Палитра сцены: космос — глубокий фон, свет — акценты. */
 const COLOR_FIELD = 'rgba(10, 12, 22, 0.62)';
@@ -480,6 +487,49 @@ root.append(canvas, controls, patchBox, caption);
         ctx.lineTo((1 - pb.x) * width, pb.y * height);
       }
       ctx.stroke();
+    }
+
+    // ── Колесо аккордов: в каком секторе правая рука ────────────────
+    if (options.chords?.state() === true && options.scale !== undefined) {
+      const setting = options.scale();
+      const sectors = chordSectorCount(setting);
+      if (sectors > 0) {
+        const cx = width / 2;
+        const cy = height / 2;
+        const radius = Math.min(width, height) / 2 - 6;
+        // Границы секторов: тоника вверху, по часовой — как в домене.
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
+        ctx.lineWidth = 1;
+        for (let i = 0; i < sectors; i += 1) {
+          const angle = -Math.PI / 2 + (i / sectors) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius);
+          ctx.stroke();
+        }
+        // Активный сектор подсвечен, подпись ступени — на колесе.
+        const rightX = state.channels.get('right.x') ?? 0.5;
+        const rightY = state.channels.get('right.height') ?? 0.5;
+        const degree = chordDegreeFor(rightX, rightY, setting);
+        const from = -Math.PI / 2 + (degree / sectors) * Math.PI * 2;
+        const to = from + (Math.PI * 2) / sectors;
+        ctx.fillStyle = 'rgba(126, 240, 255, 0.09)';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.arc(cx, cy, radius, from, to);
+        ctx.closePath();
+        ctx.fill();
+        ctx.font = '600 12px system-ui, sans-serif';
+        for (let i = 0; i < sectors; i += 1) {
+          const mid = -Math.PI / 2 + ((i + 0.5) / sectors) * Math.PI * 2;
+          const active = i === degree;
+          ctx.fillStyle = active ? COLOR_VOICE : 'rgba(158, 178, 204, 0.45)';
+          const label = ROMAN_NUMERALS[i] ?? String(i + 1);
+          ctx.fillText(label, cx + Math.cos(mid) * radius * 0.72 - 8, cy + Math.sin(mid) * radius * 0.72 + 4);
+        }
+        ctx.fillStyle = COLOR_MUTED;
+        ctx.font = '11px system-ui, sans-serif';
+      }
     }
 
     // ── Поле высоты ──────────────────────────────────────────────────
