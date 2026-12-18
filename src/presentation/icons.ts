@@ -22,7 +22,8 @@ export type IconName =
   | 'shrink'
   | 'expand'
   | 'clear'
-  | 'cube';
+  | 'cube'
+  | 'arp';
 
 /** Путь иконки: 24×24, stroke, без заливки. */
 const PATHS: Record<IconName, string> = {
@@ -56,6 +57,8 @@ const PATHS: Record<IconName, string> = {
   clear: 'M5 5 L19 19 M19 5 L5 19',
   // 3D: куб.
   cube: 'M12 3 L21 8 v8 L12 21 L3 16 V8 z M12 12 L21 8 M12 12 L3 8 M12 12 v9',
+  // Арпеджио: восходящие ноты.
+  arp: 'M4 19 h4 M9 14 h4 M14 9 h4 M4 19 L14 9 M18 5 h0.01',
 };
 
 /** SVG-разметка иконки: вставляется в кнопку через innerHTML. */

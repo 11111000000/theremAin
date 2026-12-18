@@ -34,6 +34,7 @@ import { stepDurationMs } from '~/domain/grid/quantize';
 import { centsFromMidi } from '~/domain/audio/noteMath';
 import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
 import { CELLO_PITCH_SPAN } from '~/presentation/theremin';
+import { HAND_EDGES } from '~/presentation/cameraPanel';
 
 /** Логический размер сцены, px. */
 export const STAGE_WIDTH = 720;
@@ -225,6 +226,11 @@ export type StageOptions = {
   readonly getSpectrum?: () => readonly number[] | null;
   /** Текущий корень баса: в чём он сейчас играет. */
   readonly bass?: { readonly state: () => { readonly rootMidi: number | null } };
+  /** Аккорды-арпеджио: тумблер на кнопке сцены. */
+  readonly chords?: {
+    readonly toggle: () => boolean;
+    readonly state: () => boolean;
+  };
 };
 
 /**
@@ -334,6 +340,20 @@ export const createStage = (options: StageOptions): Stage => {
     session.setCycleLength(2);
   });
 
+  // Аккорды-арпеджио: тумблер рядом с лупом — включается одним тапом.
+  const chordsButton = document.createElement('button');
+  chordsButton.className = 'stage__button';
+  chordsButton.type = 'button';
+  chordsButton.textContent = 'Аккорды: выкл';
+  chordsButton.addEventListener('click', () => {
+    const on = options.chords?.toggle() ?? false;
+    chordsButton.textContent = on ? 'Аккорды: вкл' : 'Аккорды: выкл';
+    chordsButton.classList.toggle('stage__button--recording', on);
+  });
+  if (options.chords !== undefined) {
+    chordsButton.textContent = options.chords.state() ? 'Аккорды: вкл' : 'Аккорды: выкл';
+  }
+
   const clearButton = document.createElement('button');
   clearButton.className = 'stage__button';
   clearButton.type = 'button';
@@ -342,7 +362,7 @@ export const createStage = (options: StageOptions): Stage => {
     session.clearLoop();
   });
 
-  controls.append(recordButton, shorterButton, longerButton, clearButton);
+  controls.append(recordButton, chordsButton, shorterButton, longerButton, clearButton);
 
   const caption = document.createElement('div');
   caption.className = 'stage__caption';
@@ -351,7 +371,14 @@ export const createStage = (options: StageOptions): Stage => {
   const patch = document.createElement('div');
   patch.className = 'patch';
 
-  root.append(canvas, controls, caption, patch);
+  // Патч — второстепенное: сворачивается, чтобы кнопки и сцена не
+// уезжали за экран (просьба игрока: «кнопки улетают вниз»).
+const patchBox = document.createElement('details');
+patchBox.className = 'stage__patch';
+const patchSummary = document.createElement('summary');
+patchSummary.textContent = 'Патч: что на что';
+patchBox.append(patchSummary, patch);
+root.append(canvas, controls, patchBox, caption);
 
   const ctx = canvas.getContext('2d');
   const scale = registry.axisScale('mic.pitch');
@@ -431,6 +458,29 @@ export const createStage = (options: StageOptions): Stage => {
     ctx.fillRect(field.x, field.y, field.width, field.height);
     ctx.fillStyle = COLOR_TIMELINE;
     ctx.fillRect(timeline.x, timeline.y, timeline.width, timeline.height);
+
+    // ── Руки по фону: скелет просвечивает за визуализацией ─────────
+    // Позиция ладоней зеркалится (фронтальная камера), линии — тенью,
+    // чтобы поле оставалось главным. Отдельного блока «руки» больше нет:
+    // фон показывает, где руки и что видит камера.
+    for (const [channel, color] of [
+      ['hand.points', 'rgba(126, 240, 255, 0.15)'],
+      ['left.points', 'rgba(255, 196, 107, 0.13)'],
+    ] as const) {
+      const pts = state.points.get(channel);
+      if (pts === undefined || pts.length < 21) continue;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const [a, b] of HAND_EDGES) {
+        const pa = pts[a];
+        const pb = pts[b];
+        if (pa === undefined || pb === undefined) continue;
+        ctx.moveTo((1 - pa.x) * width, pa.y * height);
+        ctx.lineTo((1 - pb.x) * width, pb.y * height);
+      }
+      ctx.stroke();
+    }
 
     // ── Поле высоты ──────────────────────────────────────────────────
     ctx.strokeStyle = 'rgba(126, 240, 255, 0.10)';

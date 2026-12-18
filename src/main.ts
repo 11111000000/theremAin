@@ -46,6 +46,8 @@ import { createCelloPanel } from '~/presentation/theremin';
 import { createSourceButtons } from '~/presentation/sourceButtons';
 import { createIconButton, iconSvg } from '~/presentation/icons';
 import { createRecorder } from '~/application/capture';
+import { createChordsArp } from '~/application/chordsArp';
+import { chordForPosition } from '~/domain/harmony/scaleChords';
 import { createScaleToggle } from '~/presentation/scaleToggle';
 import { TONE_PRESETS } from '~/presentation/tonePresets';
 import { createRadialMenu } from '~/presentation/radialMenu';
@@ -188,6 +190,29 @@ const bindingsEditor = createBindingsEditor({
  */
 const celloPanel = createCelloPanel({ session, port, onStart: wakeAudio });
 /**
+ * Аккорды-арпеджио: правая рука по квадрантам кадра выбирает аккорд
+ * (внизу-слева тоника, влево-вверх субдоминант, вправо-вниз доминант,
+ * вправо-вверх относительный), и арпеджио подыгрывает мелодии голосом
+ * гармонии. Включается кнопкой на сцене и пунктом меню.
+ */
+const chordsArp = createChordsArp({ port });
+let chordsOn = false;
+const setChords = (on: boolean): void => {
+  chordsOn = on;
+  chordsArp.setEnabled(on);
+};
+const chordsToggle = (): boolean => {
+  setChords(!chordsOn);
+  return chordsOn;
+};
+session.subscribe(() => {
+  if (!chordsOn) return;
+  const channels = session.state().channels;
+  const x = channels.get('right.x') ?? 0.5;
+  const y = channels.get('right.height') ?? 0.5;
+  chordsArp.setChord(chordForPosition(x, y, scaleHolder.get()));
+});
+/**
  * Живой спектр терменвокса: буфер анализатора шины.
  *
  * Анализатор появляется вместе с движком (движок создаётся лениво), и до
@@ -211,7 +236,7 @@ session.subscribe(() => {
   staff.render();
   piano.render();
 });
-const stage = createStage({ session, registry, params, getSpectrum });
+const stage = createStage({ session, registry, params, getSpectrum, chords: { toggle: chordsToggle, state: () => chordsOn } });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
 
@@ -257,6 +282,12 @@ const radialMenu = createRadialMenu({
         wakeAudio();
         void session.startSource('camera');
       },
+    },
+    {
+      icon: 'arp',
+      label: 'Аккорды',
+      active: () => chordsOn,
+      action: () => setChords(!chordsOn),
     },
     {
       icon: 'vibrato',
