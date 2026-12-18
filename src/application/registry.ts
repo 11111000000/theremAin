@@ -128,24 +128,10 @@ const squeezeBrightTransform: Transform = {
 };
 
 /**
- * Скорость смычка добавляется к громкости (режим «сложить», INPUT-BUS
- * §8.2): сжатие — сила игры, движение — её движение. Канал сам обнуляется
- * в покое и на раскрытой ладони, поэтому добавка не звучит «сама по
- * себе». Усиление < 1: движение подпитывает, а не перекрывает сжатие.
+ * Глубина вибрато — «тонко»: качание пальца правой руки не должно
+ * трясти ноту на полтона. Единица шкалы = 70% полной глубины.
  */
-const bowSpeedTransform: Transform = {
-  invert: false,
-  curve: 'linear',
-  deadzone: 0.02,
-  gain: 0.6,
-  clamp: true,
-};
-
-/**
- * Глубина вибрато — «тонко»: качание пальцев левой руки не должно трясти
- * ноту на полтона. Единица шкалы = 70% полной глубины (100 центов).
- */
-const leftVibratoDepthTransform: Transform = {
+const vibratoDepthTransform: Transform = {
   invert: false,
   curve: 'linear',
   deadzone: 0,
@@ -195,23 +181,22 @@ const makeActionBinding = (
 });
 
 /**
- * Привязки виолончели:
- *  - ЛЕВАЯ рука вверх/вниз (left.height) — высота: рука ниже = нота выше
- *    (позиция на грифе виолончели);
- *  - ПРАВАЯ рука — сила игры: сжатие (right.openness) — основа громкости
- *    и яркости (кулак = громко и ярко, ладонь = тишина), скорость
- *    (right.bowSpeed) добавляется к громкости сверху;
- *  - качание пальцев ЛЕВОЙ руки (vibratoDepth) — тонкое вибрато; правой
- *    руке вибрато не досталось: она занята громкостью, и её дрожь
- *    путалась под руку (просьба игрока).
+ * Привязки виолончели (просьба игрока: руки поменялись ролями):
+ *  - ПРАВАЯ рука — МЕЛОДИЯ: вверх/вниз (right.height) — высота, качание
+ *    пальца (right.vibrato) — вибрато, сжатие кулака (right.openness) —
+ *    громкость и яркость своей ноты;
+ *  - ЛЕВАЯ рука — АККОРДЫ: положение (колесо секторов, смещено влево) —
+ *    выбор аккорда, сжатие (left.openness) — громкость арпеджио
+ *    (mix.harmony). Положение в аккорды превращает session, не привязка:
+ *    аккорд — не параметр, а набор нот.
  */
 const celloBindings = (): readonly Binding[] => [
-  makeBinding('camera', 'left.height', 'voice.pitch', HAND_PRIORITY, invertedPitchTransform),
+  makeBinding('camera', 'right.height', 'voice.pitch', HAND_PRIORITY, invertedPitchTransform),
   makeBinding('camera', 'right.openness', 'voice.level', HAND_PRIORITY, squeezeTransform),
-  makeBinding('camera', 'right.bowSpeed', 'voice.level', HAND_PRIORITY, bowSpeedTransform),
   makeBinding('camera', 'right.openness', 'tone.cutoff', DEFAULT_PRIORITY, squeezeBrightTransform),
-  makeBinding('camera', 'left.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, leftVibratoDepthTransform),
-  makeBinding('camera', 'left.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
+  makeBinding('camera', 'right.vibratoDepth', 'voice.vibratoDepth', HAND_PRIORITY, vibratoDepthTransform),
+  makeBinding('camera', 'right.vibratoRate', 'voice.vibratoRate', HAND_PRIORITY, rateTransform),
+  makeBinding('camera', 'left.openness', 'mix.harmony', DEFAULT_PRIORITY, squeezeTransform),
 ];
 
 /**

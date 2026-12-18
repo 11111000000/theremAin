@@ -208,9 +208,29 @@ const chordsToggle = (): boolean => {
 session.subscribe(() => {
   if (!chordsOn) return;
   const channels = session.state().channels;
-  const x = channels.get('right.x') ?? 0.5;
-  const y = channels.get('right.height') ?? 0.5;
+  const x = channels.get('left.x') ?? 0.5;
+  const y = channels.get('left.height') ?? 0.5;
   chordsArp.setChord(chordForPosition(x, y, scaleHolder.get()));
+});
+
+/**
+ * Жест октавы: глубина ЛЕВОЙ руки. Прижал к камере — +1 октава, отдали
+ * дальше — −1, средняя зона — обычный этаж. Зоны с гистерезисом: у
+ * границы этаж не мигает. Кнопки меню — ручной запас.
+ */
+const OCTAVE_ZONE_ON = 0.78;
+const OCTAVE_ZONE_OFF = 0.66;
+const OCTAVE_LOW_ON = 0.22;
+const OCTAVE_LOW_OFF = 0.34;
+let octaveZone: 0 | 1 | -1 = 0;
+session.subscribe(() => {
+  const depth = session.state().channels.get('left.depth');
+  if (depth === undefined || !Number.isFinite(depth)) return;
+  if (octaveZone === 0 && depth > OCTAVE_ZONE_ON) octaveZone = 1;
+  else if (octaveZone === 1 && depth < OCTAVE_ZONE_OFF) octaveZone = 0;
+  else if (octaveZone === 0 && depth < OCTAVE_LOW_ON) octaveZone = -1;
+  else if (octaveZone === -1 && depth > OCTAVE_LOW_OFF) octaveZone = 0;
+  if (session.octave() !== octaveZone) session.shiftOctave(octaveZone - session.octave());
 });
 /**
  * Живой спектр терменвокса: буфер анализатора шины.
@@ -288,6 +308,18 @@ const radialMenu = createRadialMenu({
       label: 'Аккорды',
       active: () => chordsOn,
       action: () => setChords(!chordsOn),
+    },
+    {
+      icon: 'expand',
+      label: 'Октава +1',
+      active: () => session.octave() > 0,
+      action: () => session.shiftOctave(1),
+    },
+    {
+      icon: 'shrink',
+      label: 'Октава −1',
+      active: () => session.octave() < 0,
+      action: () => session.shiftOctave(-1),
     },
     {
       icon: 'vibrato',

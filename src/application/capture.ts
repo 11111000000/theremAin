@@ -2,10 +2,10 @@
  * Запись данных рук: кольцевой журнал того, что видит система.
  *
  * Зачем: наладить инструмент «по ощущениям» нельзя — нужен журнал кадров
- * (высота левой руки, раскрытость и скорость правой = громкость, прижатый
- * палец, итоговая нота), который игрок скачивает и присылает на разбор.
- * По журналу видно ЧИСЛАМИ: доходит ли сжатие кулака до инструмента,
- * добавляет ли движение громкость, где прилипание съедает смену ноты.
+ * (высота правой руки = нота, качание пальца = бенд, раскрытость левой =
+ * громкость аккордов, итоговая нота), который игрок скачивает и
+ * присылает на разбор. По журналу видно ЧИСЛАМИ: доходит ли сжатие до
+ * инструмента, где прилипание съедает смену ноты.
  *
  * Чистый класс без DOM и без таймеров: сэмплирует приложение (раз в
  * публикацию состояния), время приходит аргументом. Экспорт — JSON-строка.
@@ -21,16 +21,16 @@ export const MAX_SAMPLES = 2000;
 export type CaptureSample = {
   /** Мс от старта записи. */
   readonly tMs: number;
-  /** Высота левой руки, 0…1. */
-  readonly leftHeight: number;
-  /** Прижатый палец левой руки, 0…4. */
-  readonly leftStop: number;
-  /** Раскрытость правой ладони, 0…1 (0 — кулак, 1 — раскрыта). */
-  readonly rightOpenness: number;
-  /** Скорость смычка правой руки, 0…1 (добавка к громкости). */
-  readonly rightSpeed: number;
-  /** Горизонталь правой руки, 0…1. */
-  readonly rightX: number;
+  /** Высота правой руки, 0…1 (это нота). */
+  readonly rightHeight: number;
+  /** Прижатый палец правой руки, 0…4. */
+  readonly rightStop: number;
+  /** Качание пальца правой руки, рад (бенд до зажима). */
+  readonly rightBend: number;
+  /** Раскрытость левой ладони, 0…1 (это громкость аккордов). */
+  readonly leftOpenness: number;
+  /** Горизонталь левой руки, 0…1 (колесо аккордов). */
+  readonly leftX: number;
   /** Итоговая нота (после лада), MIDI; null — ноты нет. */
   readonly pitch: number | null;
 };
@@ -88,11 +88,11 @@ export const createRecorder = (options?: {
 
       samples.push({
         tMs: Math.round(nowMs - startMs),
-        leftHeight: num('left.height'),
-        leftStop: num('left.stop') * 4,
-        rightOpenness: num('right.openness'),
-        rightSpeed: num('right.bowSpeed'),
-        rightX: num('right.x'),
+        rightHeight: num('right.height'),
+        rightStop: num('right.stop') * 4,
+        rightBend: num('right.bend'),
+        leftOpenness: num('left.openness'),
+        leftX: num('left.x'),
         pitch: pitch !== null && Number.isFinite(pitch) ? Math.round(pitch * 100) / 100 : null,
       });
       if (samples.length > max) samples.splice(0, samples.length - max);

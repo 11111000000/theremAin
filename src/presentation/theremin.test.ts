@@ -47,9 +47,9 @@ describe('смычок: привязки', () => {
 
   it('подсказки объясняют роли рук', () => {
     const hints = celloHints().join(' ');
-    expect(hints).toContain('сжал кулак');
-    expect(hints).toContain('громче');
     expect(hints).toContain('высота');
+    expect(hints).toContain('вибрато');
+    expect(hints).toContain('аккорды');
   });
 });
 

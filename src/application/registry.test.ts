@@ -18,12 +18,12 @@ const EXPECTED_BINDINGS: readonly {
   readonly curve: string;
   readonly gain: number;
 }[] = [
-  { channel: 'left.height', target: 'voice.pitch', priority: 30, deadzone: 0, invert: true, curve: 'linear', gain: 1 },
+  { channel: 'right.height', target: 'voice.pitch', priority: 30, deadzone: 0, invert: true, curve: 'linear', gain: 1 },
   { channel: 'right.openness', target: 'voice.level', priority: 30, deadzone: 0.02, invert: true, curve: 'exp', gain: 1 },
-  { channel: 'right.bowSpeed', target: 'voice.level', priority: 30, deadzone: 0.02, invert: false, curve: 'linear', gain: 0.6 },
   { channel: 'right.openness', target: 'tone.cutoff', priority: 5, deadzone: 0.02, invert: true, curve: 'exp', gain: 0.55 },
-  { channel: 'left.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0, invert: false, curve: 'linear', gain: 0.7 },
-  { channel: 'left.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0, invert: false, curve: 'linear', gain: 1 },
+  { channel: 'right.vibratoDepth', target: 'voice.vibratoDepth', priority: 30, deadzone: 0, invert: false, curve: 'linear', gain: 0.7 },
+  { channel: 'right.vibratoRate', target: 'voice.vibratoRate', priority: 30, deadzone: 0, invert: false, curve: 'linear', gain: 1 },
+  { channel: 'left.openness', target: 'mix.harmony', priority: 5, deadzone: 0.02, invert: true, curve: 'exp', gain: 1 },
 ];
 
 describe('реестр виолончели', () => {

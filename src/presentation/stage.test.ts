@@ -145,7 +145,7 @@ describe('патч источник → параметр', () => {
   it('строки патча строятся по включённым привязкам', () => {
     const rows = patchRows(registry, params, new Map());
     expect(rows.length).toBeGreaterThan(0);
-    const pitch = rows.find((row) => row.from === 'left.height');
+    const pitch = rows.find((row) => row.from === 'right.height');
     expect(pitch?.to).toBe('Высота голоса');
     expect(pitch?.isAction).toBe(false);
   });
@@ -153,7 +153,7 @@ describe('патч источник → параметр', () => {
   it('живое значение параметра попадает в строку', () => {
     // value = 56.82 — текущее значение параметра высоты (MIDI).
     const rows = patchRows(registry, params, new Map([['voice.pitch', 56.82]]));
-    expect(rows.find((row) => row.from === 'left.height')?.value).toBeCloseTo(56.82, 6);
+    expect(rows.find((row) => row.from === 'right.height')?.value).toBeCloseTo(56.82, 6);
     expect(rows.find((row) => row.from === 'right.openness')?.value).toBeNull();
   });
 

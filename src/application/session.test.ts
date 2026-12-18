@@ -844,7 +844,7 @@ describe('сессия: ось терменвокса по-настоящему'
     // → нормализованная 0.5 → середина окна 60.5.
     const expected = 60.5;
 
-    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
+    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
 
     const note = session.state().note;
     expect(note?.midi).toBeCloseTo(expected, 9);
@@ -859,8 +859,8 @@ describe('сессия: ось терменвокса по-настоящему'
       params: createDefaultParamBank(),
     });
 
-    session.handleEvent(axisEvent('left.height', 0.5, 'camera'));
-    session.handleEvent(axisEvent('left.height', 0, 'camera', 0));
+    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
+    session.handleEvent(axisEvent('right.height', 0, 'camera', 0));
 
     expect(session.state().note).toBeNull();
   });
