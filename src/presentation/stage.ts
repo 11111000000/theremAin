@@ -552,7 +552,8 @@ root.append(canvas, controls, patchBox, caption);
         // границы сектора осталось дойти. Сырой центр колеса 0.7, плечо
         // 0.35 кадра до обода.
         const dotScale = radius / 0.35;
-        const dotX = cx + (leftX - CHORD_CENTER_X) * dotScale;
+        // Зеркально: точка движется в ту же сторону, что и рука на экране.
+        const dotX = cx - (leftX - CHORD_CENTER_X) * dotScale;
         const dotY = cy - (leftY - 0.5) * dotScale;
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
         ctx.lineWidth = 1.5;

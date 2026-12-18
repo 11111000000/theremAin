@@ -206,9 +206,9 @@ session.subscribe(() => {
 });
 
 /**
- * Жест октавы: глубина ЛЕВОЙ руки. Прижал к камере — +1 октава, отдали
- * дальше — −1, средняя зона — обычный этаж. Зоны с гистерезисом: у
- * границы этаж не мигает. Кнопки меню — ручной запас.
+ * Жест октавы: глубина ПРАВОЙ руки. Приблизил правую руку к камере —
+ * +1 октава, отдали — −1, средняя зона — обычный этаж. Зоны с
+ * гистерезисом: у границы этаж не мигает. Кнопки меню — ручной запас.
  */
 const OCTAVE_ZONE_ON = 0.78;
 const OCTAVE_ZONE_OFF = 0.66;
@@ -216,7 +216,7 @@ const OCTAVE_LOW_ON = 0.22;
 const OCTAVE_LOW_OFF = 0.34;
 let octaveZone: 0 | 1 | -1 = 0;
 session.subscribe(() => {
-  const depth = session.state().channels.get('left.depth');
+  const depth = session.state().channels.get('right.depth');
   if (depth === undefined || !Number.isFinite(depth)) return;
   if (octaveZone === 0 && depth > OCTAVE_ZONE_ON) octaveZone = 1;
   else if (octaveZone === 1 && depth < OCTAVE_ZONE_OFF) octaveZone = 0;
