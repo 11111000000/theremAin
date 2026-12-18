@@ -150,6 +150,22 @@ describe('виолончель: от руки до параметра', () => {
     const depth = calls.filter((call) => call.id === 'voice.vibratoDepth').at(-1)?.value ?? 0;
     expect(depth).toBeCloseTo(0.35, 2);
   });
+
+  it('изгиб прижатого пальца даёт бенд поверх прилипшей ноты', () => {
+    const { session, calls } = createSpySession(createScaleHolder({ kind: 'pentatonic', tonic: 0 }));
+
+    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    expect(calls.filter((call) => call.id === 'voice.pitch').at(-1)?.value).toBe(67);
+
+    // Изгиб на пол-шкалы = +1 полутон: бенд живёт ПОСЛЕ прилипания, лад
+    // его не съедает. Вибрато поверх — «двойное бенд».
+    session.handleEvent(axisEvent('left.bend', 0.5));
+    expect(calls.filter((call) => call.id === 'voice.pitch').at(-1)?.value).toBe(68);
+
+    // Палец вернулся — нота вернулась в гриф.
+    session.handleEvent(axisEvent('left.bend', 0));
+    expect(calls.filter((call) => call.id === 'voice.pitch').at(-1)?.value).toBe(67);
+  });
 });
 
 describe('виолончель: всегда в лад', () => {

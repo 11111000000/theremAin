@@ -92,6 +92,17 @@ describe('measureHand', () => {
     expect(open?.openness).toBe(1);
   });
 
+  it('изгиб прижатого пальца даёт шкалу бенда', () => {
+    // В фикстуре «изгиб» — это отношение кончик-запястье у прижатого
+    // пальца: 0.9 = прогиб на пол-шкалы (1.1 прижат → 0.7 согнут до
+    // упора).
+    const half = measureHand(makeHand({ tipsSpanRatio: 0.9 }));
+    expect(half?.bend).toBeCloseTo(0.5, 2);
+    // Палец не прижат — бенда нет.
+    const open = measureHand(makeHand({ tipsSpanRatio: 1.7 }));
+    expect(open?.bend).toBe(0);
+  });
+
   it('щипок: сомкнутые большой и указатель — дистанция близка к нулю', () => {
     // Нормированный зазор = pinchRatio·0.5.
     const pinched = measureHand(makeHand({ pinchRatio: 0.2 }));

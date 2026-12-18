@@ -41,6 +41,14 @@ export type HandMeasurements = {
   /** Дистанция щипка, нормированная размером кисти: 0 — сомкнута. */
   readonly pinchDistance: number;
   /**
+   * Глубина изгиба прижатого пальца, 0…1.
+   *
+   * Бенд виолончелиста/гитариста: палец не просто прижат — он ПРОГИБАЕТСЯ,
+   * и нота ползёт вверх за изгибом. 0 — палец просто прижат, 1 — согнут
+   * до упора (вся шкала бенда, два полутона). Если палец не прижат — 0.
+   */
+  readonly bend: number;
+  /**
    * Прижатая «струна»: какой палец сложен сильнее остальных.
    *
    * 0 — ни один (кисть открыта), 1 — указательный, 2 — средний,
@@ -92,6 +100,9 @@ const DEPTH_MAX = 0.28;
 /** Отношение кончик-запястье к кисти у кулака. */
 /** Отношение кончик-запястье к кисти у СЛОЖЕННОГО пальца. */
 const CURLED_RATIO = 1.1;
+
+/** Отношение у пальца, согнутого ДО УПОРА: глубина бенда полная. */
+const BEND_FULL_RATIO = 0.7;
 
 const OPENNESS_FIST = 0.9;
 
@@ -164,6 +175,12 @@ export const measureHand = (
     }
     tipsSpan /= FINGER_TIPS.length;
     const fingerRock = point(landmarks, INDEX_TIP).x;
+    // Бенд: чем сильнее прогиб прижатого пальца (меньше расстояние
+    // кончик-запястье), тем выше нота уходит от грифа. Палец не прижат —
+    // бенда нет.
+    const bend = fingerStop > 0
+      ? clamp01((CURLED_RATIO - curledRatio) / (CURLED_RATIO - BEND_FULL_RATIO))
+      : 0;
 
     return {
       // Линейная карта palmY: TOP → 1 (рука вверху), BOTTOM → 0.
@@ -175,6 +192,7 @@ export const measureHand = (
       openness: clamp01((tipsSpan / handSize - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
       pinchDistance: distance2D(thumbTip, indexTip) / handSize,
       fingerStop,
+      bend,
     };
   } catch {
     return null;

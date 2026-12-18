@@ -375,8 +375,7 @@ body {
   width: 100%;
   height: auto;
   border-radius: 10px;
-  /* Прозрачный фон: сквозь поле виден слой 3D-рук (фон сцены). */
-  background: transparent;
+  background: #10100c;
   border: 1px solid var(--border);
 }
 
@@ -394,34 +393,31 @@ body {
   font-weight: 600;
 }
 
-/* ── 3D-руки как фон сцены ──────────────────────────────────────────── */
+/* ── Мини-руки в углу сцены ─────────────────────────────────────────── */
 
-/* Слои сцены выше фона: скелет рук просвечивает, но не мешает. */
-.stage > *:not(.camera--backdrop) {
-  position: relative;
-  z-index: 1;
-}
-
-.camera--backdrop {
+/* Отдельный большой блок рук убран: маленькое окошко в углу, которое
+   не спорит с основной визуализацией (просьба игрока). */
+.camera--mini {
   position: absolute;
-  inset: 0;
-  z-index: 0;
-  opacity: 0.4;
+  left: 10px;
+  bottom: 10px;
+  z-index: 2;
+  width: 132px;
+  opacity: 0.9;
   pointer-events: none;
-  align-content: start;
 }
 
-.camera--backdrop .camera__title,
-.camera--backdrop .camera__readout,
-.camera--backdrop .camera__metrics,
-.camera--backdrop .camera__video {
+.camera--mini .camera__title,
+.camera--mini .camera__readout,
+.camera--mini .camera__metrics,
+.camera--mini .camera__video {
   display: none;
 }
 
-.camera--backdrop .camera__overlay {
-  height: 100%;
-  border: none;
-  background: transparent;
+.camera--mini .camera__overlay {
+  height: 96px;
+  border-radius: 8px;
+  background: rgba(16, 16, 12, 0.72);
 }
 
 .stage__caption {
