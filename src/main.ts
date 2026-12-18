@@ -219,7 +219,6 @@ const cameraPanel = createCameraPanel({ session, scale: () => scaleHolder.get() 
 // Рендеринг рук — мини-окошко в углу сцены: видно и не мешает основной
 // визуализации (просьба игрока: «маленьким и в уголочке»).
 cameraPanel.element.classList.add('camera--mini');
-cameraPanel.element.style.visibility = 'hidden';
 stage.element.prepend(cameraPanel.element);
 
 const firstHint = createFirstHint({ session });
@@ -249,10 +248,10 @@ const SCALE_CYCLE: readonly ScaleSetting[] = [
 let vibratoOn = false;
 let echoOn = false;
 let presetIndex = -1;
-// Мини-руки по умолчанию выключены: главный экран — визуализация сцены,
-// скелет рук — по желанию из меню (просьба игрока: «либо убрать, либо
-// в уголочке»).
-let hands3dVisible = false;
+// Мини-руки всегда включены: окошко крошечное и в углу, основной
+// визуализации не мешает (просьба игрока: «включёнными всегда, но
+// крошечными»). Из меню можно спрятать.
+let hands3dVisible = true;
 const radialMenu = createRadialMenu({
   title: 'Меню инструмента',
   items: [
