@@ -5,6 +5,8 @@ import {
   initialHandVibratoState,
   measureBowMotion,
   measureHandVibrato,
+  initialBendState,
+  measureBend,
 } from '~/infrastructure/vision/handGesture';
 import type { HandMeasurements } from '~/infrastructure/vision/handGeometry';
 
@@ -142,5 +144,44 @@ describe('measureHandVibrato', () => {
     }
 
     expect(vibrato.depth).toBe(0);
+  });
+});
+
+describe('бенд с вратами', () => {
+  it('случайное движение не включает бенд: якорь следует за рукой', () => {
+    let state = initialBendState();
+    // Нажатие: точка отсчёта — текущий угол пальца.
+    ({ state } = measureBend(1, 0.3, state));
+    // Мелкая дрожь: до врат (~0.22 рад) не дотягивает — бенда нет.
+    for (const angle of [0.35, 0.25, 0.33]) {
+      const result = measureBend(1, angle, state);
+      expect(result.bend).toBe(0);
+      state = result.state;
+    }
+    expect(state.engaged).toBe(false);
+  });
+
+  it('заметное качание включает бенд, возврат выключает', () => {
+    let state = initialBendState();
+    ({ state } = measureBend(1, 0.3, state));
+    // Качание на 0.3 рад — за вратами: бенд включился и сразу слышен.
+    const on = measureBend(1, 0.6, state);
+    expect(on.state.engaged).toBe(true);
+    expect(on.bend).toBeCloseTo((0.3 - 0.18) / (0.45 - 0.18), 6);
+    // Вернул почти прямо — гистерезис выключает.
+    const off = measureBend(1, 0.38, on.state);
+    expect(off.bend).toBe(0);
+    expect(off.state.engaged).toBe(false);
+  });
+
+  it('смена пальца и отпускание сбрасывают точку отсчёта', () => {
+    let state = initialBendState();
+    ({ state } = measureBend(1, 0.3, state));
+    const other = measureBend(2, 0.4, state);
+    expect(other.bend).toBe(0);
+    expect(other.state.stop).toBe(2);
+    const released = measureBend(0, 0.4, other.state);
+    expect(released.bend).toBe(0);
+    expect(released.state).toEqual(initialBendState());
   });
 });

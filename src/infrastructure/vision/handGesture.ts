@@ -298,3 +298,70 @@ export const measureHandVibrato = (
     },
   };
 };
+
+/**
+ * Бенд с вратами и гистерезисом: случайное движение не считается.
+ *
+ * Проблема, которую это решает: линейная карта «угол → бенд» срабатывала
+ * от любого шума — рука чуть наклонилась, палец дрогнул, и нота ползла
+ * сама по себе. Бенд должен быть НАМЕРЕННЫМ качанием.
+ *
+ * Как работает
+ * ------------
+ *  - точка отсчёта — угол пальца в момент нажатия; пока бенд не активен,
+ *    точка МЕДЛЕННО следует за рукой (дрейф не копится, случайный наклон
+ *    не превращается в бенд);
+ *  - врата: качание сильнее ~13° включает бенд, возврат ближе ~7° —
+ *    выключает; между порогами бенд держит состояние (гистерезис, как у
+ *    гейта голоса) — нота не мигает;
+ *  - в активе шкала идёт от ~10° до ~26°: включение сразу слышно.
+ */
+const BEND_ON_RAD = 0.22;
+const BEND_OFF_RAD = 0.12;
+const BEND_START_RAD = 0.18;
+const BEND_FULL_RAD = 0.45;
+/** Скорость привязки точки отсчёта к руке (доля за кадр). */
+const BEND_REANCHOR_ALPHA = 0.06;
+
+export type BendState = {
+  /** Какой палец прижат: сменился — точка отсчёта заново. */
+  readonly stop: number;
+  readonly engaged: boolean;
+  readonly refAngle: number | null;
+};
+
+export const initialBendState = (): BendState => ({
+  stop: 0,
+  engaged: false,
+  refAngle: null,
+});
+
+/** Посчитать бенд из угла пальца и прошлого состояния. */
+export const measureBend = (
+  fingerStop: number,
+  angle: number,
+  state: BendState,
+): { readonly bend: number; readonly state: BendState } => {
+  if (fingerStop === 0) return { bend: 0, state: initialBendState() };
+
+  // Новый палец — новая точка отсчёта: бенд начинается с нуля.
+  const base: BendState = state.stop !== fingerStop
+    ? { stop: fingerStop, engaged: false, refAngle: angle }
+    : state;
+  const ref = base.refAngle ?? angle;
+  const dev = angle - ref;
+
+  let engaged = base.engaged;
+  if (engaged && dev < BEND_OFF_RAD) engaged = false;
+  if (!engaged && dev > BEND_ON_RAD) engaged = true;
+
+  if (engaged) {
+    return {
+      bend: clamp01((dev - BEND_START_RAD) / (BEND_FULL_RAD - BEND_START_RAD)),
+      state: { stop: fingerStop, engaged: true, refAngle: ref },
+    };
+  }
+  // Не в бенде: якорь медленно догоняет руку — дрейф не копится.
+  const reanchored = ref + (angle - ref) * BEND_REANCHOR_ALPHA;
+  return { bend: 0, state: { stop: fingerStop, engaged: false, refAngle: reanchored } };
+};

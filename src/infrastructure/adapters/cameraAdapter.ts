@@ -48,12 +48,14 @@ import type {
 } from '~/infrastructure/vision/cameraWorkerClient';
 import { faceTilt } from '~/infrastructure/vision/faceGeometry';
 import {
+  initialBendState,
   initialBowMotionState,
   initialHandVibratoState,
+  measureBend,
   measureBowMotion,
   measureHandVibrato,
 } from '~/infrastructure/vision/handGesture';
-import type { BowMotionState, HandVibratoState } from '~/infrastructure/vision/handGesture';
+import type { BendState, BowMotionState, HandVibratoState } from '~/infrastructure/vision/handGesture';
 import { filterOneEuro } from '~/domain/util/oneEuro';
 import { initialOneEuroState } from '~/domain/util/oneEuro';
 import type { OneEuroConfig, OneEuroState } from '~/domain/util/oneEuro';
@@ -135,13 +137,8 @@ type HandChannelState = {
   missingFrames: number;
   /** Щипок замкнут: триггер на переход, а не на каждый кадр. */
   pinching: boolean;
-  /**
-   * Точка отсчёта бенда: угол пальца в момент нажатия. Бенд — отклонение
-   * от ЭТОГО угла, а не от вертикали: рука стоит как стоит.
-   */
-  bendRefAngle: number | null;
-  /** Какой палец прижат в точке отсчёта: сменился — отсчёт заново. */
-  bendRefStop: number;
+  /** Бенд с вратами: точка отсчёта, пороги и активное состояние. */
+  bend: BendState;
 };
 
 /**
@@ -155,12 +152,6 @@ type HandChannelState = {
 const CAMERA_PREVIEW_ID = 'theremain-camera-preview';
 
 const clamp01 = (value: number): number => (value < 0 ? 0 : value > 1 ? 1 : value);
-
-/**
- * Угол качания пальца, дающий полный бенд, радианы (~17°): лёгкое
- * качание кончиком уже слышно, решительное — полный бенд.
- */
-const BEND_ANGLE_SPAN_RAD = 0.3;
 
 export type CameraAdapterOptions = {
   readonly sourceId?: string;
@@ -215,8 +206,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       vibrato: initialHandVibratoState(),
       missingFrames: HAND_GRACE_FRAMES,
       pinching: false,
-      bendRefAngle: null,
-      bendRefStop: 0,
+      bend: initialBendState(),
     },
     left: {
       prefix: 'left',
@@ -225,8 +215,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       vibrato: initialHandVibratoState(),
       missingFrames: HAND_GRACE_FRAMES,
       pinching: false,
-      bendRefAngle: null,
-      bendRefStop: 0,
+      bend: initialBendState(),
     },
   };
 
@@ -315,8 +304,7 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
           state.pinching = false;
           state.bow = initialBowMotionState();
           state.vibrato = initialHandVibratoState();
-          state.bendRefAngle = null;
-          state.bendRefStop = 0;
+          state.bend = initialBendState();
         }
         continue;
       }
@@ -364,17 +352,11 @@ export const createCameraAdapter = (options?: CameraAdapterOptions): InputAdapte
       // Гриф: номер прижатого пальца нормируется в 0…1 (0 — открытая).
       // Без 1€-фильтра: позиция дискретна, фильтр только смазал бы переход.
       emitAxis(`${side}.stop`, clamp01(measurements.fingerStop / 4), 1);
-      // Бенд — по КАЧАНИЮ пальца, а не по силе сжатия: точка отсчёта
-      // берётся в момент нажатия (и при смене пальца), бенд — боковое
-      // отклонение кончика от неё. Лёгкое качание уже слышно.
-      if (state.bendRefStop !== measurements.fingerStop) {
-        state.bendRefStop = measurements.fingerStop;
-        state.bendRefAngle = measurements.fingerStop > 0 ? measurements.bendAngle : null;
-      }
-      const bend = measurements.fingerStop > 0 && state.bendRefAngle !== null
-        ? clamp01((measurements.bendAngle - state.bendRefAngle) / BEND_ANGLE_SPAN_RAD)
-        : 0;
-      emitAxis(`${side}.bend`, bend, 1);
+      // Бенд — НАМЕРЕННОЕ качание: врата с гистерезисом отсекают
+      // случайные наклоны и дрожь, якорь следует за рукой в покое.
+      const bend = measureBend(measurements.fingerStop, measurements.bendAngle, state.bend);
+      state.bend = bend.state;
+      emitAxis(`${side}.bend`, bend.bend, 1);
       emitAxis(`${side}.bowSpeed`, bow.motion.speed, 1);
       emitAxis(`${side}.vibratoDepth`, vibrato.vibrato.depth, 1);
       emitAxis(`${side}.vibratoRate`, vibrato.vibrato.rateHz, 1);
