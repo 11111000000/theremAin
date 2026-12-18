@@ -236,7 +236,7 @@ session.subscribe(() => {
   staff.render();
   piano.render();
 });
-const stage = createStage({ session, registry, params, getSpectrum, chords: { toggle: chordsToggle, state: () => chordsOn } });
+const stage = createStage({ session, registry, params, getSpectrum, scale: () => scaleHolder.get(), chords: { toggle: chordsToggle, state: () => chordsOn } });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
 

@@ -1,17 +1,17 @@
 /**
- * Аккорды от лада: трезвучие по ступени и выбор квадрантом.
+ * Аккорды от лада: трезвучия по ступеням и сектор позиции руки.
  *
  * Зачем
  * -----
- * Правая рука ведёт громкость, но её ПОЛОЖЕНИЕ в кадре свободно: четыре
- * угла = четыре аккорда лада (I, IV, V, vi). Рука ушла влево-вверх —
- * зазвучал субдоминант, и арпеджио подыгрывает мелодии. Выбор — в
- * привязках невозможен (аккорд не параметр), поэтому это домен: чистая
- * функция от лада и позиции.
+ * Правая рука выбирает аккорд ПОЛОЖЕНИЕМ В КАДРЕ: кадр — это колесо
+ * секторов, по сектору на ступень лада (в пентатонике 5, в мажоре/миноре
+ * 7). Каждый сектор — трезвучие своей ступени, то есть все аккорды,
+ * которые гармоничны в выбранной тональности: квинтовый круг, обрезанный
+ * по ладу. Тоника — сверху, дальше по часовой; колесо рисуется на сцене,
+ * так что география видна глазами.
  *
- * Трезвучие — ступени d, d+2, d+4 от тоники (с октавным переносом): в
- * пентатонике это звучит мягко, в мажоре/миноре — «настоящими» аккордами.
- * Для `free` аккорды не определены: там нет ступеней — null.
+ * Трезвучие — ступени d, d+2, d+4 от тоники (с октавным переносом). Для
+ * режима «свободно» аккордов нет: ступеней нет — null.
  */
 
 import { SCALES, type ScaleSetting } from '~/domain/audio/scale';
@@ -19,13 +19,20 @@ import { SCALES, type ScaleSetting } from '~/domain/audio/scale';
 /** Базовая октава арпеджио, MIDI: середина голоса гармонии. */
 const ARPEGGIO_BASE_MIDI = 57;
 
+/** Сколько секторов-аккордов у лада; 0 — лад «свободно». */
+export const chordSectorCount = (setting: ScaleSetting): number => {
+  if (setting.kind === 'free') return 0;
+  const steps = SCALES[setting.kind];
+  return steps === undefined ? 0 : steps.length;
+};
+
 /**
  * Трезвучие лада по индексу ступени.
  *
  * @param setting  лад и тоника
  * @param degree   индекс ступени (0 — тоника); шаг аккорда = +2 ступени
  * @param baseMidi куда положить корень (октава арпеджио)
- * @returns три MIDI-ноты; null — лад `free` (ступеней нет)
+ * @returns три MIDI-ноты; null — лад «свободно» (ступеней нет)
  */
 export const scaleTriad = (
   setting: ScaleSetting,
@@ -33,37 +40,39 @@ export const scaleTriad = (
   baseMidi: number = ARPEGGIO_BASE_MIDI,
 ): readonly number[] | null => {
   const steps = setting.kind === 'free' ? undefined : SCALES[setting.kind];
-  if (steps === undefined || steps.length === 0) return null;
+  const count = steps?.length ?? 0;
+  if (steps === undefined || count === 0) return null;
   const semiAt = (index: number): number => {
-    const oct = Math.floor(index / steps.length);
-    const step = steps[index % steps.length] ?? 0;
+    const oct = Math.floor(index / count);
+    const step = steps[index % count] ?? 0;
     return setting.tonic + step + 12 * oct;
   };
   return [0, 2, 4].map((offset) => baseMidi + semiAt(degree + offset));
 };
 
 /**
- * Ступень аккорда по квадранту позиции руки, 0…1 по обеим осям.
+ * Номер сектора по позиции руки, 0…1 по обеим осям кадра.
  *
- * Низ-слева — дом (I), влево-вверх — субдоминант (IV), вправо-вниз —
- * доминант (V), вправо-вверх — относительный (vi): «дом внизу, вверх и
- * вправо — напряжение».
+ * Угол считается от центра кадра: 0 — рука вверху, дальше по часовой.
+ * Сектор 0 (вверху) — тоника.
  */
-export const chordDegreeFor = (x: number, y: number): number => {
-  const right = x >= 0.5;
-  const up = y >= 0.5;
-  if (!right && up) return 3;
-  if (right && up) return 5;
-  if (right) return 4;
-  return 0;
+export const chordDegreeFor = (x: number, y: number, setting: ScaleSetting): number => {
+  const count = chordSectorCount(setting);
+  if (count === 0) return 0;
+  // y здесь — ось ВЫСОТЫ (1 — рука вверху кадра).
+  const dx = x - 0.5;
+  const up = y - 0.5;
+  const turn = ((Math.atan2(dx, up) / (Math.PI * 2)) + 1) % 1;
+  return Math.min(count - 1, Math.floor(turn * count));
 };
 
-/** Аккорд для позиции правой руки; null — лад `free` или битые числа. */
+/** Аккорд для позиции правой руки; null — лад «свободно» или битые числа. */
 export const chordForPosition = (
   x: number,
   y: number,
   setting: ScaleSetting,
 ): readonly number[] | null => {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return scaleTriad(setting, chordDegreeFor(x, y));
+  if (chordSectorCount(setting) === 0) return null;
+  return scaleTriad(setting, chordDegreeFor(x, y, setting));
 };

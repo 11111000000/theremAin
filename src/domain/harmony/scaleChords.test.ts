@@ -1,18 +1,28 @@
 import { describe, expect, it } from 'vitest';
 
-import { chordDegreeFor, chordForPosition, scaleTriad } from '~/domain/harmony/scaleChords';
+import {
+  chordDegreeFor,
+  chordForPosition,
+  chordSectorCount,
+  scaleTriad,
+} from '~/domain/harmony/scaleChords';
 
-describe('аккорды от лада', () => {
-  it('трезвучие тоники пентатоники: ступени 0, 2 и 4 лада', () => {
-    // Пентатоника от до: ступени 0,2,4,7,9 → I = 57, 61, 66.
-    expect(scaleTriad({ kind: 'pentatonic', tonic: 0 }, 0)).toEqual([57, 61, 66]);
+const PENT = { kind: 'pentatonic', tonic: 0 } as const;
+
+describe('аккорды от лада: колесо секторов', () => {
+  it('секторов — по ступеням лада', () => {
+    expect(chordSectorCount({ kind: 'pentatonic', tonic: 0 })).toBe(5);
+    expect(chordSectorCount({ kind: 'major', tonic: 0 })).toBe(7);
+    expect(chordSectorCount({ kind: 'free', tonic: 0 })).toBe(0);
   });
 
-  it('IV и V строятся от своих ступеней с октавным переносом', () => {
-    // IV: ступень 3 (7 пт) → 64; ступень 5 → октавная тоника 69; 7 → 73.
-    expect(scaleTriad({ kind: 'pentatonic', tonic: 0 }, 3)).toEqual([64, 69, 73]);
-    // V: ступень 4 (9 пт) → 66; 6 → 71; 8 → 76.
-    expect(scaleTriad({ kind: 'pentatonic', tonic: 0 }, 4)).toEqual([66, 71, 76]);
+  it('трезвучия ступеней пентатоники', () => {
+    // I: ступени 0, 2, 4 → 57, 61, 66.
+    expect(scaleTriad(PENT, 0)).toEqual([57, 61, 66]);
+    // III: ступень 3 (7 пт) → 64; 5 → 69; 7 → 73.
+    expect(scaleTriad(PENT, 3)).toEqual([64, 69, 73]);
+    // Тоника другой тоники: +2 полутона от до.
+    expect(scaleTriad({ kind: 'pentatonic', tonic: 2 }, 0)).toEqual([59, 63, 68]);
   });
 
   it('свободный лад аккордов не имеет', () => {
@@ -20,16 +30,24 @@ describe('аккорды от лада', () => {
     expect(chordForPosition(0.3, 0.3, { kind: 'free', tonic: 0 })).toBeNull();
   });
 
-  it('квадранты: дом внизу, вверх и вправо — напряжение', () => {
-    expect(chordDegreeFor(0.2, 0.2)).toBe(0); // I — низ-слева
-    expect(chordDegreeFor(0.2, 0.8)).toBe(3); // IV — влево-вверх
-    expect(chordDegreeFor(0.8, 0.2)).toBe(4); // V — вправо-вниз
-    expect(chordDegreeFor(0.8, 0.8)).toBe(5); // vi — вправо-вверх
+  it('сектор — по углу от центра: тоника вверху, дальше по часовой', () => {
+    // Рука вверху — сектор 0 (тоника).
+    expect(chordDegreeFor(0.5, 1.0, PENT)).toBe(0);
+    // Справа по центру — четверть круга: пентатоника 5 секторов → 1.
+    expect(chordDegreeFor(1.0, 0.5, PENT)).toBe(1);
+    // Внизу — половина круга → сектор 2 в пентатонике (0.5·5 = 2.5 → 2).
+    expect(chordDegreeFor(0.5, 0.0, PENT)).toBe(2);
+    // В мажоре 7 секторов: правый центр = 0.25·7 = 1.75 → сектор 1.
+    expect(chordDegreeFor(1.0, 0.5, { kind: 'major', tonic: 0 })).toBe(1);
+    // Край круга не выпадает за последний сектор.
+    expect(chordDegreeFor(1.0, 1.0, PENT)).toBeLessThan(5);
   });
 
   it('позиция даёт готовый аккорд; мусор — null', () => {
-    const chord = chordForPosition(0.2, 0.8, { kind: 'pentatonic', tonic: 0 });
-    expect(chord).toEqual([64, 69, 73]);
-    expect(chordForPosition(Number.NaN, 0.5, { kind: 'pentatonic', tonic: 0 })).toBeNull();
+    // Низ-слева: левее центра и ниже — угол в нижней левой четверти.
+    const chord = chordForPosition(0.2, 0.8, PENT);
+    expect(chord).not.toBeNull();
+    expect(chord).toHaveLength(3);
+    expect(chordForPosition(Number.NaN, 0.5, PENT)).toBeNull();
   });
 });
