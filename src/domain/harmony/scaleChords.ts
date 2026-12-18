@@ -26,7 +26,7 @@ const ARPEGGIO_BASE_MIDI = 57;
  * руку не надо тянуть насквозь (просьба игрока). Камера видит зеркально,
  * поэтому на экране сцены колесо окажется слева, у левой руки.
  */
-export const CHORD_CENTER_X = 0.7;
+export const CHORD_CENTER_X = 0.75;
 
 /** Сколько секторов-аккордов у лада; 0 — лад «свободно». */
 export const chordSectorCount = (setting: ScaleSetting): number => {
