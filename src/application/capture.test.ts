@@ -8,22 +8,22 @@ const channels = (values: Record<string, number>): ReadonlyMap<string, number> =
 describe('recorder — журнал данных рук', () => {
   it('до старта сэмплы не пишутся', () => {
     const recorder = createRecorder();
-    recorder.sample(1000, channels({ 'left.height': 0.5 }), 69);
+    recorder.sample(1000, channels({ 'right.height': 0.5 }), 69);
     expect(recorder.exportJson()).toContain('"samples": []');
   });
 
   it('интервал прореживает: чаще 50 мс сэмплов не бывает', () => {
     const recorder = createRecorder();
     recorder.start(1000);
-    recorder.sample(1010, channels({ 'left.height': 0.1 }), 60);
-    recorder.sample(1020, channels({ 'left.height': 0.2 }), 61);
-    recorder.sample(1060, channels({ 'left.height': 0.3 }), 62);
+    recorder.sample(1010, channels({ 'right.height': 0.1 }), 60);
+    recorder.sample(1020, channels({ 'right.height': 0.2 }), 61);
+    recorder.sample(1060, channels({ 'right.height': 0.3 }), 62);
 
     const json = JSON.parse(recorder.exportJson()) as {
-      samples: { tMs: number; leftHeight: number }[];
+      samples: { tMs: number; rightHeight: number }[];
     };
     expect(json.samples.map((sample) => sample.tMs)).toEqual([10, 60]);
-    expect(json.samples[0]).toMatchObject({ leftHeight: 0.1 });
+    expect(json.samples[0]).toMatchObject({ rightHeight: 0.1 });
   });
 
   it('каналы рук и итоговая нота попадают в сэмпл', () => {
@@ -32,11 +32,11 @@ describe('recorder — журнал данных рук', () => {
     recorder.sample(
       100,
       channels({
-        'left.height': 0.25,
-        'left.stop': 0.25,
-        'right.openness': 0.6,
-        'right.bowSpeed': 0.3,
-        'right.x': 0.4,
+        'right.height': 0.25,
+        'right.stop': 0.25,
+        'right.bend': 0.1,
+        'left.openness': 0.6,
+        'left.x': 0.4,
       }),
       66.4,
     );
@@ -44,21 +44,21 @@ describe('recorder — журнал данных рук', () => {
     const json = JSON.parse(recorder.exportJson()) as {
       samples: {
         tMs: number;
-        leftHeight: number;
-        leftStop: number;
-        rightOpenness: number;
-        rightSpeed: number;
-        rightX: number;
+        rightHeight: number;
+        rightStop: number;
+        rightBend: number;
+        leftOpenness: number;
+        leftX: number;
         pitch: number | null;
       }[];
     };
     expect(json.samples[0]).toEqual({
       tMs: 100,
-      leftHeight: 0.25,
-      leftStop: 1,
-      rightOpenness: 0.6,
-      rightSpeed: 0.3,
-      rightX: 0.4,
+      rightHeight: 0.25,
+      rightStop: 1,
+      rightBend: 0.1,
+      leftOpenness: 0.6,
+      leftX: 0.4,
       pitch: 66.4,
     });
   });
@@ -66,7 +66,7 @@ describe('recorder — журнал данных рук', () => {
   it('нота без значения пишется как null', () => {
     const recorder = createRecorder();
     recorder.start(0);
-    recorder.sample(100, channels({ 'left.height': 0.5 }), null);
+    recorder.sample(100, channels({ 'right.height': 0.5 }), null);
     const json = JSON.parse(recorder.exportJson()) as {
       samples: { pitch: number | null }[];
     };
@@ -84,7 +84,7 @@ describe('recorder — журнал данных рук', () => {
   it('stop останавливает запись и фиксирует длительность', () => {
     const recorder = createRecorder();
     recorder.start(1000);
-    recorder.sample(1100, channels({ 'left.height': 0.2 }), 60);
+    recorder.sample(1100, channels({ 'right.height': 0.2 }), 60);
     recorder.stop();
     recorder.sample(2000, channels({ 'left.height': 0.9 }), 80);
 

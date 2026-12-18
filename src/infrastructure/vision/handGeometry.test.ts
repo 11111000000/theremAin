@@ -19,11 +19,14 @@ const makeHand = (options: {
   readonly pinchRatio?: number;
   /** Боковой сдвиг кончика УКАЗАТЕЛЬНОГО пальца: качание для бенда. */
   readonly tipOffsetX?: number;
+  /** Свой размах для МИЗИНЦА (последнего): «оттопыренный» палец. */
+  readonly openTipRatio?: number;
 }): HandPoint[] => {
   const palmY = options.palmY ?? 0.5;
   const tipsSpanRatio = options.tipsSpanRatio ?? 1.6;
   const pinchRatio = options.pinchRatio ?? 1.2;
   const tipOffsetX = options.tipOffsetX ?? 0;
+  const openTipRatio = options.openTipRatio ?? null;
 
   const points: HandPoint[] = [];
   const at = (x: number, y: number): void => {
@@ -52,16 +55,22 @@ const makeHand = (options: {
     [0.5, true],
     [0.5, true],
   ];
+  let fingerIndex = 0;
   for (const [x, withTip] of fingers) {
     at(x, palmY); // MCP
     at(x, palmY - HAND_SIZE * 0.5);
     at(x, palmY - HAND_SIZE * 0.8);
     if (withTip) {
+      // Мизинец (последний) может быть «оттопырен» — свой размах.
+      const tipOffsetY = fingerIndex === 3 && openTipRatio !== null
+        ? (openTipRatio - tipsSpanRatio) * HAND_SIZE
+        : 0;
       // Качание — боковой сдвиг кончика (тест с tipOffsetX).
-      at(x + tipOffsetX, tipY);
+      at(x + tipOffsetX, tipY + tipOffsetY);
     } else {
       at(x, wristY - HAND_SIZE * 0.7);
     }
+    fingerIndex += 1;
   }
   return points;
 };
@@ -94,6 +103,14 @@ describe('measureHand', () => {
     const open = measureHand(makeHand({ tipsSpanRatio: 1.7 }));
     expect(fist?.openness).toBe(0);
     expect(open?.openness).toBe(1);
+  });
+
+  it('один оттопыренный палец не размывает сжатие остальных', () => {
+    // Три пальца сжаты (0.55), один оттопырен (1.7): раньше среднее по
+    // четырём размывало кулак до «полусжатия», теперь оттопыренный
+    // исключён и сжатие честное (просьба игрока).
+    const squeezed = measureHand(makeHand({ tipsSpanRatio: 0.55, openTipRatio: 1.7 }));
+    expect(squeezed?.openness).toBe(0);
   });
 
   it('качание прижатого пальца даёт угол бенда', () => {

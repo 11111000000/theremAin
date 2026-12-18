@@ -19,6 +19,15 @@ import { SCALES, type ScaleSetting } from '~/domain/audio/scale';
 /** Базовая октава арпеджио, MIDI: середина голоса гармонии. */
 const ARPEGGIO_BASE_MIDI = 57;
 
+/**
+ * Центр колеса аккордов по X, доли кадра.
+ *
+ * Колесо живёт в ЛЕВОЙ руке и смещено из центра кадра влево-назад: левую
+ * руку не надо тянуть насквозь (просьба игрока). Камера видит зеркально,
+ * поэтому на экране сцены колесо окажется слева, у левой руки.
+ */
+export const CHORD_CENTER_X = 0.7;
+
 /** Сколько секторов-аккордов у лада; 0 — лад «свободно». */
 export const chordSectorCount = (setting: ScaleSetting): number => {
   if (setting.kind === 'free') return 0;
@@ -56,11 +65,16 @@ export const scaleTriad = (
  * Угол считается от центра кадра: 0 — рука вверху, дальше по часовой.
  * Сектор 0 (вверху) — тоника.
  */
-export const chordDegreeFor = (x: number, y: number, setting: ScaleSetting): number => {
+export const chordDegreeFor = (
+  x: number,
+  y: number,
+  setting: ScaleSetting,
+  centerX: number = CHORD_CENTER_X,
+): number => {
   const count = chordSectorCount(setting);
   if (count === 0) return 0;
   // y здесь — ось ВЫСОТЫ (1 — рука вверху кадра).
-  const dx = x - 0.5;
+  const dx = x - centerX;
   const up = y - 0.5;
   const turn = ((Math.atan2(dx, up) / (Math.PI * 2)) + 1) % 1;
   return Math.min(count - 1, Math.floor(turn * count));
@@ -71,8 +85,9 @@ export const chordForPosition = (
   x: number,
   y: number,
   setting: ScaleSetting,
+  centerX: number = CHORD_CENTER_X,
 ): readonly number[] | null => {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   if (chordSectorCount(setting) === 0) return null;
-  return scaleTriad(setting, chordDegreeFor(x, y, setting));
+  return scaleTriad(setting, chordDegreeFor(x, y, setting, centerX));
 };

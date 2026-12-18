@@ -35,7 +35,7 @@ import { centsFromMidi } from '~/domain/audio/noteMath';
 import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
 import { CELLO_PITCH_SPAN } from '~/presentation/theremin';
 import { HAND_EDGES } from '~/presentation/cameraPanel';
-import { chordDegreeFor, chordSectorCount } from '~/domain/harmony/scaleChords';
+import { CHORD_CENTER_X, chordDegreeFor, chordSectorCount } from '~/domain/harmony/scaleChords';
 import type { ScaleSetting } from '~/domain/audio/scale';
 
 /** Логический размер сцены, px. */
@@ -494,7 +494,9 @@ root.append(canvas, controls, patchBox, caption);
       const setting = options.scale();
       const sectors = chordSectorCount(setting);
       if (sectors > 0) {
-        const cx = width / 2;
+        // Колесо смещено к ЛЕВОЙ руке: сырой центр 0.7, на экране —
+        // зеркально слева (камера видит зеркально).
+        const cx = (1 - CHORD_CENTER_X) * width;
         const cy = height / 2;
         const radius = Math.min(width, height) / 2 - 6;
         // Границы секторов: тоника вверху, по часовой — как в домене.
@@ -508,9 +510,9 @@ root.append(canvas, controls, patchBox, caption);
           ctx.stroke();
         }
         // Активный сектор подсвечен, подпись ступени — на колесе.
-        const rightX = state.channels.get('right.x') ?? 0.5;
-        const rightY = state.channels.get('right.height') ?? 0.5;
-        const degree = chordDegreeFor(rightX, rightY, setting);
+        const leftX = state.channels.get('left.x') ?? 0.5;
+        const leftY = state.channels.get('left.height') ?? 0.5;
+        const degree = chordDegreeFor(leftX, leftY, setting);
         const from = -Math.PI / 2 + (degree / sectors) * Math.PI * 2;
         const to = from + (Math.PI * 2) / sectors;
         ctx.fillStyle = 'rgba(126, 240, 255, 0.09)';

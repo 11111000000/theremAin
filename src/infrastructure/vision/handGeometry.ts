@@ -157,7 +157,6 @@ export const measureHand = (
     for (const index of PALM) palmX += point(landmarks, index).x;
     palmX /= PALM.length;
 
-    let tipsSpan = 0;
     // Прижатая «струна»: самый сложенный палец — наименьшее отношение
     // кончик-запястье к кисти среди четырёх. Порог отделяет «сложен»
     // от «вытянут»: у кулака отношение ~0.5–0.9, у раскрытой ладони ~1.7.
@@ -167,7 +166,6 @@ export const measureHand = (
     for (let finger = 0; finger < FINGER_TIPS.length; finger += 1) {
       const tip = point(landmarks, FINGER_TIPS[finger] ?? INDEX_TIP);
       const distance = distance2D(wrist, tip);
-      tipsSpan += distance;
       const ratio = distance / handSize;
       if (ratio < CURLED_RATIO && ratio < curledRatio) {
         curledRatio = ratio;
@@ -175,7 +173,18 @@ export const measureHand = (
         pressedTip = tip;
       }
     }
-    tipsSpan /= FINGER_TIPS.length;
+    // Сжатие — по всем пальцам, КРОМЕ самого оттопыренного: он вибрирует
+    // отдельно, и его растопыренность не должна размывать громкость
+    // (просьба игрока: «сжатие остальных, кроме одного оттопыренного»).
+    // Пальцы равны — среднее то же; один оттопырен — громкость честная.
+    let tipsSum = 0;
+    let maxRatio = Number.NEGATIVE_INFINITY;
+    for (const finger of FINGER_TIPS) {
+      const ratio = distance2D(wrist, point(landmarks, finger)) / handSize;
+      tipsSum += ratio;
+      if (ratio > maxRatio) maxRatio = ratio;
+    }
+    const tipsSpan = (tipsSum - maxRatio) / Math.max(FINGER_TIPS.length - 1, 1);
     const fingerRock = point(landmarks, INDEX_TIP).x;
     // Угол качания прижатого пальца: боковое отклонение кончика от
     // вертикали относительно запястья.
@@ -193,7 +202,8 @@ export const measureHand = (
       palmX: clamp01(palmX),
       fingerRock,
       depth: clamp01((handSize - DEPTH_MIN) / (DEPTH_MAX - DEPTH_MIN)),
-      openness: clamp01((tipsSpan / handSize - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
+      // tipsSpan уже в отношениях к кисти: делить на handSize не нужно.
+      openness: clamp01((tipsSpan - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
       pinchDistance: distance2D(thumbTip, indexTip) / handSize,
       fingerStop,
       bendAngle,

@@ -68,10 +68,10 @@ const createSpySession = (scale?: { get: () => { kind: 'free' | 'chromatic' | 'p
 };
 
 describe('виолончель: от руки до параметра', () => {
-  it('высота левой руки даёт голос той же высоты', () => {
+  it('высота правой руки даёт голос той же высоты', () => {
     const { session, calls } = createSpySession();
 
-    session.handleEvent(axisEvent('left.height', axisFor(69)));
+    session.handleEvent(axisEvent('right.height', axisFor(69)));
 
     const pitch = calls.find((call) => call.id === 'voice.pitch');
     expect(pitch?.value).toBeCloseTo(69, 6);
@@ -81,7 +81,7 @@ describe('виолончель: от руки до параметра', () => {
     const { session, calls } = createSpySession();
 
     // Рука внизу (ось 0) — НОТА ВЕРХНЯЯ окна: инверсия грифа.
-    session.handleEvent(axisEvent('left.height', 0));
+    session.handleEvent(axisEvent('right.height', 0));
 
     const pitch = calls.find((call) => call.id === 'voice.pitch');
     expect(pitch?.value).toBeCloseTo(PITCH_SPAN_MAX, 6);
@@ -114,39 +114,37 @@ describe('виолончель: от руки до параметра', () => {
     expect(calls.every((call) => call.id !== 'voice.noise')).toBe(true);
   });
 
-  it('скорость правой руки добавляется к громкости сжатия', () => {
+  it('сжатие левой руки ведёт громкость аккордов (mix.harmony)', () => {
     const { session, calls } = createSpySession();
 
-    // Сжатие даёт базу (0.5 → ~0.23), движение подливает сверху.
-    session.handleEvent(axisEvent('right.openness', 0.5));
-    const squeezeOnly = calls.filter((call) => call.id === 'voice.level').at(-1)?.value ?? 0;
+    // Раскрытая ладонь — аккорды тихие; кулак — громкие.
+    session.handleEvent(axisEvent('left.openness', 0.3));
+    const harmony = calls.filter((call) => call.id === 'mix.harmony').at(-1)?.value ?? 0;
+    expect(harmony).toBeGreaterThan(0.3);
 
-    session.handleEvent(axisEvent('right.bowSpeed', 0.8));
-    const withMotion = calls.filter((call) => call.id === 'voice.level').at(-1)?.value ?? 0;
-
-    // «Сложить» (INPUT-BUS §8.2): 0.23 + 0.48 ≈ 0.71, а не «победил один».
-    expect(withMotion).toBeGreaterThan(squeezeOnly);
-    expect(withMotion).toBeGreaterThan(0.5);
+    session.handleEvent(axisEvent('left.openness', 1));
+    const quiet = calls.filter((call) => call.id === 'mix.harmony').at(-1)?.value ?? 0;
+    expect(quiet).toBe(0);
   });
 
-  it('вибрация левой руки задаёт глубину и частоту вибрато', () => {
+  it('вибрация пальца правой руки задаёт глубину и частоту вибрато', () => {
     const { session, calls } = createSpySession();
 
-    session.handleEvent(axisEvent('left.vibratoDepth', 0.3));
-    session.handleEvent(axisEvent('left.vibratoRate', 5.5));
+    session.handleEvent(axisEvent('right.vibratoDepth', 0.3));
+    session.handleEvent(axisEvent('right.vibratoRate', 5.5));
 
     expect(calls.find((call) => call.id === 'voice.vibratoDepth')?.value).toBeGreaterThan(0);
     expect(calls.find((call) => call.id === 'voice.vibratoRate')?.value).toBeCloseTo(5.5, 6);
   });
 
-  it('вибрато — только от левой руки: правая занята громкостью', () => {
+  it('вибрато — только от правой руки: левая занята аккордами', () => {
     const { session, calls } = createSpySession();
 
-    session.handleEvent(axisEvent('left.vibratoDepth', 0.5));
-    session.handleEvent(axisEvent('right.vibratoDepth', 0.9));
+    session.handleEvent(axisEvent('right.vibratoDepth', 0.5));
+    session.handleEvent(axisEvent('left.vibratoDepth', 0.9));
 
-    // Левая даёт 0.35 (0.5 × 0.7 — тонко); дрожь правой игнорируется:
-    // её тряска путалась под игру громкости (просьба игрока).
+    // Правая даёт 0.35 (0.5 × 0.7 — тонко); дрожь левой игнорируется:
+    // левая рука выбирает аккорды и ведёт их громкость.
     const depth = calls.filter((call) => call.id === 'voice.vibratoDepth').at(-1)?.value ?? 0;
     expect(depth).toBeCloseTo(0.35, 2);
   });
@@ -154,16 +152,16 @@ describe('виолончель: от руки до параметра', () => {
   it('изгиб прижатого пальца даёт бенд поверх прилипшей ноты', () => {
     const { session, calls } = createSpySession(createScaleHolder({ kind: 'pentatonic', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('right.height', axisFor(66.4)));
     expect(calls.filter((call) => call.id === 'voice.pitch').at(-1)?.value).toBe(67);
 
     // Изгиб на пол-шкалы = +1 полутон: бенд живёт ПОСЛЕ прилипания, лад
     // его не съедает. Вибрато поверх — «двойное бенд».
-    session.handleEvent(axisEvent('left.bend', 0.5));
+    session.handleEvent(axisEvent('right.bend', 0.5));
     expect(calls.filter((call) => call.id === 'voice.pitch').at(-1)?.value).toBe(68);
 
     // Палец вернулся — нота вернулась в гриф.
-    session.handleEvent(axisEvent('left.bend', 0));
+    session.handleEvent(axisEvent('right.bend', 0));
     expect(calls.filter((call) => call.id === 'voice.pitch').at(-1)?.value).toBe(67);
   });
 });
@@ -172,7 +170,7 @@ describe('виолончель: всегда в лад', () => {
   it('пентатоника: высота прилипает к ближайшей ступени', () => {
     const { session, calls } = createSpySession(createScaleHolder({ kind: 'pentatonic', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('right.height', axisFor(66.4)));
 
     expect(calls.find((call) => call.id === 'voice.pitch')?.value).toBe(67);
   });
@@ -180,7 +178,7 @@ describe('виолончель: всегда в лад', () => {
   it('хроматика: прилипание к ближайшему полутону', () => {
     const { session, calls } = createSpySession(createScaleHolder({ kind: 'chromatic', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('right.height', axisFor(66.4)));
 
     expect(calls.find((call) => call.id === 'voice.pitch')?.value).toBe(66);
   });
@@ -188,7 +186,7 @@ describe('виолончель: всегда в лад', () => {
   it('свободно: микро-высота проходит как есть', () => {
     const { session, calls } = createSpySession(createScaleHolder({ kind: 'free', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('right.height', axisFor(66.4)));
 
     expect(calls.find((call) => call.id === 'voice.pitch')?.value).toBeCloseTo(66.4, 6);
   });
@@ -198,7 +196,7 @@ describe('виолончель: индикатор ноты', () => {
   it('индикатор показывает применённую высоту', () => {
     const { session } = createSpySession(createScaleHolder({ kind: 'pentatonic', tonic: 0 }));
 
-    session.handleEvent(axisEvent('left.height', axisFor(66.4)));
+    session.handleEvent(axisEvent('right.height', axisFor(66.4)));
 
     expect(session.state().note?.midi).toBe(67);
     expect(session.state().note?.name).toBe(noteName(67));
@@ -207,10 +205,10 @@ describe('виолончель: индикатор ноты', () => {
   it('потеря руки убирает ноту', () => {
     const { session } = createSpySession();
 
-    session.handleEvent(axisEvent('left.height', 0.5));
+    session.handleEvent(axisEvent('right.height', 0.5));
     expect(session.state().note).not.toBeNull();
 
-    session.handleEvent(axisEvent('left.height', 0, 0));
+    session.handleEvent(axisEvent('right.height', 0, 0));
     expect(session.state().note).toBeNull();
   });
 });

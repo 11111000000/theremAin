@@ -256,6 +256,13 @@ export type Session = {
    */
   readonly finishRecording: () => void;
   /**
+   * Сдать высоту на октаву: +1 вверх, −1 вниз (кламп −2…+2).
+   * Кнопки меню и жест глубины левой руки.
+   */
+  readonly shiftOctave: (delta: number) => void;
+  /** Текущий перенос октав: для подписи в меню. */
+  readonly octave: () => number;
+  /**
    * Изменить длину закрытого цикла.
    *
    * @param ratio 0.5 — короче вдвое (ноты за новым концом выбрасываются),
@@ -384,6 +391,10 @@ const TEMPO_TRUST_CONFIDENCE = 0.5;
  * целый тон выше грифа — как бенд целой ноты на гитаре.
  */
 const BEND_SPAN_SEMITONES = 2;
+
+/** Границы ручного переноса октав: дальше уже не инструмент, а сирена. */
+const OCTAVE_MIN = -2;
+const OCTAVE_MAX = 2;
 
 /**
  * Собрать параметр из вкладов каналов (INPUT-BUS §8).
@@ -546,6 +557,11 @@ export const createSession = (deps: {
    * огибающую, бас и гармония играют нотами. Без гейта голос — дрон.
    */
   let voiceGate: VoiceGateState = { open: false };
+  /**
+   * Ручной перенос октав: кнопки меню и жест глубины левой руки.
+   * Применяется ПОСЛЕ лада и бенда — целыми октавами, лад не съедает.
+   */
+  let octave = 0;
   /**
    * Последняя прилипшая нота: память гистерезиса лада. Рука дрожит у
    * границы двух ступеней — нота не мигает (FR-12 для дискретного режима).
@@ -974,7 +990,7 @@ export const createSession = (deps: {
         // Поправки высоты (гриф, бенд) не привязаны к параметру напрямую:
         // их событие само ничего не разрешает, но нота должна
         // пересчитаться в ТОМ ЖЕ кадре, а не через кадр.
-        if ((event.channel === 'left.stop' || event.channel === 'left.bend')
+        if ((event.channel === 'right.stop' || event.channel === 'right.bend')
           && contributions.has('voice.pitch')) {
           touched.add('voice.pitch');
         }
@@ -1003,8 +1019,8 @@ export const createSession = (deps: {
             // не в привязке: у сдвига нет своего параметра, это поправка к
             // высоте. Опоздание на кадр допустимо: позиция пальца дискретна
             // и меняется редко.
-            if (combined.channel === 'left.height') {
-              const stopNorm = channels.get('left.stop');
+            if (combined.channel === 'right.height') {
+              const stopNorm = channels.get('right.stop');
               if (stopNorm !== undefined && stopNorm > 0) {
                 value += fingerStopOffsetMidi(
                   deps.scale.get(),
@@ -1021,10 +1037,13 @@ export const createSession = (deps: {
             // уводит ноту от грифа, и это микротон, который лад не имеет
             // права съедать. Вибрато поверх даст «двойное бенд» — так и
             // задумано (просьба игрока).
-            const bendNorm = channels.get('left.bend');
+            const bendNorm = channels.get('right.bend');
             if (bendNorm !== undefined && bendNorm > 0) {
               value += bendNorm * BEND_SPAN_SEMITONES;
             }
+            // Перенос октавы — целыми октавами поверх всего: и лад, и
+            // бенд сохраняются, меняется только «этаж».
+            value += octave * 12;
             lastSnappedMidi = value;
           }
           port.applyParam(paramId, value);
@@ -1165,6 +1184,14 @@ export const createSession = (deps: {
       closeLoopNow();
       publishNow();
     }, RECORDING_GRACE_MS);
+  };
+
+  const shiftOctave = (delta: number): void => {
+    const next = Math.min(OCTAVE_MAX, Math.max(OCTAVE_MIN, octave + delta));
+    if (next === octave) return;
+    octave = next;
+    appendLog(`Октава: ${octave > 0 ? `+${octave}` : octave}`);
+    publishNow();
   };
 
   const setCycleLength = (ratio: number): void => {
@@ -1355,6 +1382,8 @@ export const createSession = (deps: {
     }
     contributions.clear();
     mode = 'idle';
+    // Октава — ручной этаж: выключение возвращает обычный.
+    octave = 0;
     // Ноты нет: источник выключен, а застывшая нота вводила бы в
     // заблуждение («инструмент помнит последнее, что играли»).
     note = null;
@@ -1374,6 +1403,8 @@ export const createSession = (deps: {
     startSource,
     stopSource,
     clearLoop,
+    shiftOctave,
+    octave: () => octave,
     setRecording,
     finishRecording,
     setCycleLength,
