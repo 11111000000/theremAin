@@ -1013,38 +1013,34 @@ export const createSession = (deps: {
           let value = combined.paramId === 'voice.level' && !voiceGate.open
             ? 0
             : combined.value;
-          if (combined.paramId === 'voice.pitch' && deps.scale !== undefined) {
-            // Гриф виолончели: прижатый палец левой руки сдвигает ноту на
-            // ступени лада ОТ базовой высоты (левая ближе/дальше). Здесь, а
-            // не в привязке: у сдвига нет своего параметра, это поправка к
-            // высоте. Опоздание на кадр допустимо: позиция пальца дискретна
-            // и меняется редко.
-            if (combined.channel === 'right.height') {
-              const stopNorm = channels.get('right.stop');
-              if (stopNorm !== undefined && stopNorm > 0) {
-                value += fingerStopOffsetMidi(
-                  deps.scale.get(),
-                  value,
-                  Math.round(stopNorm * (STOP_COUNT - 1)),
-                );
+          if (combined.paramId === 'voice.pitch') {
+            if (deps.scale !== undefined) {
+              // Гриф виолончели: прижатый палец правой руки сдвигает ноту
+              // на ступени лада ОТ базовой высоты. Здесь, а не в привязке:
+              // у сдвига нет своего параметра, это поправка к высоте.
+              if (combined.channel === 'right.height') {
+                const stopNorm = channels.get('right.stop');
+                if (stopNorm !== undefined && stopNorm > 0) {
+                  value += fingerStopOffsetMidi(
+                    deps.scale.get(),
+                    value,
+                    Math.round(stopNorm * (STOP_COUNT - 1)),
+                  );
+                }
               }
+              // Прилипание к ладу: гистерезис держит ноту, пока рука
+              // дрожит у границы ступеней — движение звучит ЧЁТКО.
+              value = snapMidiStable(value, deps.scale.get(), lastSnappedMidi);
+              lastSnappedMidi = value;
             }
-            // Прилипание к ладу — здесь: см. deps.scale выше. Гистерезис
-            // держит ноту, пока рука дрожит у границы ступеней: тонкое
-            // движение звучит ЧЁТКО, а не мигает туда-сюда.
-            value = snapMidiStable(value, deps.scale.get(), lastSnappedMidi);
-            // Бенд — ПОСЛЕ прилипания: изгиб прижатого пальца плавно
-            // уводит ноту от грифа, и это микротон, который лад не имеет
-            // права съедать. Вибрато поверх даст «двойное бенд» — так и
-            // задумано (просьба игрока).
+            // Бенд и октава — поверх прилипания и БЕЗ него: это микротон
+            // и целый «этаж», лад не имеет права их съедать. Вибрато
+            // поверх бенда — «двойное бенд» (просьба игрока).
             const bendNorm = channels.get('right.bend');
             if (bendNorm !== undefined && bendNorm > 0) {
               value += bendNorm * BEND_SPAN_SEMITONES;
             }
-            // Перенос октавы — целыми октавами поверх всего: и лад, и
-            // бенд сохраняются, меняется только «этаж».
             value += octave * 12;
-            lastSnappedMidi = value;
           }
           port.applyParam(paramId, value);
           applied.set(paramId, value);
