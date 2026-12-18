@@ -205,6 +205,9 @@ body {
 /* ── Сцена: свет инструмента ───────────────────────────────────────── */
 
 .stage {
+  /* Якорь для мини-окон: без него абсолютное окошко рук уезжает
+     к краю документа, а не в угол сцены. */
+  position: relative;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: rgba(7, 8, 15, 0.35);
@@ -402,8 +405,8 @@ body {
   left: 10px;
   bottom: 10px;
   z-index: 2;
-  width: 132px;
-  opacity: 0.9;
+  width: 96px;
+  opacity: 0.75;
   pointer-events: none;
 }
 
@@ -415,7 +418,7 @@ body {
 }
 
 .camera--mini .camera__overlay {
-  height: 96px;
+  height: 72px;
   border-radius: 8px;
   background: rgba(16, 16, 12, 0.72);
 }
