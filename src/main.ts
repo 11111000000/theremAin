@@ -55,7 +55,6 @@ import { createStaff } from '~/presentation/staff';
 import { createPiano } from '~/presentation/piano';
 import { pulseHaptic } from '~/infrastructure/haptics';
 import { createFirstHint } from '~/presentation/onboarding';
-import { createCameraPanel } from '~/presentation/cameraPanel';
 import { createStage } from '~/presentation/stage';
 import { createShell } from '~/presentation/shell';
 
@@ -215,11 +214,6 @@ session.subscribe(() => {
 const stage = createStage({ session, registry, params, getSpectrum });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
-const cameraPanel = createCameraPanel({ session, scale: () => scaleHolder.get() });
-// Рендеринг рук — мини-окошко в углу сцены: видно и не мешает основной
-// визуализации (просьба игрока: «маленьким и в уголочке»).
-cameraPanel.element.classList.add('camera--mini');
-stage.element.prepend(cameraPanel.element);
 
 const firstHint = createFirstHint({ session });
 
@@ -248,10 +242,6 @@ const SCALE_CYCLE: readonly ScaleSetting[] = [
 let vibratoOn = false;
 let echoOn = false;
 let presetIndex = -1;
-// Мини-руки всегда включены: окошко крошечное и в углу, основной
-// визуализации не мешает (просьба игрока: «включёнными всегда, но
-// крошечными»). Из меню можно спрятать.
-let hands3dVisible = true;
 const radialMenu = createRadialMenu({
   title: 'Меню инструмента',
   items: [
@@ -298,15 +288,6 @@ const radialMenu = createRadialMenu({
         const preset = TONE_PRESETS[presetIndex];
         if (preset === undefined) return;
         for (const [id, value] of Object.entries(preset.values)) port.applyParam(id, value);
-      },
-    },
-    {
-      icon: 'cube',
-      label: 'Руки',
-      active: () => hands3dVisible,
-      action: () => {
-        hands3dVisible = !hands3dVisible;
-        cameraPanel.element.style.visibility = hands3dVisible ? 'visible' : 'hidden';
       },
     },
     {
