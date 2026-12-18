@@ -99,7 +99,8 @@ describe('сцена', () => {
     const down = handOrb(0, 'right', layout.field);
     const left = handOrb(0.5, 'left', layout.field);
     expect(up.y).toBeLessThan(down.y);
-    expect(left.x).toBeGreaterThan(up.x);
+    // Правая — справа: центр звука совпадает с правой рукой.
+    expect(up.x).toBeGreaterThan(left.x);
   });
 
   it('орба руки без сигнала тускнеет к полу', () => {

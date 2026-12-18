@@ -375,7 +375,8 @@ body {
   width: 100%;
   height: auto;
   border-radius: 10px;
-  background: #10100c;
+  /* Прозрачный фон: сквозь поле виден слой 3D-рук (фон сцены). */
+  background: transparent;
   border: 1px solid var(--border);
 }
 
@@ -391,6 +392,36 @@ body {
   border-color: var(--accent);
   color: var(--bg);
   font-weight: 600;
+}
+
+/* ── 3D-руки как фон сцены ──────────────────────────────────────────── */
+
+/* Слои сцены выше фона: скелет рук просвечивает, но не мешает. */
+.stage > *:not(.camera--backdrop) {
+  position: relative;
+  z-index: 1;
+}
+
+.camera--backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.4;
+  pointer-events: none;
+  align-content: start;
+}
+
+.camera--backdrop .camera__title,
+.camera--backdrop .camera__readout,
+.camera--backdrop .camera__metrics,
+.camera--backdrop .camera__video {
+  display: none;
+}
+
+.camera--backdrop .camera__overlay {
+  height: 100%;
+  border: none;
+  background: transparent;
 }
 
 .stage__caption {
@@ -910,15 +941,27 @@ body {
 .radial__item {
   position: fixed;
   transform: translate(-50%, -50%);
-  width: 48px;
-  height: 48px;
+  width: 74px;
+  height: 74px;
   border-radius: 50%;
   border: 1px solid var(--border);
   background: rgba(10, 12, 22, 0.94);
   color: var(--foreground);
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
   cursor: pointer;
+}
+
+.radial__label {
+  font-size: 10px;
+  line-height: 1.15;
+  text-align: center;
+  opacity: 0.9;
+  max-width: 64px;
 }
 
 .radial__item--active {

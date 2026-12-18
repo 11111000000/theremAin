@@ -17,6 +17,7 @@ import { iconSvg, type IconName } from '~/presentation/icons';
 /** Пункт меню: иконка, подпись и что сделать. */
 export type RadialMenuItem = {
   readonly icon: IconName;
+  /** Короткая подпись: видна на пункте всегда, а не только по наведению. */
   readonly label: string;
   readonly action: () => void;
   /** Подсветить пункт (например, «запись идёт»). */
@@ -93,10 +94,13 @@ export const createRadialMenu = (options: {
         : 'radial__item';
       button.title = item.label;
       button.setAttribute('aria-label', item.label);
-      button.innerHTML = iconSvg(item.icon);
+      // Подпись видна ВСЕГДА: на телефоне наведения нет, и по голой
+      // иконке не понять, что пункт делает (просьба игрока).
+      button.innerHTML = `${iconSvg(item.icon)}<span class="radial__label">${item.label}</span>`;
       // Страховка: пункт не выходит за экран, даже если круг упёрся.
-      const left = Math.min(Math.max(cx + spot.x, 40), window.innerWidth - 40);
-      const top = Math.min(Math.max(cy + spot.y, 40), window.innerHeight - 40);
+      // Пилюля с подписью шире круглой иконки: страхуемся от краёв шире.
+      const left = Math.min(Math.max(cx + spot.x, 48), window.innerWidth - 48);
+      const top = Math.min(Math.max(cy + spot.y, 44), window.innerHeight - 44);
       button.style.left = `${Math.round(left)}px`;
       button.style.top = `${Math.round(top)}px`;
       button.addEventListener('click', () => {
