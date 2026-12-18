@@ -407,6 +407,28 @@ describe('сессия', () => {
     expect(calls).toEqual([['voice.level', 0.5]]);
   });
 
+  it('октава сдвигает ноту целыми октавами поверх лада', () => {
+    const { port, calls } = makePort();
+    const session = createSession({
+      registry: createRegistry(),
+      port,
+      params: createDefaultParamBank(),
+    });
+
+    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
+    const base = calls.filter((call) => call[0] === 'voice.pitch').at(-1)?.[1] ?? 0;
+
+    session.shiftOctave(1);
+    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
+    const up = calls.filter((call) => call[0] === 'voice.pitch').at(-1)?.[1] ?? 0;
+    expect(up).toBeCloseTo(base + 12, 6);
+
+    session.shiftOctave(-2);
+    session.handleEvent(axisEvent('right.height', 0.5, 'camera'));
+    const down = calls.filter((call) => call[0] === 'voice.pitch').at(-1)?.[1] ?? 0;
+    expect(down).toBeCloseTo(base - 12, 6);
+  });
+
   it('реальный реестр ведёт сжатие кулака в громкость голоса', () => {
     const { port, calls } = makePort();
     const session = createSession({

@@ -948,7 +948,7 @@ body {
    в правом верхнем углу поля. */
 .stage__controls {
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   left: 8px;
   right: 8px;
   z-index: 2;
@@ -958,12 +958,29 @@ body {
   background: rgba(10, 12, 22, 0.55);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 4px 6px;
+  padding: 3px 5px;
 }
 
 .stage__controls .stage__button {
-  padding: 6px 10px;
-  font-size: 0.78rem;
+  padding: 4px 8px;
+  font-size: 0.72rem;
+}
+
+/* Кнопка включения — плавающий чип в правом верхнем углу окна. */
+.start-fab {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 70;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(10, 12, 22, 0.82);
+  color: var(--foreground);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
 }
 
 .stage__patch {

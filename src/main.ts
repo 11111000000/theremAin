@@ -206,25 +206,9 @@ session.subscribe(() => {
 });
 
 /**
- * Жест октавы: глубина ПРАВОЙ руки. Приблизил правую руку к камере —
- * +1 октава, отдали — −1, средняя зона — обычный этаж. Зоны с
- * гистерезисом: у границы этаж не мигает. Кнопки меню — ручной запас.
- */
-const OCTAVE_ZONE_ON = 0.78;
-const OCTAVE_ZONE_OFF = 0.66;
-const OCTAVE_LOW_ON = 0.22;
-const OCTAVE_LOW_OFF = 0.34;
-let octaveZone: 0 | 1 | -1 = 0;
-session.subscribe(() => {
-  const depth = session.state().channels.get('right.depth');
-  if (depth === undefined || !Number.isFinite(depth)) return;
-  if (octaveZone === 0 && depth > OCTAVE_ZONE_ON) octaveZone = 1;
-  else if (octaveZone === 1 && depth < OCTAVE_ZONE_OFF) octaveZone = 0;
-  else if (octaveZone === 0 && depth < OCTAVE_LOW_ON) octaveZone = -1;
-  else if (octaveZone === -1 && depth > OCTAVE_LOW_OFF) octaveZone = 0;
-  if (session.octave() !== octaveZone) session.shiftOctave(octaveZone - session.octave());
-});
-/**
+ * Октава — только явными кнопками меню: жест по глубине руки прыгал
+ * вместе с движением руки за высоту (просьба игрока: «ровнее»).
+ *//**
  * Живой спектр терменвокса: буфер анализатора шины.
  *
  * Анализатор появляется вместе с движком (движок создаётся лениво), и до
