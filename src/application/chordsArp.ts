@@ -12,12 +12,34 @@ import type { SoundPort } from '~/domain/params/types';
 /** Порт: арпеджио говорит только голосом гармонии. */
 export type ChordsArpPort = Pick<SoundPort, 'playHarmony' | 'releaseHarmony'>;
 
+/** Рисунок арпеджио: вверх, вниз или маятником. */
+export type ArpPattern = 'up' | 'down' | 'pingpong';
+
+/** Индекс ноты аккорда на шаге step: чистая функция рисунка. */
+export const arpIndex = (pattern: ArpPattern, step: number, len: number): number => {
+  if (len <= 0) return 0;
+  if (len === 1) return 0;
+  if (pattern === 'down') return len - 1 - (step % len);
+  if (pattern === 'pingpong') {
+    const period = len * 2 - 2;
+    const i = step % period;
+    return i < len ? i : period - i;
+  }
+  return step % len;
+};
+
 export type ChordsArp = {
   /** Включить/выключить арпеджио. */
   readonly setEnabled: (on: boolean) => void;
   /** Сменить аккорд: арпеджио начинается с корня. */
   readonly setChord: (notes: readonly number[] | null) => void;
-  readonly state: () => { readonly enabled: boolean; readonly chord: readonly number[] | null };
+  /** Сменить рисунок и получить его название (↑ / ↓ / ↕). */
+  readonly cyclePattern: () => ArpPattern;
+  readonly state: () => {
+    readonly enabled: boolean;
+    readonly chord: readonly number[] | null;
+    readonly pattern: ArpPattern;
+  };
 };
 
 /** Создать драйвер арпеджио. Молчит до первого setEnabled(true). */
@@ -35,11 +57,12 @@ export const createChordsArp = (deps: {
   let chord: readonly number[] | null = null;
   let chordKey = '';
   let step = 0;
+  let pattern: ArpPattern = 'up';
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const tick = (): void => {
     if (!enabled || chord === null || chord.length === 0) return;
-    const midi = chord[step % chord.length];
+    const midi = chord[arpIndex(pattern, step, chord.length)];
     if (midi === undefined) return;
     deps.port.playHarmony(midi, noteMs);
     step += 1;
@@ -72,6 +95,10 @@ export const createChordsArp = (deps: {
       chordKey = key;
       step = 0;
     },
-    state: () => ({ enabled, chord }),
+    cyclePattern: () => {
+      pattern = pattern === 'up' ? 'down' : pattern === 'down' ? 'pingpong' : 'up';
+      return pattern;
+    },
+    state: () => ({ enabled, chord, pattern }),
   };
 };

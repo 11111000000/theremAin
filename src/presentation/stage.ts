@@ -35,6 +35,7 @@ import { centsFromMidi } from '~/domain/audio/noteMath';
 import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
 import { CELLO_PITCH_SPAN } from '~/presentation/theremin';
 import { HAND_EDGES } from '~/presentation/cameraPanel';
+import { rulerBands } from '~/presentation/pitchRuler';
 import { CHORD_CENTER_X, chordDegreeFor, chordSectorCount } from '~/domain/harmony/scaleChords';
 import type { ScaleSetting } from '~/domain/audio/scale';
 
@@ -228,12 +229,14 @@ export type StageOptions = {
   readonly getSpectrum?: () => readonly number[] | null;
   /** Текущий корень баса: в чём он сейчас играет. */
   readonly bass?: { readonly state: () => { readonly rootMidi: number | null } };
-  /** Аккорды-арпеджио: тумблер на кнопке сцены. */
+  /** Аккорды-арпеджио: тумблер и переключение рисунка на кнопках сцены. */
   readonly chords?: {
     readonly toggle: () => boolean;
     readonly state: () => boolean;
+    /** Переключить рисунок арпеджио и вернуть его метку (↑ / ↓ / ↕). */
+    readonly cyclePattern: () => string;
   };
-  /** Живой лад: колесо аккордов рисуется по его ступеням. */
+  /** Живой лад: колесо аккордов и линейка рисуются по его ступеням. */
   readonly scale?: () => ScaleSetting;
 };
 
@@ -360,6 +363,15 @@ export const createStage = (options: StageOptions): Stage => {
   if (options.chords !== undefined) {
     chordsButton.textContent = options.chords.state() ? 'Аккорды: вкл' : 'Аккорды: выкл';
   }
+  // Рисунок арпеджио: ↑ вверх, ↓ вниз, ↕ маятником — наглядной кнопкой.
+  const patternButton = document.createElement('button');
+  patternButton.className = 'stage__button';
+  patternButton.type = 'button';
+  patternButton.textContent = 'Арпеджио: ↑';
+  patternButton.addEventListener('click', () => {
+    const label = options.chords?.cyclePattern() ?? '↑';
+    patternButton.textContent = `Арпеджио: ${label}`;
+  });
 
   const clearButton = document.createElement('button');
   clearButton.className = 'stage__button';
@@ -369,7 +381,7 @@ export const createStage = (options: StageOptions): Stage => {
     session.clearLoop();
   });
 
-  controls.append(recordButton, chordsButton, shorterButton, longerButton, clearButton);
+  controls.append(recordButton, chordsButton, patternButton, shorterButton, longerButton, clearButton);
 
   const caption = document.createElement('div');
   caption.className = 'stage__caption';
@@ -443,7 +455,15 @@ root.append(canvas, controls, patchBox, caption);
   const resize = (): { readonly width: number; readonly height: number } => {
     const dpr = Math.min(globalThis.devicePixelRatio ?? 1, 2);
     const cssWidth = Math.max(canvas.clientWidth || STAGE_WIDTH, 240);
-    const cssHeight = Math.round((cssWidth * STAGE_HEIGHT) / STAGE_WIDTH);
+    // Визуализация почти на весь экран: высота — от размера окна, а не
+    // фиксированная пропорция (просьба игрока: «сцена на весь экран»).
+    const cssHeight = Math.max(
+      360,
+      Math.min(
+        Math.round(cssWidth * 0.85),
+        Math.round((globalThis.innerHeight ?? 900) - 150),
+      ),
+    );
     const bufferWidth = Math.round(cssWidth * dpr);
     const bufferHeight = Math.round(cssHeight * dpr);
     if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
@@ -494,11 +514,10 @@ root.append(canvas, controls, patchBox, caption);
       const setting = options.scale();
       const sectors = chordSectorCount(setting);
       if (sectors > 0) {
-        // Колесо смещено к ЛЕВОЙ руке: сырой центр 0.7, на экране —
-        // зеркально слева (камера видит зеркально).
-        const cx = (1 - CHORD_CENTER_X) * width;
-        const cy = height / 2;
-        const radius = Math.min(width, height) / 2 - 6;
+        // Колесо — СЛЕВА, внутри поля: центр поля, граница — борт поля.
+        const cx = field.x + field.width / 2;
+        const cy = field.y + field.height / 2;
+        const radius = Math.min(field.width, field.height) / 2 - 10;
         // Границы секторов: тоника вверху, по часовой — как в домене.
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.10)';
         ctx.lineWidth = 1;
@@ -529,6 +548,22 @@ root.append(canvas, controls, patchBox, caption);
           const label = ROMAN_NUMERALS[i] ?? String(i + 1);
           ctx.fillText(label, cx + Math.cos(mid) * radius * 0.72 - 8, cy + Math.sin(mid) * radius * 0.72 + 4);
         }
+        // Летящая точка: где ЛЕВАЯ рука внутри колеса — видно, до какой
+        // границы сектора осталось дойти. Сырой центр колеса 0.7, плечо
+        // 0.35 кадра до обода.
+        const dotScale = radius / 0.35;
+        const dotX = cx + (leftX - CHORD_CENTER_X) * dotScale;
+        const dotY = cy - (leftY - 0.5) * dotScale;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(dotX, dotY);
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(dotX, dotY, 4.5, 0, Math.PI * 2);
+        ctx.fill();
         ctx.fillStyle = COLOR_MUTED;
         ctx.font = '11px system-ui, sans-serif';
       }
@@ -611,13 +646,48 @@ root.append(canvas, controls, patchBox, caption);
       ctx.globalAlpha = 1;
     };
     const centerHue = hue ?? 190;
-    for (const hand of [
-      { side: 'right' as const, height: state.channels.get('right.height'), radius: 7 + force * 11 },
-      { side: 'left' as const, height: state.channels.get('left.height'), radius: 7 + tremble * 9 + pulse * tremble * 5 },
-    ]) {
-      const orb = handOrb(hand.height, hand.side, field);
-      drawCenter(orb.x, orb.y, hand.radius, orb.active, orb.active ? centerHue : null);
+    // ── Линейка высоты справа: где рука и когда переключится нота ──
+    const stripW = 44;
+    const stripX = width - stripW - 10;
+    const stripTop = 14;
+    const stripBottom = height - 14;
+    const yOfHeight = (h: number): number =>
+      stripBottom - Math.min(Math.max(h, 0), 1) * (stripBottom - stripTop);
+    const bands = options.scale !== undefined
+      ? rulerBands(options.scale(), CELLO_PITCH_SPAN)
+      : [];
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(stripX, stripTop, stripW, stripBottom - stripTop);
+    ctx.font = '9px system-ui, sans-serif';
+    for (const band of bands) {
+      const bandTop = yOfHeight(band.from);
+      const bandBottom = yOfHeight(band.to);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+      ctx.fillRect(stripX, bandTop, stripW, Math.max(bandBottom - bandTop, 1));
+      ctx.fillStyle = 'rgba(158, 178, 204, 0.75)';
+      const nameY = Math.min(Math.max(bandTop + 11, stripTop + 10), stripBottom - 4);
+      ctx.fillText(band.name, stripX + stripW - 4 - ctx.measureText(band.name).width, nameY);
     }
+    // Маркер: где ПРАВАЯ рука сейчас — до границы следующей ноты видно.
+    const rightHandHeight = state.channels.get('right.height');
+    const rightHandActive = rightHandHeight !== undefined && Number.isFinite(rightHandHeight);
+    if (rightHandActive) {
+      const markerY = yOfHeight(rightHandHeight);
+      ctx.strokeStyle = 'rgba(126, 240, 255, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(stripX, markerY);
+      ctx.lineTo(stripX + stripW, markerY);
+      ctx.stroke();
+    }
+    const stripCx = stripX + stripW / 2;
+    const rightY = rightHandActive ? yOfHeight(rightHandHeight) : stripBottom;
+    // ЛЕВЫЙ центр — в поле у колеса; ПРАВЫЙ центр — на линейке:
+    // движение правой руки видно там же, где её ноты.
+    const leftOrb = handOrb(state.channels.get('left.height'), 'left', field);
+    drawCenter(stripCx, rightY, 7 + force * 11, rightHandActive, rightHandActive ? centerHue : null);
+    drawCenter(leftOrb.x, leftOrb.y, 7 + tremble * 9 + pulse * tremble * 5, leftOrb.active, leftOrb.active ? centerHue : null);
     if (bend > 0.02 && hue !== null) {
       // Рычаг бенда: чем сильнее качнулся прижатый палец, тем длиннее
       // луч от левого центра — бенд виден глазами, а не только на слух.
@@ -635,12 +705,12 @@ root.append(canvas, controls, patchBox, caption);
       ctx.fill();
     }
     if (bow > 0.02 && hue !== null) {
-      // Кольцо движения: правая рука ведёт — кольцо расходится вокруг центра.
-      const rightOrb = handOrb(state.channels.get('right.height'), 'right', field);
+      // Кольцо движения: правая рука ведёт — кольцо расходится вокруг
+      // центра на линейке.
       ctx.strokeStyle = `hsla(${hue}, 88%, 66%, 0.45)`;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(rightOrb.x, rightOrb.y, 7 + force * 11 + 4 + bow * 12, 0, Math.PI * 2);
+      ctx.arc(stripCx, rightY, 7 + force * 11 + 4 + bow * 12, 0, Math.PI * 2);
       ctx.stroke();
     }
 
