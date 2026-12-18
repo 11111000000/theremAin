@@ -396,32 +396,6 @@ body {
   font-weight: 600;
 }
 
-/* ── Мини-руки в углу сцены ─────────────────────────────────────────── */
-
-/* Отдельный большой блок рук убран: маленькое окошко в углу, которое
-   не спорит с основной визуализацией (просьба игрока). */
-.camera--mini {
-  position: absolute;
-  left: 10px;
-  bottom: 10px;
-  z-index: 2;
-  width: 96px;
-  opacity: 0.75;
-  pointer-events: none;
-}
-
-.camera--mini .camera__title,
-.camera--mini .camera__readout,
-.camera--mini .camera__metrics,
-.camera--mini .camera__video {
-  display: none;
-}
-
-.camera--mini .camera__overlay {
-  height: 72px;
-  border-radius: 8px;
-  background: rgba(16, 16, 12, 0.72);
-}
 
 .stage__caption {
   color: var(--muted);

@@ -41,13 +41,16 @@ export type HandMeasurements = {
   /** Дистанция щипка, нормированная размером кисти: 0 — сомкнута. */
   readonly pinchDistance: number;
   /**
-   * Глубина изгиба прижатого пальца, 0…1.
+   * Угол качания прижатого пальца от вертикали, радианы.
    *
-   * Бенд виолончелиста/гитариста: палец не просто прижат — он ПРОГИБАЕТСЯ,
-   * и нота ползёт вверх за изгибом. 0 — палец просто прижат, 1 — согнут
-   * до упора (вся шкала бенда, два полутона). Если палец не прижат — 0.
+   * Настоящий бенд — это не «сжать сильнее», а КАЧНУТЬ пальцем: кончик
+   * уходит вбок, и нота ползёт вверх. Отношение кончик-запястье при
+   * боковом качании почти не меняется, поэтому меряется УГОЛ
+   * (запястье→кончик от вертикали): рычаг пальца превращает малое
+   * боковое движение в заметный угол. Палец не прижат — 0. Точка
+   * отсчёта и шкала бенда — в адаптере (нужна память на нажатие).
    */
-  readonly bend: number;
+  readonly bendAngle: number;
   /**
    * Прижатая «струна»: какой палец сложен сильнее остальных.
    *
@@ -100,9 +103,6 @@ const DEPTH_MAX = 0.28;
 /** Отношение кончик-запястье к кисти у кулака. */
 /** Отношение кончик-запястье к кисти у СЛОЖЕННОГО пальца. */
 const CURLED_RATIO = 1.1;
-
-/** Отношение у пальца, согнутого ДО УПОРА: глубина бенда полная. */
-const BEND_FULL_RATIO = 0.7;
 
 const OPENNESS_FIST = 0.9;
 
@@ -163,6 +163,7 @@ export const measureHand = (
     // от «вытянут»: у кулака отношение ~0.5–0.9, у раскрытой ладони ~1.7.
     let fingerStop = 0;
     let curledRatio = Number.POSITIVE_INFINITY;
+    let pressedTip: HandPoint | null = null;
     for (let finger = 0; finger < FINGER_TIPS.length; finger += 1) {
       const tip = point(landmarks, FINGER_TIPS[finger] ?? INDEX_TIP);
       const distance = distance2D(wrist, tip);
@@ -171,15 +172,18 @@ export const measureHand = (
       if (ratio < CURLED_RATIO && ratio < curledRatio) {
         curledRatio = ratio;
         fingerStop = finger + 1;
+        pressedTip = tip;
       }
     }
     tipsSpan /= FINGER_TIPS.length;
     const fingerRock = point(landmarks, INDEX_TIP).x;
-    // Бенд: чем сильнее прогиб прижатого пальца (меньше расстояние
-    // кончик-запястье), тем выше нота уходит от грифа. Палец не прижат —
-    // бенда нет.
-    const bend = fingerStop > 0
-      ? clamp01((CURLED_RATIO - curledRatio) / (CURLED_RATIO - BEND_FULL_RATIO))
+    // Угол качания прижатого пальца: боковое отклонение кончика от
+    // вертикали относительно запястья.
+    const bendAngle = fingerStop > 0 && pressedTip !== null
+      ? Math.atan2(
+        pressedTip.x - wrist.x,
+        Math.max(wrist.y - pressedTip.y, 1e-6),
+      )
       : 0;
 
     return {
@@ -192,7 +196,7 @@ export const measureHand = (
       openness: clamp01((tipsSpan / handSize - OPENNESS_FIST) / (OPENNESS_OPEN - OPENNESS_FIST)),
       pinchDistance: distance2D(thumbTip, indexTip) / handSize,
       fingerStop,
-      bend,
+      bendAngle,
     };
   } catch {
     return null;

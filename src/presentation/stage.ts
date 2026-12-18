@@ -482,6 +482,11 @@ export const createStage = (options: StageOptions): Stage => {
     const force = Math.min(Math.max(state.params.get('voice.level') ?? 0, 0), 1);
     const bow = Math.min(Math.max(state.channels.get('right.bowSpeed') ?? 0, 0), 1);
     const tremble = Math.min(Math.max(state.channels.get('left.vibratoDepth') ?? 0, 0), 1);
+    const bend = Math.min(Math.max(state.channels.get('left.bend') ?? 0, 0), 1);
+    // Пульс вибрато: кольцо дышит НА ЧАСТОТЕ вибрато — видно, что считано.
+    const vibRate = Math.max(state.channels.get('left.vibratoRate') ?? 5.5, 0.5);
+    const nowSec = performance.now() / 1000;
+    const pulse = tremble > 0.02 ? Math.sin(nowSec * vibRate * Math.PI * 2) : 0;
     const drawCenter = (
       x: number, y: number, radius: number, active: boolean, orbHue: number | null,
     ): void => {
@@ -506,10 +511,26 @@ export const createStage = (options: StageOptions): Stage => {
     const centerHue = hue ?? 190;
     for (const hand of [
       { side: 'right' as const, height: state.channels.get('right.height'), radius: 7 + force * 11 },
-      { side: 'left' as const, height: state.channels.get('left.height'), radius: 7 + tremble * 6 },
+      { side: 'left' as const, height: state.channels.get('left.height'), radius: 7 + tremble * 9 + pulse * tremble * 5 },
     ]) {
       const orb = handOrb(hand.height, hand.side, field);
       drawCenter(orb.x, orb.y, hand.radius, orb.active, orb.active ? centerHue : null);
+    }
+    if (bend > 0.02 && hue !== null) {
+      // Рычаг бенда: чем сильнее качнулся прижатый палец, тем длиннее
+      // луч от левого центра — бенд виден глазами, а не только на слух.
+      const leftOrb = handOrb(state.channels.get('left.height'), 'left', field);
+      const lever = bend * 44;
+      ctx.strokeStyle = `hsla(${centerHue}, 88%, 66%, 0.85)`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(leftOrb.x + 11, leftOrb.y);
+      ctx.lineTo(leftOrb.x + 11 + lever, leftOrb.y);
+      ctx.stroke();
+      ctx.fillStyle = `hsla(${centerHue}, 88%, 66%, 0.9)`;
+      ctx.beginPath();
+      ctx.arc(leftOrb.x + 11 + lever, leftOrb.y, 3.5, 0, Math.PI * 2);
+      ctx.fill();
     }
     if (bow > 0.02 && hue !== null) {
       // Кольцо движения: правая рука ведёт — кольцо расходится вокруг центра.

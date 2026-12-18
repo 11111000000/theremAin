@@ -17,10 +17,13 @@ const makeHand = (options: {
   readonly palmY?: number;
   readonly tipsSpanRatio?: number;
   readonly pinchRatio?: number;
+  /** Боковой сдвиг кончика УКАЗАТЕЛЬНОГО пальца: качание для бенда. */
+  readonly tipOffsetX?: number;
 }): HandPoint[] => {
   const palmY = options.palmY ?? 0.5;
   const tipsSpanRatio = options.tipsSpanRatio ?? 1.6;
   const pinchRatio = options.pinchRatio ?? 1.2;
+  const tipOffsetX = options.tipOffsetX ?? 0;
 
   const points: HandPoint[] = [];
   const at = (x: number, y: number): void => {
@@ -44,7 +47,7 @@ const makeHand = (options: {
   // Все пальцы на одной вертикали: расстояние кончик-запястье равно
   // tipsSpanRatio·HAND_SIZE точно, без горизонтальных поправок.
   const fingers: readonly (readonly [number, boolean])[] = [
-    [0.5, true],
+    [0.5 + tipOffsetX, true],
     [0.5, true],
     [0.5, true],
     [0.5, true],
@@ -54,7 +57,8 @@ const makeHand = (options: {
     at(x, palmY - HAND_SIZE * 0.5);
     at(x, palmY - HAND_SIZE * 0.8);
     if (withTip) {
-      at(x, tipY);
+      // Качание — боковой сдвиг кончика (тест с tipOffsetX).
+      at(x + tipOffsetX, tipY);
     } else {
       at(x, wristY - HAND_SIZE * 0.7);
     }
@@ -92,15 +96,16 @@ describe('measureHand', () => {
     expect(open?.openness).toBe(1);
   });
 
-  it('изгиб прижатого пальца даёт шкалу бенда', () => {
-    // В фикстуре «изгиб» — это отношение кончик-запястье у прижатого
-    // пальца: 0.9 = прогиб на пол-шкалы (1.1 прижат → 0.7 согнут до
-    // упора).
-    const half = measureHand(makeHand({ tipsSpanRatio: 0.9 }));
-    expect(half?.bend).toBeCloseTo(0.5, 2);
-    // Палец не прижат — бенда нет.
-    const open = measureHand(makeHand({ tipsSpanRatio: 1.7 }));
-    expect(open?.bend).toBe(0);
+  it('качание прижатого пальца даёт угол бенда', () => {
+    // Кончик качнулся вбок на 0.03 кадра при плече 0.18: угол ~0.165 рад.
+    // Шкала бенда — в адаптере (точка отсчёта на нажатие).
+    const rocked = measureHand(makeHand({ tipsSpanRatio: 0.9, tipOffsetX: 0.03 }));
+    expect(rocked?.bendAngle).toBeCloseTo(Math.atan2(0.03, 0.18), 3);
+    // Палец не прижат и кончик на месте — ноль.
+    const still = measureHand(makeHand({}));
+    expect(still?.bendAngle).toBe(0);
+    const open = measureHand(makeHand({ tipsSpanRatio: 1.7, tipOffsetX: 0.05 }));
+    expect(open?.bendAngle).toBe(0);
   });
 
   it('щипок: сомкнутые большой и указатель — дистанция близка к нулю', () => {
