@@ -216,9 +216,11 @@ const stage = createStage({ session, registry, params, getSpectrum });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
 const cameraPanel = createCameraPanel({ session, scale: () => scaleHolder.get() });
-// Сырой видео-слой по умолчанию спрятан: главный экран — визуализация
-// на сцене. Показывается из кругового меню («3D-руки»).
-cameraPanel.element.style.display = 'none';
+// Рендеринг рук — ФОН сцены: скелет виден сквозь поле как слабый слой
+// (просьба игрока: «руки можно отображать на фоне»). Меню может
+// спрятать, если мешает.
+cameraPanel.element.classList.add('camera--backdrop');
+stage.element.prepend(cameraPanel.element);
 
 const firstHint = createFirstHint({ session });
 
@@ -247,13 +249,13 @@ const SCALE_CYCLE: readonly ScaleSetting[] = [
 let vibratoOn = false;
 let echoOn = false;
 let presetIndex = -1;
-let hands3dVisible = false;
+let hands3dVisible = true;
 const radialMenu = createRadialMenu({
   title: 'Меню инструмента',
   items: [
     {
       icon: 'camera',
-      label: 'Камера и звук: вкл / стоп',
+      label: 'Камера',
       active: () => (session.state().sources.get('camera') ?? false),
       action: () => {
         if (session.state().sources.get('camera') ?? false) {
@@ -266,7 +268,7 @@ const radialMenu = createRadialMenu({
     },
     {
       icon: 'vibrato',
-      label: 'Вибрато: качание пальцев левой',
+      label: 'Вибрато',
       active: () => vibratoOn,
       action: () => {
         vibratoOn = !vibratoOn;
@@ -276,7 +278,7 @@ const radialMenu = createRadialMenu({
     },
     {
       icon: 'echo',
-      label: 'Эхо: пространство',
+      label: 'Эхо',
       active: () => echoOn,
       action: () => {
         echoOn = !echoOn;
@@ -287,7 +289,7 @@ const radialMenu = createRadialMenu({
     },
     {
       icon: 'theremin',
-      label: 'Пресет тембра: по кругу',
+      label: 'Тембр',
       active: () => presetIndex >= 0,
       action: () => {
         presetIndex = (presetIndex + 1) % TONE_PRESETS.length;
@@ -298,16 +300,16 @@ const radialMenu = createRadialMenu({
     },
     {
       icon: 'cube',
-      label: '3D-руки: показать / спрятать',
+      label: '3D-руки',
       active: () => hands3dVisible,
       action: () => {
         hands3dVisible = !hands3dVisible;
-        cameraPanel.element.style.display = hands3dVisible ? '' : 'none';
+        cameraPanel.element.style.visibility = hands3dVisible ? 'visible' : 'hidden';
       },
     },
     {
       icon: 'scale',
-      label: 'Лад: пентатоника → хроматика → свободно',
+      label: 'Лад',
       active: () => scaleHolder.get().kind !== 'free',
       action: () => {
         const current = scaleHolder.get().kind;
@@ -322,7 +324,7 @@ const radialMenu = createRadialMenu({
     },
     {
       icon: 'play',
-      label: 'Луп: записать / стоп',
+      label: 'Луп',
       active: () => {
         const rhythm = session.state().rhythm;
         return rhythm.recording && rhythm.pattern.cycleMs <= 0;
@@ -337,9 +339,9 @@ const radialMenu = createRadialMenu({
         session.setRecording(true);
       },
     },
-    { icon: 'shrink', label: 'Цикл короче ×2', action: () => session.setCycleLength(0.5) },
-    { icon: 'expand', label: 'Цикл длиннее ×2', action: () => session.setCycleLength(2) },
-    { icon: 'clear', label: 'Очистить луп', action: () => session.clearLoop() },
+    { icon: 'shrink', label: '×2 короче', action: () => session.setCycleLength(0.5) },
+    { icon: 'expand', label: '×2 длиннее', action: () => session.setCycleLength(2) },
+    { icon: 'clear', label: 'Очистить', action: () => session.clearLoop() },
   ],
 });
 
@@ -404,7 +406,7 @@ const dataButton = createIconButton({
 });
 // На экране остаётся только игра: подсказка, индикатор, старт и сцена.
 // Все функции — в круговом меню; диагностика, MIDI и смычок — в «ещё».
-controls.append(firstHint.element, hud.element, startButton, problem);
+controls.append(startButton, hud.element, firstHint.element, problem);
 
 /**
  * Экран: СЦЕНА — главное (визуализация рук и звука), под ней старт.
@@ -415,9 +417,13 @@ const shell = createShell({
   title: 'Терм-вокс',
   lede: 'Руки перед камерой ведут высоту и громкость. Щипок — ритм. Лад держит строй.',
   sections: [
-    { title: 'Сцена', element: stage.element },
+    // Кнопка включения — САМЫЙ верх: без неё страница мертва, а она была
+    // под скроллом (просьба игрока: «кнопка включения наверху»).
     { element: controls },
-    { element: cameraPanel.element },
+    { title: 'Сцена', element: stage.element },
+    // Лад — прямо на экране: пентатоника и прочие тональности
+    // переключаются чипами, не из меню (просьба игрока).
+    { title: 'Лад', element: scaleToggle.element },
   ],
   more: {
     summary: 'ещё: привязки, MIDI и диагностика',

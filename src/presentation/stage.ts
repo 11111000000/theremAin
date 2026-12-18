@@ -150,11 +150,13 @@ export const handOrb = (
   if (height === undefined || !Number.isFinite(height)) {
     // Руки нет: орб тускнеет к полу, но остаётся на месте — видно, откуда
     // она пропала, а не «что-то исчезло».
-    const resting = side === 'right' ? 0.26 : 0.74;
+    const resting = side === 'right' ? 0.74 : 0.26;
     return { x: bounds.x + bounds.width * resting, y: bounds.y + bounds.height - 24, active: false };
   }
   const clamped = Math.min(Math.max(height, 0), 1);
-  const resting = side === 'right' ? 0.26 : 0.74;
+  // Правая рука — орб СПРАВА: центр должен совпадать с рукой, которой
+  // играешь (просьба игрока: «шар справа, как рука справа»).
+  const resting = side === 'right' ? 0.74 : 0.26;
   return {
     x: bounds.x + bounds.width * resting,
     y: bounds.y + bounds.height - 24 - clamped * (bounds.height - 48),

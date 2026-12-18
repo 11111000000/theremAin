@@ -69,8 +69,9 @@ describe('measureHand', () => {
     // Высота — по среднему Y ладони (запястье + основания пальцев): центр
     // кисти на 0.04 кадра ниже «palmY» фикстуры.
     expect(hand?.height).toBeCloseTo(0.44, 1);
-    // Кончики пальцев — на «tipY» фикстуры: вибрато снимается с пальцев.
-    expect(hand?.fingersY).toBeCloseTo(0.5 + HAND_SIZE - 1.6 * HAND_SIZE, 6);
+    // Качание пальца снимается с X кончика указательного: в кадре пальцы
+    // вверх, и вибрато качает кончик ГОРИЗОНТАЛЬНО.
+    expect(hand?.fingerRock).toBe(0.5);
     expect(hand?.depth).toBeCloseTo((HAND_SIZE - 0.08) / 0.2, 1);
     expect(hand?.openness).toBeCloseTo(0.875, 1);
   });
