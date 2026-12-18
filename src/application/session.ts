@@ -380,6 +380,12 @@ const HIT_TIMES_LIMIT = 12;
 const TEMPO_TRUST_CONFIDENCE = 0.5;
 
 /**
+ * Полный бенд, полутона: изгиб прижатого пальца до упора уводит ноту на
+ * целый тон выше грифа — как бенд целой ноты на гитаре.
+ */
+const BEND_SPAN_SEMITONES = 2;
+
+/**
  * Собрать параметр из вкладов каналов (INPUT-BUS §8).
  *
  * Суммирование — в ЕДИНИЦАХ ПАРАМЕТРА, а не в шкале 0…1: у привязки может
@@ -965,6 +971,13 @@ export const createSession = (deps: {
           perChannel.set(resolution.channel, resolution);
           touched.add(resolution.paramId);
         }
+        // Поправки высоты (гриф, бенд) не привязаны к параметру напрямую:
+        // их событие само ничего не разрешает, но нота должна
+        // пересчитаться в ТОМ ЖЕ кадре, а не через кадр.
+        if ((event.channel === 'left.stop' || event.channel === 'left.bend')
+          && contributions.has('voice.pitch')) {
+          touched.add('voice.pitch');
+        }
         // Пересобрать из ВСЕХ вкладов сразу: у «сложить» вклады одного
         // кадра идут вместе (сжатие + скорость), у конфликта побеждает
         // высший приоритет (INPUT-BUS §8.1).
@@ -1004,6 +1017,14 @@ export const createSession = (deps: {
             // держит ноту, пока рука дрожит у границы ступеней: тонкое
             // движение звучит ЧЁТКО, а не мигает туда-сюда.
             value = snapMidiStable(value, deps.scale.get(), lastSnappedMidi);
+            // Бенд — ПОСЛЕ прилипания: изгиб прижатого пальца плавно
+            // уводит ноту от грифа, и это микротон, который лад не имеет
+            // права съедать. Вибрато поверх даст «двойное бенд» — так и
+            // задумано (просьба игрока).
+            const bendNorm = channels.get('left.bend');
+            if (bendNorm !== undefined && bendNorm > 0) {
+              value += bendNorm * BEND_SPAN_SEMITONES;
+            }
             lastSnappedMidi = value;
           }
           port.applyParam(paramId, value);

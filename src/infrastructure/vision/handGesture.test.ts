@@ -12,6 +12,7 @@ const measurement = (overrides: Partial<HandMeasurements> = {}): HandMeasurement
   height: 0.5,
   palmX: 0.5,
   fingerRock: 0.5,
+  bend: 0,
   depth: 0.5,
   openness: 1,
   pinchDistance: 1,

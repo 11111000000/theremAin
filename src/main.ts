@@ -216,10 +216,9 @@ const stage = createStage({ session, registry, params, getSpectrum });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
 stage.element.append(staff.element, piano.element);
 const cameraPanel = createCameraPanel({ session, scale: () => scaleHolder.get() });
-// Рендеринг рук — ФОН сцены: скелет виден сквозь поле как слабый слой
-// (просьба игрока: «руки можно отображать на фоне»). Меню может
-// спрятать, если мешает.
-cameraPanel.element.classList.add('camera--backdrop');
+// Рендеринг рук — мини-окошко в углу сцены: видно и не мешает основной
+// визуализации (просьба игрока: «маленьким и в уголочке»).
+cameraPanel.element.classList.add('camera--mini');
 stage.element.prepend(cameraPanel.element);
 
 const firstHint = createFirstHint({ session });
@@ -300,7 +299,7 @@ const radialMenu = createRadialMenu({
     },
     {
       icon: 'cube',
-      label: '3D-руки',
+      label: 'Руки',
       active: () => hands3dVisible,
       action: () => {
         hands3dVisible = !hands3dVisible;
