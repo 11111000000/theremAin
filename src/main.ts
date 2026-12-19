@@ -188,7 +188,7 @@ const celloPanel = createCelloPanel({ session, port, onStart: wakeAudio });
  * гармонии. Включается кнопкой на сцене и пунктом меню.
  */
 const chordsArp = createChordsArp({ port });
-let chordsOn = false;
+let chordsOn = true;
 const setChords = (on: boolean): void => {
   chordsOn = on;
   chordsArp.setEnabled(on);
@@ -198,8 +198,11 @@ const chordsToggle = (): boolean => {
   return chordsOn;
 };
 session.subscribe(() => {
-  if (!chordsOn) return;
   const channels = session.state().channels;
+  // Аккорды включены всегда: сжатие левой руки — они звучат.
+  const squeezed = (channels.get('left.openness') ?? 1) < 0.55;
+  chordsArp.setGate(squeezed);
+  if (!chordsOn) return;
   const x = channels.get('left.x') ?? 0.5;
   const y = channels.get('left.height') ?? 0.5;
   chordsArp.setChord(chordForPosition(x, y, scaleHolder.get()));
@@ -246,6 +249,13 @@ const stage = createStage({
       const pattern = chordsArp.cyclePattern();
       return PATTERN_LABELS[pattern] ?? '↑';
     },
+    cycleSteps: () => {
+      const steps = chordsArp.state().steps;
+      const next = steps >= 6 ? 3 : 6;
+      chordsArp.setSteps(next);
+      return next;
+    },
+    gate: (squeezed) => chordsArp.setGate(squeezed),
   },
 });
 // Ноты живут на карточке сцены: стан под полем, пианино — в самом низу.
@@ -404,7 +414,10 @@ const startButton = createIconButton({
   onClick: () => {
     const cameraOn = session.state().sources.get('camera') ?? false;
     if (cameraOn) {
+      // Полное выключение: камера и звук замирают (просьба игрока:
+      // кнопка должна именно выключать, а не оставлять звук).
       session.stopSource('camera');
+      void engine?.suspend?.();
       return;
     }
     wakeAudio();
@@ -443,6 +456,7 @@ const dataButton = createIconButton({
 // На экране остаётся только игра: подсказка, индикатор, старт и сцена.
 // Все функции — в круговом меню; диагностика, MIDI и смычок — в «ещё».
 // Верх — только кнопка включения: визуализация занимает весь экран.
+// Кнопка включения — первая в ряду сцены: видна и не мешает.
 controls.append(startButton, problem);
 
 /**

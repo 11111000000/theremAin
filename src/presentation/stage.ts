@@ -30,9 +30,7 @@
 import type { Registry } from '~/application/registry';
 import type { Session, SessionState } from '~/application/session';
 import type { ParamBank, ParamId } from '~/domain/params/types';
-import { stepDurationMs } from '~/domain/grid/quantize';
 import { centsFromMidi } from '~/domain/audio/noteMath';
-import { phaseInCycle, stepsInLoop } from '~/domain/pattern/loop';
 import { CELLO_PITCH_SPAN } from '~/presentation/theremin';
 import { HAND_EDGES } from '~/presentation/cameraPanel';
 import { rulerBands } from '~/presentation/pitchRuler';
@@ -229,12 +227,21 @@ export type StageOptions = {
   readonly getSpectrum?: () => readonly number[] | null;
   /** Текущий корень баса: в чём он сейчас играет. */
   readonly bass?: { readonly state: () => { readonly rootMidi: number | null } };
-  /** Аккорды-арпеджио: тумблер и переключение рисунка на кнопках сцены. */
+  /** Аккорды-арпеджио: тумблер, рисунок, доли и «пищит ли сейчас». */
   readonly chords?: {
     readonly toggle: () => boolean;
     readonly state: () => boolean;
     /** Переключить рисунок арпеджио и вернуть его метку (↑ / ↓ / ↕). */
     readonly cyclePattern: () => string;
+    /** Циклить доли (3 ↔ 6) и вернуть число. */
+    readonly cycleSteps: () => number;
+    /** Левая рука сжата — аккорды звучат. */
+    readonly gate: (squeezed: boolean) => void;
+  };
+  /** Питание: вкл/выкл звука и камеры одной кнопкой сцены. */
+  readonly power?: {
+    readonly toggle: () => void;
+    readonly state: () => boolean;
   };
   /** Живой лад: колесо аккордов и линейка рисуются по его ступеням. */
   readonly scale?: () => ScaleSetting;
@@ -292,10 +299,8 @@ const ROMAN_NUMERALS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 
 
 /** Палитра сцены: космос — глубокий фон, свет — акценты. */
 const COLOR_FIELD = 'rgba(10, 12, 22, 0.62)';
-const COLOR_TIMELINE = 'rgba(8, 10, 18, 0.62)';
 const COLOR_INK = '#eaf7ff';
 const COLOR_MUTED = 'rgba(158, 178, 204, 0.9)';
-const COLOR_REC = '#ff6b5e';
 const COLOR_HARMONY = '#b48cff';
 const COLOR_VOICE = '#7ef0ff';
 /** Создать сцену над сессией. */
@@ -314,7 +319,7 @@ export const createStage = (options: StageOptions): Stage => {
   const recordButton = document.createElement('button');
   recordButton.className = 'stage__button';
   recordButton.type = 'button';
-  recordButton.textContent = 'Записать луп';
+  recordButton.style.display = 'none';
 
   // Лупер — два клика, НЕ удержание (просьба игрока: обе руки заняты
   // инструментом, держать кнопку нечем). Первый клик — «вкл»: запись с
@@ -372,6 +377,28 @@ export const createStage = (options: StageOptions): Stage => {
     const label = options.chords?.cyclePattern() ?? '↑';
     patternButton.textContent = `Арпеджио: ${label}`;
   });
+  // Доли арпеджио: 3 — трезвучие, 6 — с октавой вверх.
+  const stepsButton = document.createElement('button');
+  stepsButton.className = 'stage__button';
+  stepsButton.type = 'button';
+  stepsButton.textContent = 'Доли: 3';
+  stepsButton.addEventListener('click', () => {
+    const steps = options.chords?.cycleSteps() ?? 3;
+    stepsButton.textContent = `Доли: ${steps}`;
+  });
+  // Питание — первая кнопка ряда: честно выключает звук и камеру.
+  const powerButton = document.createElement('button');
+  powerButton.className = 'stage__button';
+  powerButton.type = 'button';
+  const renderPower = (): void => {
+    const on = options.power?.state() ?? false;
+    powerButton.textContent = on ? 'Выключить' : 'Включить';
+    powerButton.classList.toggle('stage__button--recording', on);
+  };
+  powerButton.addEventListener('click', () => {
+    options.power?.toggle();
+    renderPower();
+  });
 
   const clearButton = document.createElement('button');
   clearButton.className = 'stage__button';
@@ -381,7 +408,8 @@ export const createStage = (options: StageOptions): Stage => {
     session.clearLoop();
   });
 
-  controls.append(recordButton, chordsButton, patternButton, shorterButton, longerButton, clearButton);
+  renderPower();
+  controls.append(powerButton, chordsButton, patternButton, stepsButton, shorterButton, longerButton, clearButton);
 
   const caption = document.createElement('div');
   caption.className = 'stage__caption';
@@ -478,21 +506,28 @@ root.append(canvas, controls, patchBox, caption);
   const render = (state: SessionState): void => {
     if (ctx === null) return;
     const { width, height } = resize();
-    const { field, timeline } = stageLayout(width, height);
+    // Линейка занимает правый край, остальное — поле визуализации:
+    // вся ширина работает, никаких «полупустых» зон.
+    const stripW = 44;
+    const stripX = width - stripW - 10;
+    const field = {
+      x: 12,
+      y: 12,
+      width: stripX - 24,
+      height: height - 24,
+    };
 
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = COLOR_FIELD;
     ctx.fillRect(field.x, field.y, field.width, field.height);
-    ctx.fillStyle = COLOR_TIMELINE;
-    ctx.fillRect(timeline.x, timeline.y, timeline.width, timeline.height);
 
     // ── Руки по фону: скелет просвечивает за визуализацией ─────────
     // Позиция ладоней зеркалится (фронтальная камера), линии — тенью,
     // чтобы поле оставалось главным. Отдельного блока «руки» больше нет:
     // фон показывает, где руки и что видит камера.
     for (const [channel, color] of [
-      ['hand.points', 'rgba(126, 240, 255, 0.15)'],
-      ['left.points', 'rgba(255, 196, 107, 0.13)'],
+      ['hand.points', 'rgba(126, 240, 255, 0.24)'],
+      ['left.points', 'rgba(255, 196, 107, 0.2)'],
     ] as const) {
       const pts = state.points.get(channel);
       if (pts === undefined || pts.length < 21) continue;
@@ -648,8 +683,6 @@ root.append(canvas, controls, patchBox, caption);
     };
     const centerHue = hue ?? 190;
     // ── Линейка высоты справа: где рука и когда переключится нота ──
-    const stripW = 44;
-    const stripX = width - stripW - 10;
     const stripTop = 14;
     const stripBottom = height - 14;
     const yOfHeight = (h: number): number =>
@@ -756,83 +789,6 @@ root.append(canvas, controls, patchBox, caption);
       ctx.stroke();
     }
 
-    // ── Таймлайн лупа ────────────────────────────────────────────────
-    // Свободный темп: таймлайн — время цикла, пропорциональное, без сетки.
-    const { pattern, recording, playheadMs } = state.rhythm;
-    const closed = pattern.cycleMs > 0;
-    const periodMs = closed
-      ? pattern.cycleMs
-      : stepsInLoop(pattern) * stepDurationMs(pattern.grid);
-
-    // Статус — главный ответ на «что с моим ритмом»: строка светится и
-    // меняется в момент замыкания цикла, а не прячется в панели ниже.
-    ctx.fillStyle = closed ? COLOR_VOICE : COLOR_REC;
-    ctx.font = '600 12px system-ui, sans-serif';
-    ctx.fillText(loopStatusText(state.rhythm), timeline.x + 12, timeline.y + 20);
-    ctx.fillStyle = COLOR_MUTED;
-    ctx.font = '11px system-ui, sans-serif';
-    ctx.fillText(`${Math.round(state.rhythm.tempoBpm)} BPM`, timeline.x + 12, timeline.y + timeline.height - 10);
-    if (recording) {
-      const pulse = 0.6 + 0.4 * Math.sin(performance.now() / 180);
-      ctx.globalAlpha = pulse;
-      ctx.fillStyle = COLOR_REC;
-      ctx.shadowColor = COLOR_REC;
-      ctx.shadowBlur = 10;
-      ctx.beginPath();
-      ctx.arc(timeline.x + timeline.width - 22, timeline.y + 14, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.globalAlpha = 1;
-    }
-
-    // Доли: у закрытого цикла — четверти ЦИКЛА (свободный темп); у открытой
-    // записи — сетка, потому что фазы ещё нет.
-    const beatCount = closed ? 4 : Math.max(1, Math.round(stepsInLoop(pattern) / 4));
-    for (let beat = 0; beat < beatCount; beat += 1) {
-      const x = timeline.x + (beat / beatCount) * timeline.width;
-      ctx.strokeStyle = 'rgba(232, 230, 227, 0.22)';
-      ctx.beginPath();
-      ctx.moveTo(x, timeline.y + 26);
-      ctx.lineTo(x, timeline.y + timeline.height - 22);
-      ctx.stroke();
-    }
-
-    // Записанные удары: положение — ФАЗА в цикле, а не шаг сетки. Чем
-    // сильнее, тем крупнее точка.
-    const hitX = (hit: { readonly atMs: number }): number => {
-      if (!closed) {
-        const total = stepsInLoop(pattern);
-        return stepX(stepsInLoop(pattern) > 0 ? Math.floor(phaseInCycle(pattern, hit.atMs) / 4) : 0, total, timeline);
-      }
-      const phase = ((hit.atMs - pattern.cycleStartMs) % pattern.cycleMs + pattern.cycleMs) % pattern.cycleMs;
-      return timeline.x + (phase / pattern.cycleMs) * timeline.width;
-    };
-    for (const hit of pattern.hits) {
-      const y = timeline.y + timeline.height / 2;
-      ctx.fillStyle = COLOR_INK;
-      ctx.shadowColor = COLOR_VOICE;
-      ctx.shadowBlur = 9;
-      ctx.beginPath();
-      ctx.arc(hitX(hit), y, 4 + hit.strength * 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    }
-
-    // Бегунок: где цикл прямо сейчас (фаза playhead в цикле).
-    const headPhase = closed
-      ? ((playheadMs - pattern.cycleStartMs) % pattern.cycleMs + pattern.cycleMs) % pattern.cycleMs
-      : playheadMs;
-    const headX = playheadX(headPhase, periodMs, timeline);
-    ctx.strokeStyle = COLOR_REC;
-    ctx.lineWidth = 2;
-    ctx.shadowColor = COLOR_REC;
-    ctx.shadowBlur = 8;
-    ctx.beginPath();
-    ctx.moveTo(headX, timeline.y + 24);
-    ctx.lineTo(headX, timeline.y + timeline.height - 20);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
     // ── Большая нота: что звучит прямо сейчас ──────────────────────
     const sounding = soundingNote(state);
     if (sounding !== null) {
@@ -866,20 +822,7 @@ root.append(canvas, controls, patchBox, caption);
     const bassRoot = options.bass?.state().rootMidi ?? null;
     const bassText = bassRoot === null ? '' : ` · бас: ${noteLabel(bassRoot)}`;
     // Тип последнего удара — в подписи: видно, ЧТО приложение услышало
-    // (click, kick, …), а не только сколько ударов в лупе.
-    const hitText = state.rhythm.lastHit === null
-      ? ''
-      : ` · удар: ${state.rhythm.lastHit.kind ?? '?'}`;
-    caption.textContent = `${noteText}${harmonyText}${bassText}${hitText} · ${state.rhythm.tempoBpm} BPM · ${recording ? 'запись' : 'без записи'} · ударов: ${pattern.hits.length}`;
-    const takeInProgress = recording && pattern.cycleMs <= 0;
-    recordButton.textContent = takeInProgress
-      ? 'Стоп — зациклить'
-      : 'Записать луп';
-    recordButton.classList.toggle('stage__button--recording', takeInProgress);
-    // Длина цикла меняется, только когда цикл закрыт: у открытой записи
-    // длины ещё нет.
-    shorterButton.disabled = pattern.cycleMs <= 0;
-    longerButton.disabled = pattern.cycleMs <= 0;
+    caption.textContent = `${noteText}${harmonyText}${bassText}`;
   };
 
   const unsubscribe = session.subscribe(render);

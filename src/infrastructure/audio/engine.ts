@@ -67,6 +67,8 @@ export type AudioEngine = {
   readonly nowMs: () => number;
   /** Запустить контекст; false — если он не поднялся. */
   readonly resume: () => Promise<boolean>;
+  /** Усыпить контекст: инструмент «выключен», но готов к пробуждению. */
+  readonly suspend: () => Promise<void>;
   /** Остановить голос и шину и закрыть контекст. */
   readonly close: () => void;
   /** Анализатор самопрослушивания. */
@@ -304,6 +306,14 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
     return ctx.state === 'running';
   };
 
+  const suspend = async (): Promise<void> => {
+    try {
+      await ctx.suspend();
+    } catch {
+      /* уже усыплён — ничего страшного */
+    }
+  };
+
   const close = (): void => {
     voice.stop();
     percussion.stop();
@@ -319,6 +329,7 @@ export const createAudioEngine = (options?: AudioEngineOptions): AudioEngine | n
     port: { nowMs, applyParam, trigger, playNote, playHarmony, releaseHarmony, releaseBass, outputLatencyMs },
     nowMs,
     resume,
+    suspend,
     close,
     analyser: bus.analyser,
     status,
