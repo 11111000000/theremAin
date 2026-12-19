@@ -18,6 +18,7 @@ describe('арпеджио аккордов', () => {
     });
 
     arp.setChord([57, 61, 64]);
+    arp.setGate(true);
     arp.setEnabled(true);
 
     // Первый тон звучит сразу, дальше — по шагу 280 мс.
@@ -42,6 +43,7 @@ describe('арпеджио аккордов', () => {
     });
 
     arp.setChord([57, 61, 64]);
+    arp.setGate(true);
     arp.setEnabled(true);
     arp.setChord([64, 69, 71]);
     // Проверяем и отпускание: см. expect ниже.
@@ -63,8 +65,10 @@ describe('арпеджио аккордов', () => {
     const arp = createChordsArp({
       port: { playHarmony: (midi) => played.push(midi), releaseHarmony: () => undefined },
     });
+    arp.setGate(true);
     arp.setEnabled(true);
     vi.advanceTimersByTime(1000);
+    // Врата открыты, но аккорд не выбран: молчание.
     expect(played).toEqual([]);
   });
 });

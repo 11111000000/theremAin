@@ -243,6 +243,8 @@ export class MockAudioContext {
   readonly destination: MockAudioNode;
   /** Был ли контекст закрыт. */
   closed = false;
+  /** Журнал suspend(): тест проверяет «выключение» инструмента. */
+  suspended = false;
 
   constructor(options?: { readonly sampleRate?: number; readonly latencyHint?: AudioContextLatencyCategory }) {
     this.sampleRate = options?.sampleRate ?? 44100;
@@ -330,6 +332,10 @@ export class MockAudioContext {
 
   createAnalyser(): MockAudioNode {
     return this.node('analyser');
+  }
+
+  async suspend(): Promise<void> {
+    this.suspended = true;
   }
 
   createBufferSource(): MockAudioNode {

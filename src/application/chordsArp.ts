@@ -35,10 +35,15 @@ export type ChordsArp = {
   readonly setChord: (notes: readonly number[] | null) => void;
   /** Сменить рисунок и получить его название (↑ / ↓ / ↕). */
   readonly cyclePattern: () => ArpPattern;
+  /** Сжатие левой руки: арпеджио звучит только в сжатом состоянии. */
+  readonly setGate: (open: boolean) => void;
+  /** Сколько долей шагать: 3 — трезвучие, 6 — с октавой вверх. */
+  readonly setSteps: (steps: number) => void;
   readonly state: () => {
     readonly enabled: boolean;
     readonly chord: readonly number[] | null;
     readonly pattern: ArpPattern;
+    readonly steps: number;
   };
 };
 
@@ -58,11 +63,17 @@ export const createChordsArp = (deps: {
   let chordKey = '';
   let step = 0;
   let pattern: ArpPattern = 'up';
+  let steps = 3;
+  let gate = false;
   let timer: ReturnType<typeof setInterval> | null = null;
 
   const tick = (): void => {
-    if (!enabled || chord === null || chord.length === 0) return;
-    const midi = chord[arpIndex(pattern, step, chord.length)];
+    if (!enabled || !gate || chord === null || chord.length === 0) return;
+    // Доли 6 — трезвучие плюс октава вверх: круг шире.
+    const tones = steps >= 6
+      ? [...chord, ...chord.map((midi) => midi + 12)]
+      : chord;
+    const midi = tones[arpIndex(pattern, step, tones.length)];
     if (midi === undefined) return;
     deps.port.playHarmony(midi, noteMs);
     step += 1;
@@ -99,6 +110,12 @@ export const createChordsArp = (deps: {
       pattern = pattern === 'up' ? 'down' : pattern === 'down' ? 'pingpong' : 'up';
       return pattern;
     },
-    state: () => ({ enabled, chord, pattern }),
+    setGate: (open) => {
+      gate = open;
+    },
+    setSteps: (count) => {
+      steps = count >= 6 ? 6 : 3;
+    },
+    state: () => ({ enabled, chord, pattern, steps }),
   };
 };
